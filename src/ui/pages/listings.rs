@@ -227,6 +227,10 @@ impl Page for Listing {
             .highlight_symbol("› ")
             .row_highlight_style(Style::new().bg(palette().accent).fg(Color::Black));
         frame.render_stateful_widget(table, body, &mut self.table);
+        if let Some(input) = &self.editing {
+            chrome::editor(frame, status, footer, input);
+            return;
+        }
         let text = match view.state {
             SampleState::Pending => tr("listing.loading").into(),
             SampleState::Stopped => tr("health.stopped").into(),
@@ -273,10 +277,6 @@ impl Page for Listing {
                 None => "",
             }
         };
-        if let Some(input) = &self.editing {
-            chrome::editor(frame, status, footer, input);
-            return;
-        }
         if ctx.confirm.is_none() {
             chrome::hints(
                 frame,
