@@ -122,10 +122,9 @@ impl Page for Listing {
         self.select(index, rows);
     }
     fn binding(&self, key: KeyCode) -> Option<PageAction> {
-        if self.tab != Tab::Startup
-            && (self.editing.is_some()
-                || key == KeyCode::Char('f')
-                || (key == KeyCode::Esc && !self.filter.is_empty()))
+        if self.editing.is_some()
+            || key == KeyCode::Char('f')
+            || (key == KeyCode::Esc && !self.filter.is_empty())
         {
             return FilterAction::binding(key, self.editing.is_some());
         }
@@ -280,15 +279,7 @@ impl Page for Listing {
             chrome::hints(
                 frame,
                 footer,
-                &[
-                    if self.tab == Tab::Startup {
-                        ""
-                    } else {
-                        tr("key.filter")
-                    },
-                    hint.trim(),
-                    tr("key.page"),
-                ],
+                &[tr("key.filter"), hint.trim(), tr("key.page")],
                 true,
             );
         }

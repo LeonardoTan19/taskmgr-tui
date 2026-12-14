@@ -484,14 +484,14 @@ mod tests {
     #[test]
     fn shared_tabs_and_filters_keep_the_visible_target() {
         use crate::core::Entry;
-        use crossterm::event::KeyCode::*;
+        use crossterm::event::KeyCode::{Char, Enter, Esc};
         let mut state = State::default();
         let mut snapshot = Snapshot::default();
         let change = Change::Service {
             name: "second.service".into(),
             start: true,
         };
-        let rows = std::sync::Arc::new(vec![
+        let rows = vec![
             Entry {
                 name: "first".into(),
                 status: "active".into(),
@@ -502,11 +502,22 @@ mod tests {
                 name: "second".into(),
                 status: "idle".into(),
                 detail: "QR Demo".into(),
-                change: Some(change.clone()),
+                change: None,
             },
-        ]);
-        for view in [&mut snapshot.services, &mut snapshot.sessions] {
-            view.data = Some(rows.clone());
+        ];
+        let startup = Change::Startup {
+            id: "second.desktop".into(),
+            enable: true,
+            revision: 42,
+        };
+        for (view, action) in [
+            (&mut snapshot.services, Some(change.clone())),
+            (&mut snapshot.startup, Some(startup.clone())),
+            (&mut snapshot.sessions, None),
+        ] {
+            let mut entries = rows.clone();
+            entries[1].change = action;
+            view.data = Some(entries.into());
             view.state = SampleState::Ready;
         }
         let render = |state: &mut State| {
@@ -545,9 +556,13 @@ mod tests {
             assert!(!text.contains("taskmgr-tui"));
             assert!(state.pages.binding(Char('/')).is_none());
         }
-        for tab in [crate::ui::Tab::Services, crate::ui::Tab::Sessions] {
+        for (tab, expected) in [
+            (Tab::Services, Some(&change)),
+            (Tab::Startup, Some(&startup)),
+            (Tab::Sessions, None),
+        ] {
             state.pages.active = tab;
-            render(&mut state);
+            assert!(render(&mut state).contains("f 过滤"));
             for c in "fqr d".chars() {
                 assert_eq!(press(&mut state, Char(c)), Effect::Redraw);
             }
@@ -560,9 +575,9 @@ mod tests {
             press(&mut state, Char('x'));
             press(&mut state, Esc);
             assert!(!render(&mut state).contains("first"));
-            if tab == crate::ui::Tab::Services {
+            if let Some(expected) = expected {
                 press(&mut state, Char(' '));
-                assert!(matches!(&state.pending,Some(Pending::Change(target)) if target==&change));
+                assert!(matches!(&state.pending,Some(Pending::Change(target)) if target==expected));
                 press(&mut state, Esc);
             }
             press(&mut state, Esc);
