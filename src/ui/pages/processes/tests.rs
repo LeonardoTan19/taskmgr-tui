@@ -15,6 +15,7 @@ fn row(pid: u32, instance: u64) -> ProcessRow {
         start_time: 42,
     };
     ProcessRow {
+        user: None,
         parent: None,
         key,
         target: Some(ProcessTarget { key, instance }),
@@ -206,4 +207,50 @@ fn header_focus_sort_direction_and_visible_columns() {
     key(&mut page, Sort);
     page.handle(PageAction::Down);
     assert_eq!(page.selected(&data).unwrap().key.pid, 4);
+}
+
+#[test]
+fn user_column_sorts_filters_and_survives_in_narrow_details() {
+    use super::super::page::FilterAction;
+    use super::ProcessAction::*;
+    let mut a = row(2, 1);
+    a.user = Some("bob".into());
+    let mut b = row(3, 1);
+    b.user = Some("Alice".into());
+    let data = snapshot(vec![a, b, row(4, 1)]);
+    let mut page = ProcessPage::default();
+    let wide = draw(&mut page, &data, 80, 12, None);
+    assert!(wide.contains("用户") && wide.contains("Alice"));
+    for action in [Header, Right, Right, Right, Sort] {
+        page.handle(PageAction::Processes(action));
+    }
+    let order = |page: &ProcessPage| page.visible.iter().map(|v| v.index).collect::<Vec<_>>();
+    assert_eq!(order(&page), [1, 0, 2]);
+    page.handle(PageAction::Processes(Sort));
+    assert_eq!(order(&page), [0, 1, 2]);
+    page.handle(PageAction::Processes(Clear));
+    for action in [
+        FilterAction::Begin,
+        FilterAction::Input('a'),
+        FilterAction::Apply,
+    ] {
+        page.handle(PageAction::Filter(action));
+    }
+    assert_eq!(order(&page), [1]);
+    assert!(!draw(&mut page, &data, 55, 12, None).contains("Alice"));
+    page.handle(PageAction::Processes(Detail));
+    let narrow = draw(&mut page, &data, 55, 12, None);
+    assert!(
+        narrow.contains("用户 Alice") && narrow.contains("仅供查看"),
+        "{narrow}"
+    );
+    assert!(!narrow.contains("可请求结束"));
+    let writable = draw(
+        &mut page,
+        &data,
+        80,
+        20,
+        data.processes.data.as_ref().unwrap().get(1),
+    );
+    assert!(writable.contains("可请求结束"), "{writable}");
 }

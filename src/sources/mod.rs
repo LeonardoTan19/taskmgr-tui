@@ -81,6 +81,7 @@ mod tests {
             .find(|row| row.key.pid == std::process::id())
             .unwrap();
         assert!(me.target.is_none());
+        assert!(me.user.as_ref().is_some_and(|user| !user.is_empty()));
         thread::sleep(Duration::from_millis(250));
         let cpu = source
             .sample()

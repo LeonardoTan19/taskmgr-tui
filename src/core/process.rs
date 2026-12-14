@@ -18,6 +18,7 @@ pub struct ProcessRow {
     pub key: ProcessKey,
     pub target: Option<ProcessTarget>,
     pub name: String,
+    pub user: Option<String>,
     pub cpu_percent: Option<f32>,
     pub metrics: ProcessMetrics,
     pub memory_bytes: u64,

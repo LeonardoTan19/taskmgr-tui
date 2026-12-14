@@ -1,12 +1,17 @@
 use super::{ProcessSource, can_target, native};
 use crate::core::{ProcessKey, ProcessRow, ProcessTarget, SourceError};
-use std::{collections::HashSet, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 #[derive(Default)]
 pub(super) struct Sampler {
     system: Option<System>,
     last: Option<Instant>,
+    users: HashMap<sysinfo::Uid, String>,
+    users_updated: Option<Instant>,
     previous: HashSet<(ProcessKey, Option<u64>)>,
 }
 
@@ -19,6 +24,19 @@ impl ProcessSource for Sampler {
             self.system = Some(system);
         }
         let system = self.system.as_mut().ok_or(SourceError::Unavailable)?;
+        // Account enumeration is more expensive than looking up a process UID.
+        if self
+            .users_updated
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
+        {
+            self.users.clear();
+            if let Ok(users) = sysinfo::Users::new_with_refreshed_list() {
+                for user in users.iter().filter(|u| !u.name().is_empty()) {
+                    self.users.insert(user.id().clone(), user.name().to_owned());
+                }
+            }
+            self.users_updated = Some(Instant::now());
+        }
         let identities = native::Identities::before_refresh();
         let count = system.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -27,6 +45,7 @@ impl ProcessSource for Sampler {
                 .without_tasks()
                 .with_cpu()
                 .with_memory()
+                .with_user(sysinfo::UpdateKind::Always)
                 .with_exe(sysinfo::UpdateKind::Always)
                 .with_disk_usage(),
         );
@@ -77,6 +96,12 @@ impl ProcessSource for Sampler {
                 key,
                 target,
                 name,
+                user: p.effective_user_id().or_else(|| p.user_id()).map(|id| {
+                    self.users
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| id.to_string())
+                }),
                 cpu_percent,
                 metrics: crate::core::ProcessMetrics {
                     instance,

@@ -213,6 +213,7 @@ mod tests {
             },
             name: "game".into(),
             target: None,
+            user: None,
             parent: None,
             memory_bytes: 100,
             cpu_percent: Some(23.0),

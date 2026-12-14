@@ -54,7 +54,8 @@ impl ProcessPage {
         self.last_column = match table.width {
             0..32 => 1,
             32..46 => 2,
-            _ => 3,
+            46..64 => 3,
+            _ => 4,
         };
         self.header = self.header.map(|i| i.min(self.last_column));
         let (start, selected) = self.viewport(self.visible.len(), usize::from(table.height - 1));
@@ -99,7 +100,13 @@ impl ProcessPage {
             && let Some(r) = self.selected(ctx.snapshot)
         {
             let lines = vec![
-                Line::from(format!(" PID {}  {}", r.key.pid, clean_name(&r.name))),
+                Line::from(format!(
+                    " PID {}  {} {}  {}",
+                    r.key.pid,
+                    tr("column.user"),
+                    clean_name(r.user.as_deref().unwrap_or("—")),
+                    clean_name(&r.name)
+                )),
                 Line::from(msg!(
                     "process.started",
                     parent = r.parent.map_or_else(|| "—".into(), |p| p.to_string()),
@@ -111,8 +118,8 @@ impl ProcessPage {
                     cpu = r
                         .cpu_percent
                         .map_or_else(|| "—".into(), |v| format!("{v:.2}%")),
-                    verification = if r.target.is_some() {
-                        tr("process.verified")
+                    action = if !ctx.readonly && r.target.is_some() {
+                        tr("process.can_request_exit")
                     } else {
                         tr("process.view")
                     }
@@ -277,7 +284,7 @@ fn draw_table<'a>(
     selected: Option<usize>,
     page: &ProcessPage,
 ) {
-    let widths = [Fill(1), Length(10), Length(7), Length(11)];
+    let widths = [Fill(1), Length(10), Length(7), Length(11), Length(16)];
     let labels = Sort::COLUMNS[..=page.last_column]
         .iter()
         .enumerate()
@@ -287,7 +294,7 @@ fn draw_table<'a>(
             } else {
                 column.name().to_string()
             };
-            let line = if i == 0 {
+            let line = if matches!(column, Sort::Name | Sort::User) {
                 Line::from(text)
             } else {
                 Line::from(text).right_aligned()
@@ -304,14 +311,17 @@ fn draw_table<'a>(
             Line::from(name),
             Line::from(row.key.pid.to_string()).right_aligned(),
         ];
-        if area.width >= 32 {
+        if page.last_column >= 2 {
             let cpu = row
                 .cpu_percent
                 .map_or_else(|| "—".into(), |cpu| format!("{cpu:.1}%"));
             cells.push(Line::from(cpu).right_aligned());
         }
-        if area.width >= 46 {
+        if page.last_column >= 3 {
             cells.push(Line::from(memory(row.memory_bytes)).right_aligned());
+        }
+        if page.last_column >= 4 {
+            cells.push(Line::from(clean_name(row.user.as_deref().unwrap_or("—"))));
         }
         Row::new(cells)
     });

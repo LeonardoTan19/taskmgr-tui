@@ -84,6 +84,7 @@ fn breaks_cycles_and_invalid_links() {
     .into_iter()
     .map(|(pid, parent, start_time)| ProcessRow {
         key: super::ProcessKey { pid, start_time },
+        user: None,
         parent: Some(parent),
         name: String::new(),
         target: None,

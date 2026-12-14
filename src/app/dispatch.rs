@@ -233,6 +233,7 @@ mod tests {
             start_time: 25,
         };
         let row = ProcessRow {
+            user: None,
             parent: None,
             key,
             name: format!("demo-{instance}"),

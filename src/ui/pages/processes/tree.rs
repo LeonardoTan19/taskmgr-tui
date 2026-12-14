@@ -10,13 +10,15 @@ pub enum Sort {
     Cpu,
     Memory,
     Name,
+    User,
 }
 
 impl Sort {
-    pub const COLUMNS: [Self; 4] = [Self::Name, Self::Pid, Self::Cpu, Self::Memory];
+    pub const COLUMNS: [Self; 5] = [Self::Name, Self::Pid, Self::Cpu, Self::Memory, Self::User];
     pub fn name(self) -> &'static str {
         match self {
             Self::Name => tr("column.name"),
+            Self::User => tr("column.user"),
             Self::Pid => "PID",
             Self::Cpu => "CPU",
             Self::Memory => tr("column.memory"),
@@ -54,12 +56,18 @@ impl View {
                 filter.is_empty()
                     || r.name.to_lowercase().contains(&filter)
                     || r.key.pid.to_string().contains(&filter)
+                    || r.user
+                        .as_ref()
+                        .is_some_and(|user| user.to_lowercase().contains(&filter))
             })
             .collect();
         let compare = |&i: &usize, &j: &usize| {
             let (a, b) = (&rows[i], &rows[j]);
             if self.sort == Sort::Cpu && a.cpu_percent.is_some() != b.cpu_percent.is_some() {
                 return b.cpu_percent.is_some().cmp(&a.cpu_percent.is_some());
+            }
+            if self.sort == Sort::User && a.user.is_some() != b.user.is_some() {
+                return b.user.is_some().cmp(&a.user.is_some());
             }
             let order = match self.sort {
                 Sort::Pid => a.key.pid.cmp(&b.key.pid),
@@ -69,6 +77,7 @@ impl View {
                     .unwrap_or(std::cmp::Ordering::Equal),
                 Sort::Memory => b.memory_bytes.cmp(&a.memory_bytes),
                 Sort::Name => a.name.cmp(&b.name),
+                Sort::User => a.user.cmp(&b.user),
             };
             (if self.reversed {
                 order.reverse()

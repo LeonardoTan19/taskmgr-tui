@@ -164,6 +164,7 @@ fn newest_exact_match_by_executable_or_name_must_be_verifiable() {
             pid,
             start_time: pid.into(),
         },
+        user: None,
         parent: None,
         target: None,
         name: name.into(),
