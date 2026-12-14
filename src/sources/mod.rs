@@ -163,3 +163,18 @@ mod tests {
         assert!(!child.0.wait().unwrap().success());
     }
 }
+
+#[path = "sysinfo/performance.rs"]
+mod performance;
+pub use performance::{
+    DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
+    system_source,
+};
+
+pub fn config_path() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    let dir = std::env::home_dir()?.join(".config");
+    #[cfg(windows)]
+    let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
+    Some(dir.join("taskmgr").join("config.toml"))
+}

@@ -2,7 +2,7 @@ use crate::{
     collect::{SampleState, Snapshot},
     commands::{CommandDone, SubmitError},
     core::{ProcessRow, ProcessTarget, Termination},
-    ui::ProcessPage,
+    ui::{PerformancePage, ProcessPage},
 };
 
 use super::keymap::Action;
@@ -12,6 +12,8 @@ use super::keymap::Action;
 #[derive(Default)]
 pub(super) struct State {
     pub page: ProcessPage,
+    pub performance: PerformancePage,
+    pub show_performance: bool,
     pub displayed: Snapshot,
     pub pending: Option<ProcessRow>,
 }
@@ -30,20 +32,31 @@ impl State {
         match action {
             Action::Quit => Effect::Quit,
             Action::Refresh => Effect::Refresh,
+            Action::SwitchTab => {
+                if self.pending.is_none() {
+                    self.show_performance = !self.show_performance;
+                }
+                Effect::Redraw
+            }
             Action::Navigate(movement) => {
-                self.page.handle(movement);
+                if self.show_performance {
+                    self.performance.handle(movement);
+                } else {
+                    self.page.handle(movement);
+                }
                 Effect::Redraw
             }
             Action::Cancel => {
                 self.pending = None;
                 Effect::Redraw
             }
+            Action::Terminate | Action::Confirm if self.show_performance => Effect::Redraw,
             Action::Terminate | Action::Confirm if readonly => {
                 self.pending = None;
                 Effect::Notice("只读模式，无法结束进程")
             }
             Action::Terminate => {
-                if self.displayed.state != SampleState::Ready {
+                if self.displayed.processes.state != SampleState::Ready {
                     return Effect::Notice("请等待进程列表刷新成功");
                 }
                 let Some(row) = self.page.selected(&self.displayed) else {
@@ -106,8 +119,11 @@ mod tests {
             target: Some(ProcessTarget { key, instance }),
         };
         Snapshot {
-            processes: Some(vec![row].into()),
-            state: SampleState::Ready,
+            processes: crate::collect::DomainView {
+                data: Some(vec![row].into()),
+                state: SampleState::Ready,
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
@@ -155,6 +171,21 @@ mod tests {
     }
 
     #[test]
+    fn tab_switch_preserves_selection_and_is_blocked_by_confirmation() {
+        let mut state = State::default();
+        draw(&mut state, frame(1), 80);
+        state.dispatch(Action::SwitchTab, false);
+        assert!(state.show_performance);
+        state.dispatch(Action::Terminate, false);
+        assert!(state.pending.is_none());
+        state.dispatch(Action::SwitchTab, false);
+        state.dispatch(Action::Terminate, false);
+        assert!(state.pending.is_some());
+        state.dispatch(Action::SwitchTab, false);
+        assert!(!state.show_performance);
+    }
+
+    #[test]
     fn readonly_cancel_and_stale_frame_never_submit() {
         let mut state = State::default();
         draw(&mut state, frame(1), 80);
@@ -166,7 +197,7 @@ mod tests {
         state.dispatch(Action::Terminate, false);
         state.dispatch(Action::Cancel, false);
         assert!(state.pending.is_none());
-        state.displayed.state = SampleState::Stopped;
+        state.displayed.processes.state = SampleState::Stopped;
         assert!(matches!(
             state.dispatch(Action::Terminate, false),
             Effect::Notice(_)

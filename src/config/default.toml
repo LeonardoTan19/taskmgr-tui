@@ -1,0 +1,12 @@
+[intervals]
+system = "1s"
+processes = "1s"
+disks = "2s"
+networks = "1s"
+gpus = "1s"
+
+[history]
+points = 300
+
+[safety]
+readonly = false

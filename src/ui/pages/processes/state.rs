@@ -22,7 +22,7 @@ fn identity(row: &ProcessRow) -> (ProcessKey, Option<ProcessTarget>) {
 
 impl ProcessPage {
     pub fn on_snapshot(&mut self, snapshot: &Snapshot) {
-        let Some(rows) = &snapshot.processes else {
+        let Some(rows) = &snapshot.processes.data else {
             return;
         };
         let weak = Arc::downgrade(rows);
@@ -44,7 +44,7 @@ impl ProcessPage {
     }
 
     pub fn selected<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a ProcessRow> {
-        let row = snapshot.processes.as_ref()?.get(self.cursor)?;
+        let row = snapshot.processes.data.as_ref()?.get(self.cursor)?;
         (self.selection == Some(identity(row))).then_some(row)
     }
 

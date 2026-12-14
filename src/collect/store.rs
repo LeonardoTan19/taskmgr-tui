@@ -1,9 +1,10 @@
 use std::{
+    collections::VecDeque,
     sync::{Arc, RwLock},
     time::{Duration, Instant, SystemTime},
 };
 
-use crate::core::{ProcessRow, SourceError};
+use crate::core::{DiskInfo, GpuInfo, NetworkInfo, ProcessRow, SourceError, SystemInfo};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SampleState {
@@ -14,51 +15,133 @@ pub enum SampleState {
     Stopped,
 }
 
-/// A frame owns its handles. Neither rendering nor input processing needs a lock.
-#[derive(Clone, Debug, Default)]
-pub struct Snapshot {
-    pub processes: Option<Arc<Vec<ProcessRow>>>,
+#[derive(Clone, Debug)]
+pub struct DomainView<T> {
+    pub data: Option<Arc<T>>,
     pub state: SampleState,
     pub sampled_at: Option<SystemTime>,
     pub sampled_instant: Option<Instant>,
     pub interval: Duration,
+    pub history: VecDeque<(Instant, Arc<T>)>,
+}
+impl<T> Default for DomainView<T> {
+    fn default() -> Self {
+        Self {
+            data: None,
+            state: SampleState::Pending,
+            sampled_at: None,
+            sampled_instant: None,
+            interval: Duration::ZERO,
+            history: VecDeque::new(),
+        }
+    }
+}
+impl<T> DomainView<T> {
+    fn changed(&self, old: &Self) -> bool {
+        self.state != old.state || !same_data(&self.data, &old.data)
+    }
+
+    // Return the evicted point for destruction outside the write lock.
+    fn publish(&mut self, result: Result<Arc<T>, SourceError>, capacity: usize) -> Option<Arc<T>> {
+        match result {
+            Ok(data) => {
+                let now = Instant::now();
+                let previous = self.data.replace(data.clone());
+                self.state = SampleState::Ready;
+                self.sampled_at = Some(SystemTime::now());
+                self.sampled_instant = Some(now);
+                // Process lists are latest-value only. Never retain all rows in history.
+                if capacity == 0 {
+                    return previous;
+                }
+                let evicted = if self.history.len() >= capacity {
+                    self.history.pop_front().map(|(_, item)| item)
+                } else {
+                    None
+                };
+                self.history.push_back((now, data));
+                evicted
+            }
+            Err(error) => {
+                self.state = SampleState::Failed(error);
+                None
+            }
+        }
+    }
 }
 
+fn same_data<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// A frame owns its handles. Neither rendering nor input processing needs a lock.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub system: DomainView<SystemInfo>,
+    pub disks: DomainView<Vec<DiskInfo>>,
+    pub networks: DomainView<Vec<NetworkInfo>>,
+    pub gpus: DomainView<Vec<GpuInfo>>,
+    pub processes: DomainView<Vec<ProcessRow>>,
+}
+
+#[derive(Default)]
 pub(super) struct Store(RwLock<Snapshot>);
 
 impl Store {
-    pub(super) fn new(interval: Duration) -> Self {
-        Self(RwLock::new(Snapshot {
-            interval,
-            ..Snapshot::default()
-        }))
-    }
-
+    #[cfg(test)]
     pub(super) fn frame_view(&self) -> Snapshot {
-        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.0.read().unwrap().clone()
     }
 
-    pub(super) fn publish(&self, sample: Result<Vec<ProcessRow>, SourceError>) {
-        match sample {
-            Ok(rows) => {
-                let data = Arc::new(rows);
-                let at = SystemTime::now();
-                let instant = Instant::now();
-                let mut snapshot = self.0.write().unwrap_or_else(|e| e.into_inner());
-                snapshot.sampled_at = Some(at);
-                snapshot.sampled_instant = Some(instant);
-                snapshot.state = SampleState::Ready;
-                let previous = snapshot.processes.replace(data);
-                // Releasing many process names may take longer than publishing.
-                drop(snapshot);
-                drop(previous);
+    /// Test for changes and take a coherent frame in one read lock. Idle
+    /// ticks do not clone histories, nor do frames for the process tab.
+    pub(super) fn frame_if_changed(
+        &self,
+        previous: Option<&Snapshot>,
+        performance: bool,
+    ) -> Option<Snapshot> {
+        let view = self.0.read().unwrap_or_else(|e| e.into_inner());
+        if performance {
+            if previous.is_some_and(|old| {
+                !view.system.changed(&old.system)
+                    && !view.disks.changed(&old.disks)
+                    && !view.networks.changed(&old.networks)
+                    && !view.gpus.changed(&old.gpus)
+            }) {
+                return None;
             }
-            Err(error) => self.set_state(SampleState::Failed(error)),
+            return Some(view.clone());
         }
+        if previous.is_some_and(|old| !view.processes.changed(&old.processes)) {
+            return None;
+        }
+        Some(Snapshot {
+            processes: view.processes.clone(),
+            ..Snapshot::default()
+        })
     }
 
-    pub(super) fn set_state(&self, state: SampleState) {
-        self.0.write().unwrap_or_else(|e| e.into_inner()).state = state;
+    pub(super) fn update<T, R>(
+        &self,
+        domain: fn(&mut Snapshot) -> &mut DomainView<T>,
+        update: impl FnOnce(&mut DomainView<T>) -> R,
+    ) -> R {
+        let mut frame = self.0.write().unwrap_or_else(|e| e.into_inner());
+        update(domain(&mut frame))
+    }
+
+    pub(super) fn publish_domain<T>(
+        &self,
+        domain: fn(&mut Snapshot) -> &mut DomainView<T>,
+        result: Result<T, SourceError>,
+        capacity: usize,
+    ) {
+        let result = result.map(Arc::new);
+        drop(self.update(domain, |view| view.publish(result, capacity)));
     }
 }
 
@@ -67,36 +150,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn domain_history_is_bounded_and_failures_keep_last_success() {
+        let mut domain = DomainView::default();
+        for value in 0..305 {
+            domain.publish(Ok(Arc::new(value)), 300);
+        }
+        assert_eq!(domain.history.len(), 300);
+        assert_eq!(*domain.history[0].1, 5);
+        let data = domain.data.clone().unwrap();
+        let sampled = domain.sampled_instant;
+        domain.publish(Err(SourceError::Io), 300);
+        assert_eq!(domain.history.len(), 300);
+        assert!(Arc::ptr_eq(&data, domain.data.as_ref().unwrap()));
+        assert_eq!(domain.sampled_instant, sampled);
+    }
+
+    #[test]
+    fn process_frames_skip_performance_histories() {
+        let store = Store::default();
+        store.publish_domain(|s| &mut s.system, Ok(SystemInfo::default()), 1);
+        let process = store.frame_if_changed(None, false).unwrap();
+        assert!(process.system.history.is_empty());
+        let perf = store.frame_if_changed(None, true).unwrap();
+        assert!(Arc::ptr_eq(
+            perf.system.data.as_ref().unwrap(),
+            &perf.system.history[0].1
+        ));
+        assert!(store.frame_if_changed(Some(&perf), true).is_none());
+        store.publish_domain(|s| &mut s.system, Err(SourceError::Io), 1);
+        assert!(store.frame_if_changed(Some(&process), false).is_none());
+        let failed = store.frame_if_changed(Some(&perf), true).unwrap();
+        assert_eq!(failed.system.state, SampleState::Failed(SourceError::Io));
+        assert_eq!(failed.system.history.len(), 1);
+    }
+
+    #[test]
     fn empty_success_failure_and_recovery_are_distinct() {
-        let store = Store::new(Duration::from_secs(1));
-        assert_eq!(store.frame_view().state, SampleState::Pending);
-        store.publish(Err(SourceError::Unsupported));
-        let unsupported = store.frame_view();
+        let store = Store::default();
+        let publish = |sample| store.publish_domain(|s| &mut s.processes, sample, 0);
+        assert_eq!(store.frame_view().processes.state, SampleState::Pending);
+        publish(Err(SourceError::Unsupported));
+        let unsupported = store.frame_view().processes;
         assert_eq!(
             unsupported.state,
             SampleState::Failed(SourceError::Unsupported)
         );
-        assert!(unsupported.processes.is_none());
+        assert!(unsupported.data.is_none());
         assert!(unsupported.sampled_at.is_none());
 
-        store.publish(Ok(vec![]));
-        let first = store.frame_view();
-        let data = first.processes.as_ref().unwrap();
+        publish(Ok(vec![]));
+        let first = store.frame_view().processes;
+        let data = first.data.as_ref().unwrap();
         assert!(data.is_empty());
         assert!(first.sampled_at.is_some());
+        assert!(first.history.is_empty());
         assert!(first.sampled_instant.is_some());
 
-        store.publish(Err(SourceError::Denied));
-        let failed = store.frame_view();
+        publish(Err(SourceError::Denied));
+        let failed = store.frame_view().processes;
         assert_eq!(failed.state, SampleState::Failed(SourceError::Denied));
-        assert!(Arc::ptr_eq(data, failed.processes.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(data, failed.data.as_ref().unwrap()));
         assert_eq!(failed.sampled_at, first.sampled_at);
         assert_eq!(failed.sampled_instant, first.sampled_instant);
 
-        store.publish(Ok(vec![]));
-        let recovered = store.frame_view();
+        publish(Ok(vec![]));
+        let recovered = store.frame_view().processes;
         assert_eq!(recovered.state, SampleState::Ready);
-        assert!(!Arc::ptr_eq(data, recovered.processes.as_ref().unwrap()));
+        assert!(!Arc::ptr_eq(data, recovered.data.as_ref().unwrap()));
         assert_eq!(first.state, SampleState::Ready);
     }
 }

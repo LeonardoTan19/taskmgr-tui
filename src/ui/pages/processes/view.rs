@@ -35,15 +35,16 @@ impl ProcessPage {
         let rows = ctx
             .snapshot
             .processes
+            .data
             .as_deref()
             .map_or(&[][..], Vec::as_slice);
         let (start, selected) = self.viewport(rows.len(), usize::from(table.height - 1));
         let position = selected.map_or(0, |index| start + index + 1);
         let mode = if ctx.readonly { " 只读 " } else { " 可写 " };
-        let heading = if area.width >= 38 {
-            format!("  taskmgr   进程    {position}/{}", rows.len())
+        let heading = if area.width >= 48 {
+            format!(" taskmgr   进程   Tab 性能   {position}/{}", rows.len())
         } else {
-            format!(" {position}/{}", rows.len())
+            format!(" Tab 性能 {position}/{}", rows.len())
         };
         let [left, right] = Layout::horizontal([Fill(1), Length(6)]).areas(title);
         frame.render_widget(Paragraph::new(heading).bg(PANEL).fg(ACCENT).bold(), left);
@@ -53,7 +54,7 @@ impl ProcessPage {
         let visible = rows.iter().skip(start).take(usize::from(table.height - 1));
         draw_table(frame, table, visible, selected);
         if rows.is_empty() {
-            let text = match ctx.snapshot.state {
+            let text = match ctx.snapshot.processes.state {
                 SampleState::Pending => "正在采集进程…",
                 SampleState::Ready => "没有进程",
                 _ => "暂无进程数据",
@@ -64,7 +65,7 @@ impl ProcessPage {
 
         let (status_text, color) = match ctx.message {
             Some(message) => (message.to_owned(), Color::Yellow),
-            None if ctx.snapshot.state == SampleState::Ready && !rows.is_empty() => {
+            None if ctx.snapshot.processes.state == SampleState::Ready && !rows.is_empty() => {
                 match self.selected(ctx.snapshot) {
                     None => (" ↑↓ 重新选择进程".into(), MUTED),
                     Some(row) if !ctx.readonly && row.target.is_none() => {
@@ -96,13 +97,19 @@ impl ProcessPage {
 }
 
 fn health(snapshot: &Snapshot) -> (String, Color) {
-    let error = match snapshot.state {
+    let error = match snapshot.processes.state {
         SampleState::Pending => return (" 等待首次采样".into(), MUTED),
-        SampleState::Ready => return (format!(" 采样间隔  {:?}", snapshot.interval), MUTED),
+        SampleState::Ready => {
+            return (
+                format!(" 采样间隔  {:?}", snapshot.processes.interval),
+                MUTED,
+            );
+        }
         SampleState::Failed(error) => error.to_string(),
         SampleState::Stopped => "采样已停止".into(),
     };
     let age = snapshot
+        .processes
         .sampled_instant
         .map(|t| format!(" · 上次更新于 {} 秒前", t.elapsed().as_secs()));
     (

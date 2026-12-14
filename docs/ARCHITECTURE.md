@@ -1,6 +1,6 @@
 # taskmgr 架构设计
 
-> 文档版本：v1.1.0
+> 文档版本：v1.1.1
 > 最后更新：2026-12-14
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
@@ -213,7 +213,7 @@ sysinfo 覆盖情况：
 | 进程列表、父子关系、CPU、内存 | 是 | — |
 | 进程命令行、可执行文件、cwd | 是（受权限限制） | — |
 | 进程身份核验与结束 | 仅凭 sysinfo 的 PID 和秒级启动时间不足以确认身份 | Linux / Windows 原生进程适配器 |
-| 磁盘容量与 IO | 是 | — |
+| 磁盘容量与 IO | 是 | Linux 按挂载点设备号匹配 `/proc/diskstats`，区分缺失与零流量 |
 | 网络接口与流量 | 是 | — |
 | GPU 使用率与显存 | 是（部分平台/驱动可能返回 `None`） | — |
 | 服务 | 否 | Windows SCM / Linux systemctl |
@@ -306,7 +306,7 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 | 线程异常退出 | `Stopped` | 同上 | 不追加 |
 
 - `Store::view()` 在一次读锁内复制快照中的句柄与元数据，供录制器使用。
-  `Store::frame_view(...)` 在一次读锁内取得快照和当前页所需的历史视图。
+  `Store::frame_if_changed(...)` 在同一次读锁内判断是否有变化并按需取得快照和历史视图。
   只复制请求范围内的点，若序列对应的数据句柄和请求范围均未变化，可复用上帧的历史副本。
   两者返回的视图都不持锁。快照与历史反映同一发布进度，各域无需同时采样。
 - 失败或停止时显示具体原因。有旧数据时显示“上次更新于 N 秒前”，
@@ -322,10 +322,15 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
   例如 1s 和 2s 采样的两条满序列分别覆盖约 5 分钟和 10 分钟。
   不按下标对齐，也不把旧值填入失败时段。
 
+里程碑 2 中，`collect/store.rs` 将历史与当前值放在同一个 `DomainView` 中，
+由 `VecDeque` 保存带时间戳的不可变数据句柄。进程列表不留历史。
+性能页只为选中项提取图表序列。后续拆分文件时保持同一帧与同一发布进度的约束。
+
 #### 差分与速率
 
-- sysinfo 为磁盘、网络、进程磁盘 IO 提供“自上次刷新”的增量；
-  速率 = 增量 / 实际 `Instant` 间隔。
+- 磁盘和网络按设备标识匹配相邻两次成功采样的累计字节数，
+  速率 = 计数差 / 实际 `Instant` 间隔。首点、计数回退、设备重现、采样失败后恢复
+  或间隔异常时不输出速率。单方向缺值不影响另一方向。
 - 进程 CPU 使用率除以逻辑核数，统一为整机 0–100。
 - 系统 CPU 直接使用 sysinfo 的 0–100 整机值。
 - 差分与归一化逻辑集中在 `diff.rs`，便于单元测试。
@@ -698,7 +703,7 @@ pub enum Command {
 ## 6. 数据流
 
 ```text
-sources ──> collect ──> Store ──> frame_view ──> app ──> UI
+sources ──> collect ──> Store ──> frame_if_changed ──> app ──> UI
                           └──> view ──> Recorder ──> recordings/*.jsonl
 
 UI ──> PageIntent ──> app/dispatch ──> commands ──> sources（写操作）
@@ -713,7 +718,7 @@ UI ──> PageIntent ──> app/dispatch ──> commands ──> sources（�
    生成意图。需要确认时把目标存入弹窗，禁止按新快照的行号重新查找目标。
 3. `dispatch` 处理意图和确认结果，按策略提交命令。收到 `CommandDone` 时更新提示，
    按需发送 `RefreshNow`。命令执行不阻塞 UI。
-4. 根据路由后的活动页签调用一次 `Store::frame_view(...)`。用该视图判断是否需要重绘，
+4. 根据路由后的活动页签调用一次 `Store::frame_if_changed(...)`，
    需要时通知页面并绘制。绘制成功后才替换已显示帧，未重绘时保留原帧。
 
 约束：
@@ -1032,7 +1037,7 @@ taskmgr/
 - **基准测试**：
   - 万级进程的排序与过滤。
   - 一帧渲染耗时。
-  - 历史追加、图表取点与大量序列下 `frame_view` 的持锁时间。
+  - 历史追加、图表取点与大量序列下 `frame_if_changed` 的持锁时间。
 
 ## 16. 性能考虑
 
@@ -1091,5 +1096,6 @@ taskmgr/
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.1.1 | 2026-12-14 | 记录里程碑 2 的按域历史、按需取帧、累计计数器差分及 Linux 磁盘设备匹配规则 |
 | v1.1.0 | 2026-12-14 | 独立命令层、原生进程身份核验、固定帧视图、领域进程树、采样与录制间隔、只读回退及验收规则 |
 | v1.0.0 | 2026-12-07 | 基于设计讨论形成基线：sysinfo 数据源、分域采样、latest-value store、进程树、后台录制、GPU、i18n、日志与安全约定 |

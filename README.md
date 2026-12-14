@@ -1,10 +1,11 @@
 # taskmgr
 
-taskmgr 是一个面向 Windows 与 Linux 的终端任务管理器。当前已实现第一个里程碑，
-可以在中文界面查看进程的 PID、CPU 和内存占用，手动刷新，或确认后结束单个进程。
+taskmgr 是一个面向 Windows 与 Linux 的终端任务管理器。当前已实现前两个里程碑。
+进程页显示 PID、CPU 和内存占用，支持确认后结束单个进程。
+性能页展示整机与各逻辑核心、内存与交换区、磁盘、网络及 GPU 的当前指标和历史图表。
 
-架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.1.0）。
-下表列出完整规划。进程树、其他页签、配置文件、语言切换和录制将在后续里程碑实现。
+架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.1.1）。
+下表列出完整规划。进程树、服务管理、语言切换、配置热重载和录制将在后续里程碑实现。
 
 ## 功能规划
 
@@ -47,20 +48,50 @@ cargo run                 # 允许确认后结束进程
 cargo test
 ```
 
-请在交互式终端中运行。进程列表按 PID 升序排列，每秒刷新一次。
+请在交互式终端中运行。进程列表按 PID 升序排列，默认每秒刷新一次。
 CPU 按整机归一，缺少上一轮采样时显示 `—`。
 
 | 按键 | 操作 |
 |---|---|
+| `Tab` 或 `Shift+Tab` | 切换进程页和性能页 |
 | `↑` / `↓` 或 `k` / `j` | 移动选中行 |
-| `PgUp` / `PgDn`、`Home` / `End` | 翻页、跳到首尾 |
-| `F5` 或 `r` | 请求刷新 |
+| `PgUp` / `PgDn`、`Home` / `End` | 进程页翻页、性能页跳到相邻类别，或跳到首尾 |
+| `F5` 或 `r` | 请求刷新当前页的数据 |
 | `Del` 或 `x` | 打开结束进程确认框 |
 | `y`、`n` 或 `Esc` | 确认，或取消 |
 | `q`、`Ctrl+C` | 正常退出，弹窗内可用 `Ctrl+C` 退出 |
 
 Linux 通过 pidfd 请求进程退出，内核不支持时拒绝操作。Windows 使用进程句柄强制终止。
 未保存的工作可能丢失。程序会保护自身、PID 0 和 PID 1，无法核验身份时也会拒绝操作。
+
+### 性能采样与配置
+
+进程、系统、磁盘、网络和 GPU 独立采样，切换页签不暂停历史记录。
+性能页可用 `PgDn` 跳过所有核心，或用方向键逐个查看设备。
+速率由相邻采样的累计字节数和实际时间差计算。首次采样、计数器重置或硬件缺少指标时显示 `—`。
+
+启动时读取 Linux 的 `~/.config/taskmgr/config.toml` 或 Windows 的 `%APPDATA%\taskmgr\config.toml`。
+也可以用 `cargo run -- --config <路径>` 指定文件。当前支持以下设置，
+以下示例与[内置默认值](src/config/default.toml)一致。
+
+```toml
+[intervals]
+system = "1s"
+processes = "1s"
+disks = "2s"
+networks = "1s"
+gpus = "1s"
+
+[history]
+points = 300
+
+[safety]
+readonly = false
+```
+
+采样间隔支持整数加 `ms`、`s` 或 `m`，最小 250ms。`points` 是每个性能域保留的最大样本数。
+配置文件无法读取、格式错误或安全项无效时启动为只读，默认路径无文件时使用内置配置。
+`--readonly` 优先于文件设置。当前版本结束进程始终要求确认。
 
 ## 文档
 

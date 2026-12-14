@@ -25,9 +25,12 @@ fn row(pid: u32, instance: u64) -> ProcessRow {
 
 fn snapshot(rows: Vec<ProcessRow>) -> Snapshot {
     Snapshot {
-        processes: Some(Arc::new(rows)),
-        state: SampleState::Ready,
-        sampled_instant: Some(Instant::now()),
+        processes: crate::collect::DomainView {
+            data: Some(Arc::new(rows)),
+            state: SampleState::Ready,
+            sampled_instant: Some(Instant::now()),
+            ..Default::default()
+        },
         ..Snapshot::default()
     }
 }
@@ -110,7 +113,7 @@ fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
 fn stale_data_keeps_metrics_and_error() {
     let mut page = ProcessPage::default();
     let mut data = snapshot(vec![row(100, 2)]);
-    data.state = SampleState::Failed(SourceError::Denied);
+    data.processes.state = SampleState::Failed(SourceError::Denied);
     let text = draw(&mut page, &data, 80, 12, None);
     for needle in ["权限不足", "上次更新", "2.0 MiB", "—", "进程-100"] {
         assert!(text.contains(needle), "missing {needle} in {text}");

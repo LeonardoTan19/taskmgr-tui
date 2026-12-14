@@ -2,6 +2,7 @@
 mod pages;
 
 use crate::{collect::Snapshot, core::ProcessRow};
+pub use pages::performance::PerformancePage;
 pub use pages::processes::ProcessPage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

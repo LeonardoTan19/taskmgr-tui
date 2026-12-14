@@ -6,6 +6,7 @@ use crate::ui::PageAction;
 pub enum Action {
     Quit,
     Refresh,
+    SwitchTab,
     Navigate(PageAction),
     Terminate,
     Confirm,
@@ -32,6 +33,7 @@ pub fn map(key: KeyEvent, confirming: bool) -> Option<Action> {
         };
     }
     Some(match key.code {
+        Tab | BackTab => Action::SwitchTab,
         Char('q') => Action::Quit,
         Char('r') | F(5) => Action::Refresh,
         Delete | Char('x') if press => Action::Terminate,
@@ -54,6 +56,9 @@ mod tests {
         let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
         assert_eq!(map(key('q'), true), None);
         assert_eq!(map(key('j'), true), None);
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        assert_eq!(map(tab, true), None);
+        assert_eq!(map(tab, false), Some(Action::SwitchTab));
         assert_eq!(map(key('y'), false), None);
         assert_eq!(map(key('y'), true), Some(Action::Confirm));
         assert_eq!(map(key('n'), true), Some(Action::Cancel));

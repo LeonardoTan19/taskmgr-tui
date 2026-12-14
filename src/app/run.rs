@@ -1,13 +1,13 @@
 use std::{
     io,
     panic::{self, AssertUnwindSafe},
-    sync::Arc,
     time::{Duration, Instant},
 };
 
 use crate::{
-    collect::{SampleState, Sampler, Snapshot},
+    collect::{SampleState, Sampler, SamplingPlan},
     commands::Executor,
+    config::Settings,
     events::{self, Input},
     ui::PageCtx,
 };
@@ -18,9 +18,21 @@ use super::{
     keymap,
 };
 
-pub fn run(terminal: &mut DefaultTerminal, readonly: bool, termination: &str) -> io::Result<()> {
-    let sampler = Sampler::start(Duration::from_secs(1))?;
-    let executor = match Executor::start(readonly) {
+pub fn run(
+    terminal: &mut DefaultTerminal,
+    settings: Settings,
+    termination: &str,
+) -> io::Result<()> {
+    let [system, processes, disks, networks, gpus] = settings.intervals;
+    let sampler = Sampler::start(SamplingPlan {
+        system,
+        processes,
+        disks,
+        networks,
+        gpus,
+        history_points: settings.history_points,
+    })?;
+    let executor = match Executor::start(settings.readonly) {
         Ok(executor) => executor,
         Err(error) => {
             sampler.stop();
@@ -30,20 +42,11 @@ pub fn run(terminal: &mut DefaultTerminal, readonly: bool, termination: &str) ->
     // On unwind the UI is never resumed. Close both workers before the
     // terminal guard restores the screen and main reports the failure.
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-        run_loop(terminal, &sampler, &executor, termination)
+        run_loop(terminal, &sampler, &executor, termination, settings.warning)
     }));
     executor.stop();
     sampler.stop();
     outcome.unwrap_or_else(|payload| panic::resume_unwind(payload))
-}
-
-fn changed(old: &Snapshot, new: &Snapshot) -> bool {
-    old.state != new.state
-        || match (&old.processes, &new.processes) {
-            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
-            (None, None) => false,
-            _ => true,
-        }
 }
 
 fn run_loop(
@@ -51,9 +54,11 @@ fn run_loop(
     sampler: &Sampler,
     executor: &Executor,
     termination: &str,
+    warning: Option<String>,
 ) -> io::Result<()> {
     let mut state = State::default();
-    let mut notice: Option<(String, Instant)> = None;
+    let mut notice = warning.map(|msg| (msg, Instant::now() + Duration::from_secs(6)));
+    let started = Instant::now();
     let mut dirty = true;
     let mut displayed_age = None;
     loop {
@@ -68,27 +73,32 @@ fn run_loop(
             dirty = true;
         }
 
-        let snapshot = sampler.frame_view();
-        let age = match snapshot.state {
-            SampleState::Stopped | SampleState::Failed(_) => snapshot
-                .sampled_instant
-                .map(|time| time.elapsed().as_secs()),
-            _ => None,
+        let performance = state.show_performance;
+        // Update stale ages and the moving time axis even if a source stops.
+        let age = if performance
+            || matches!(
+                state.displayed.processes.state,
+                SampleState::Stopped | SampleState::Failed(_)
+            ) {
+            Some(started.elapsed().as_secs())
+        } else {
+            None
         };
-        if dirty || changed(&state.displayed, &snapshot) || age != displayed_age {
-            state.page.on_snapshot(&snapshot);
-            terminal.draw(|frame| {
-                state.page.draw(
-                    frame,
-                    &PageCtx {
-                        snapshot: &snapshot,
-                        readonly: executor.is_readonly(),
-                        message: notice.as_ref().map(|(text, _)| text.as_str()),
-                        confirm: state.pending.as_ref(),
-                        termination,
-                    },
-                )
-            })?;
+        let previous = (!dirty && age == displayed_age).then_some(&state.displayed);
+        if let Some(snapshot) = sampler.frame_if_changed(previous, performance) {
+            let ctx = PageCtx {
+                snapshot: &snapshot,
+                readonly: executor.is_readonly(),
+                message: notice.as_ref().map(|(text, _)| text.as_str()),
+                confirm: state.pending.as_ref(),
+                termination,
+            };
+            if performance {
+                terminal.draw(|frame| state.performance.draw(frame, &ctx))?;
+            } else {
+                state.page.on_snapshot(&snapshot);
+                terminal.draw(|frame| state.page.draw(frame, &ctx))?;
+            }
             state.displayed = snapshot;
             displayed_age = age;
             dirty = false;
@@ -108,7 +118,11 @@ fn run_loop(
             Effect::Quit => return Ok(()),
             Effect::Redraw => continue,
             Effect::Refresh => {
-                sampler.refresh_now();
+                if state.show_performance {
+                    sampler.refresh_performance();
+                } else {
+                    sampler.refresh_now();
+                }
                 "已请求刷新".to_owned()
             }
             Effect::Notice(text) => text.to_owned(),
