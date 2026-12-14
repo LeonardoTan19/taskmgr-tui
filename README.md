@@ -1,12 +1,10 @@
 # taskmgr
 
-taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 与 Linux。
-界面基于 ratatui，采用多页签布局，提供进程查看与管理、系统性能监控、
-服务管理、启动项与登录用户查看，并支持独立的性能录制模式。
+taskmgr 是一个面向 Windows 与 Linux 的终端任务管理器。当前已实现第一个里程碑，
+可以在中文界面查看进程的 PID、CPU 和内存占用，手动刷新，或确认后结束单个进程。
 
-> **项目状态：架构设计完成，代码尚未实现。**
-> 架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.1.0）；
-> 当前 `src/main.rs` 仅为占位程序。
+架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.1.0）。
+下表列出完整规划。进程树、其他页签、配置文件、语言切换和录制将在后续里程碑实现。
 
 ## 功能规划
 
@@ -37,16 +35,32 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 
 ### 环境要求
 
-- Rust 1.85 及以上（edition 2024）
+- Rust 1.95 及以上（当前锁定的 sysinfo 依赖要求）
 - Windows 或 Linux
 
 ### 构建与运行
 
 ```bash
-cargo build      # 构建
-cargo run        # 运行（当前仅输出 Hello, world!）
-cargo test       # 测试
+cargo build
+cargo run -- --readonly   # 只读查看
+cargo run                 # 允许确认后结束进程
+cargo test
 ```
+
+请在交互式终端中运行。进程列表按 PID 升序排列，每秒刷新一次。
+CPU 按整机归一，缺少上一轮采样时显示 `—`。
+
+| 按键 | 操作 |
+|---|---|
+| `↑` / `↓` 或 `k` / `j` | 移动选中行 |
+| `PgUp` / `PgDn`、`Home` / `End` | 翻页、跳到首尾 |
+| `F5` 或 `r` | 请求刷新 |
+| `Del` 或 `x` | 打开结束进程确认框 |
+| `y`、`n` 或 `Esc` | 确认，或取消 |
+| `q`、`Ctrl+C` | 正常退出，弹窗内可用 `Ctrl+C` 退出 |
+
+Linux 通过 pidfd 请求进程退出，内核不支持时拒绝操作。Windows 使用进程句柄强制终止。
+未保存的工作可能丢失。程序会保护自身、PID 0 和 PID 1，无法核验身份时也会拒绝操作。
 
 ## 文档
 

@@ -2004,6 +2004,7 @@ dependencies = [
  "clap",
  "color-eyre",
  "crossterm",
+ "libc",
  "ratatui",
  "rust-i18n",
  "serde",
@@ -2014,6 +2015,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
