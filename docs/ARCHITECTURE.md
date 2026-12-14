@@ -1,13 +1,13 @@
-# taskmgr 架构设计
+# taskmgr-tui 架构设计
 
-> 文档版本：v1.1.1
+> 文档版本：v1.1.2
 > 最后更新：2026-12-14
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
 
 ## 1. 概述
 
-taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 与 Linux。
+taskmgr-tui 是一个运行在终端里的跨平台任务管理器，支持 Windows 与 Linux。
 界面基于 ratatui，输入与终端控制基于 crossterm，采用多页签布局，
 提供进程查看与管理、系统性能监控、服务管理、启动项和登录用户查看，
 并支持独立的性能录制模式，用于游戏或测评期间记录系统占用。
@@ -407,7 +407,7 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 以下节选网络与进程两域说明编码：网络两次读取同一个采样点，不算丢弃；进程域第二次成功刷新时目标已退出。
 
 ```jsonl
-{"kind":"header","schema":1,"app":"taskmgr 0.1.0","started_at":1790000000000,"interval_ms":1000,"sampling_intervals_ms":{"networks":2000,"process":1000},"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
+{"kind":"header","schema":1,"app":"taskmgr-tui 0.1.0","started_at":1790000000000,"interval_ms":1000,"sampling_intervals_ms":{"networks":2000,"process":1000},"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
 {"kind":"sample","seq":1,"t":1790000001000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000000950},"process":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game","cpu":25.0,"memory":2147483648,"virtual_memory":8589934592,"read_bps":4096,"write_bps":8192}}
 {"kind":"sample","seq":2,"t":1790000002000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000001950},"process":null}
 {"kind":"footer","ended_at":1790000002100,"samples":2,"duration_ms":2100,"dropped":0}
@@ -418,17 +418,17 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 - 时间戳为 epoch 毫秒（UTC）。
 - `schema` 用于后续演进；新增字段保持向后兼容。
 - 默认文件位置：
-  - Linux：`$XDG_DATA_HOME/taskmgr/recordings/`，
-    默认 `~/.local/share/taskmgr/recordings/`。
-  - Windows：`%LOCALAPPDATA%\taskmgr\recordings\`。
-- 文件名：`taskmgr-YYYYMMDD-HHMMSS.jsonl`，使用 `create_new` 防止覆盖。
+  - Linux：`$XDG_DATA_HOME/taskmgr-tui/recordings/`，
+    默认 `~/.local/share/taskmgr-tui/recordings/`。
+  - Windows：`%LOCALAPPDATA%\taskmgr-tui\recordings\`。
+- 文件名：`taskmgr-tui-YYYYMMDD-HHMMSS.jsonl`，使用 `create_new` 防止覆盖。
 - 每行写完后 flush，减少进程异常退出时的用户态缓冲损失。文件末尾可能有不完整行，
   不承诺系统崩溃或断电后的持久性。
 - 正常停止时写 footer，包含样本数、时长、丢弃数。
 
 #### 启停与生命周期
 
-- CLI：`taskmgr record`，无 TUI，前台运行；Ctrl+C 触发优雅停止。
+- CLI：`taskmgr-tui record`，无 TUI，前台运行；Ctrl+C 触发优雅停止。
   可选 `--duration` 作为保险，默认手动停止。
 - TUI：快捷键或设置页动作启停；状态栏显示
   `● REC 00:01:23 · 84 条`。TUI 退出流程见 §5.8。
@@ -446,7 +446,7 @@ output_dir = ""      # 空表示平台默认目录
 ```
 
 ```text
-taskmgr record [--interval 1s] [--output <path>] [--duration 30m]
+taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
                [--process <pid> | --process-name <name>]
 ```
 
@@ -646,10 +646,10 @@ rust_i18n::i18n!("src/locales", fallback = "en-US");
 
 位置：
 
-- Linux：`$XDG_STATE_HOME/taskmgr/logs/`，
-  默认 `~/.local/state/taskmgr/logs/`。
-- Windows：`%LOCALAPPDATA%\taskmgr\logs\`。
-- 文件名：`taskmgr.YYYY-MM-DD.log`，默认保留 7 天。
+- Linux：`$XDG_STATE_HOME/taskmgr-tui/logs/`，
+  默认 `~/.local/state/taskmgr-tui/logs/`。
+- Windows：`%LOCALAPPDATA%\taskmgr-tui\logs\`。
+- 文件名：`taskmgr-tui.YYYY-MM-DD.log`，默认保留 7 天。
 
 级别优先级：`--log-level` > `RUST_LOG` > 配置 `[logging].level`，
 默认 `info`。
@@ -798,8 +798,8 @@ UI ──> PageIntent ──> app/dispatch ──> commands ──> sources（�
 
 配置文件位置：
 
-- Linux：`~/.config/taskmgr/config.toml`
-- Windows：`%APPDATA%\taskmgr\config.toml`
+- Linux：`~/.config/taskmgr-tui/config.toml`
+- Windows：`%APPDATA%\taskmgr-tui\config.toml`
 
 `config/default.toml` 通过 `include_str!` 编译期嵌入，作为内置默认值。
 
@@ -907,7 +907,7 @@ quit = "q"
 ## 13. 目录结构
 
 ```text
-taskmgr/
+taskmgr-tui/
 ├── Cargo.toml
 ├── README.md
 ├── config.example.toml
@@ -1085,7 +1085,7 @@ taskmgr/
 5. 配置、主题、键位、i18n、日志：
    热重载、语言切换、日志文件与采样线程健康。
 6. 录制：
-   headless `taskmgr record`、TUI 启停、JSONL、进程级录制。
+   headless `taskmgr-tui record`、TUI 启停、JSONL、进程级录制。
 7. 跨模块回归、文档核对、Windows 交叉检查与性能调优。
 
 每个里程碑同步完成相关单元测试、集成测试和 §15 中适用的验收场景，
@@ -1096,6 +1096,7 @@ taskmgr/
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.1.2 | 2026-12-14 | 全文应用名更新为 taskmgr-tui；移除文档索引 |
 | v1.1.1 | 2026-12-14 | 记录里程碑 2 的按域历史、按需取帧、累计计数器差分及 Linux 磁盘设备匹配规则 |
 | v1.1.0 | 2026-12-14 | 独立命令层、原生进程身份核验、固定帧视图、领域进程树、采样与录制间隔、只读回退及验收规则 |
 | v1.0.0 | 2026-12-07 | 基于设计讨论形成基线：sysinfo 数据源、分域采样、latest-value store、进程树、后台录制、GPU、i18n、日志与安全约定 |

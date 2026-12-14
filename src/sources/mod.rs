@@ -176,5 +176,5 @@ pub fn config_path() -> Option<std::path::PathBuf> {
     let dir = std::env::home_dir()?.join(".config");
     #[cfg(windows)]
     let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
-    Some(dir.join("taskmgr").join("config.toml"))
+    Some(dir.join("taskmgr-tui").join("config.toml"))
 }

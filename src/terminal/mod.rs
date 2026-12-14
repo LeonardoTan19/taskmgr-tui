@@ -25,7 +25,7 @@ struct Restore {
 
 pub fn init() -> io::Result<Session> {
     if !io::stdin().is_terminal() || !stdout().is_terminal() {
-        return Err(io::Error::other("请在交互式终端中启动 taskmgr"));
+        return Err(io::Error::other("请在交互式终端中启动 taskmgr-tui"));
     }
 
     let disable_raw = !is_raw_mode_enabled()?;

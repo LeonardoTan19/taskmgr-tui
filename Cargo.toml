@@ -1,8 +1,9 @@
 [package]
-name = "taskmgr"
+name = "taskmgr-tui"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
+license = "MIT"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }

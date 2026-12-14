@@ -1,25 +1,67 @@
-# taskmgr
+<!-- Improved compatibility of back to top link -->
+<a id="readme-top"></a>
 
-taskmgr 是一个面向 Windows 与 Linux 的终端任务管理器。当前已实现前两个里程碑。
-进程页显示 PID、CPU 和内存占用，支持确认后结束单个进程。
-性能页展示整机与各逻辑核心、内存与交换区、磁盘、网络及 GPU 的当前指标和历史图表。
+<!-- PROJECT SHIELDS -->
+[![Rust][rust-shield]][rust-url]
+[![Platform][platform-shield]][repo-url]
+[![Status][status-shield]][repo-url]
+[![License][license-shield]][license-url]
 
-架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.1.1）。
-下表列出完整规划。进程树、服务管理、语言切换、配置热重载和录制将在后续里程碑实现。
+<br />
+<div align="center">
+  <h3 align="center">taskmgr-tui</h3>
 
-## 功能规划
+  <p align="center">
+    运行在终端里的跨平台任务管理器
+    <br />
+    <a href="https://github.com/LeonardoTan19/taskmgr-tui"><strong>浏览仓库 »</strong></a>
+    <br />
+    <br />
+    <a href="docs/ARCHITECTURE.md">架构文档</a>
+  </p>
+</div>
 
-| 模块 | 能力 |
-|---|---|
-| 进程 | 进程列表、CPU/内存指标、基于 PPID 的进程树、排序与过滤、结束进程/进程树 |
-| 性能 | CPU、内存、磁盘、网络、GPU 实时使用率与历史曲线 |
-| 服务 | 服务/守护进程查看与启停（Windows SCM / Linux systemctl） |
-| 启动项 | 启动项查看与开关（注册表 + Startup 文件夹 / XDG autostart） |
-| 用户 | 登录会话与登录用户查看 |
-| 录制 | CLI 或 TUI 启停，输出 JSONL，用于游戏或测评期间记录系统占用 |
-| 通用 | 中英文界面、主题、键位自定义、只读模式、文件日志 |
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>目录</summary>
+  <ol>
+    <li><a href="#关于项目">关于项目</a>
+      <ul>
+        <li><a href="#built-with">Built With</a></li>
+      </ul>
+    </li>
+    <li><a href="#开始使用">开始使用</a>
+      <ul>
+        <li><a href="#环境要求">环境要求</a></li>
+        <li><a href="#构建">构建</a></li>
+        <li><a href="#安装">安装</a></li>
+      </ul>
+    </li>
+    <li><a href="#使用">使用</a>
+      <ul>
+        <li><a href="#键盘操作">键盘操作</a></li>
+        <li><a href="#配置">配置</a></li>
+      </ul>
+    </li>
+    <li><a href="#路线图">路线图</a></li>
+    <li><a href="#目录结构">目录结构</a></li>
+    <li><a href="#许可证">许可证</a></li>
+  </ol>
+</details>
 
-## 技术栈
+<!-- ABOUT THE PROJECT -->
+## 关于项目
+
+`taskmgr-tui` 是一个运行在终端里的跨平台任务管理器，面向 Windows 与 Linux。
+它以 Windows 任务管理器的信息组织方式为参考，在终端中提供进程列表、
+整机性能指标和历史曲线，适合在 Windows Terminal、WSL 和 Linux 终端中使用。
+
+项目当前实现到第二个里程碑：进程页与性能页可用，后续将补充进程树、服务、
+启动项、登录会话、语言切换、配置热重载和录制。
+
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
+
+### Built With
 
 | 用途 | 选择 |
 |---|---|
@@ -32,24 +74,51 @@ taskmgr 是一个面向 Windows 与 Linux 的终端任务管理器。当前已�
 | 错误 | color-eyre |
 | 国际化 | 编译期嵌入 TOML，运行时切换语言 |
 
-## 快速开始
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
+
+<!-- GETTING STARTED -->
+## 开始使用
 
 ### 环境要求
 
-- Rust 1.95 及以上（当前锁定的 sysinfo 依赖要求）
+- Rust 1.95 及以上
 - Windows 或 Linux
+- 交互式终端（程序使用备用屏幕、raw mode 和定时刷新）
 
-### 构建与运行
+### 构建
 
 ```bash
-cargo build
+git clone https://github.com/LeonardoTan19/taskmgr-tui.git
+cd taskmgr-tui
+cargo build --release
+```
+
+运行：
+
+```bash
 cargo run -- --readonly   # 只读查看
 cargo run                 # 允许确认后结束进程
 cargo test
 ```
 
-请在交互式终端中运行。进程列表按 PID 升序排列，默认每秒刷新一次。
-CPU 按整机归一，缺少上一轮采样时显示 `—`。
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
+
+<!-- USAGE -->
+## 使用
+
+启动后默认进入进程页，按 `Tab` 切换到性能页。
+
+```bash
+taskmgr-tui                 # 正常运行
+taskmgr-tui --readonly      # 只读模式
+taskmgr-tui --config <路径> # 指定配置文件
+```
+
+进程列表按 PID 升序排列，默认每秒刷新一次。CPU 按整机归一，缺少上一轮采样时显示 `—`。
+Linux 通过 pidfd 请求进程退出，内核不支持时拒绝操作。Windows 使用进程句柄强制终止。
+未保存的工作可能丢失。
+
+### 键盘操作
 
 | 按键 | 操作 |
 |---|---|
@@ -61,18 +130,11 @@ CPU 按整机归一，缺少上一轮采样时显示 `—`。
 | `y`、`n` 或 `Esc` | 确认，或取消 |
 | `q`、`Ctrl+C` | 正常退出，弹窗内可用 `Ctrl+C` 退出 |
 
-Linux 通过 pidfd 请求进程退出，内核不支持时拒绝操作。Windows 使用进程句柄强制终止。
-未保存的工作可能丢失。程序会保护自身、PID 0 和 PID 1，无法核验身份时也会拒绝操作。
+### 配置
 
-### 性能采样与配置
-
-进程、系统、磁盘、网络和 GPU 独立采样，切换页签不暂停历史记录。
-性能页可用 `PgDn` 跳过所有核心，或用方向键逐个查看设备。
-速率由相邻采样的累计字节数和实际时间差计算。首次采样、计数器重置或硬件缺少指标时显示 `—`。
-
-启动时读取 Linux 的 `~/.config/taskmgr/config.toml` 或 Windows 的 `%APPDATA%\taskmgr\config.toml`。
-也可以用 `cargo run -- --config <路径>` 指定文件。当前支持以下设置，
-以下示例与[内置默认值](src/config/default.toml)一致。
+启动时读取 Linux 的 `~/.config/taskmgr-tui/config.toml` 或
+Windows 的 `%APPDATA%\taskmgr-tui\config.toml`，也可以用 `--config <路径>` 指定文件。
+以下示例与[内置默认值](src/config/default.toml)一致：
 
 ```toml
 [intervals]
@@ -90,24 +152,33 @@ readonly = false
 ```
 
 采样间隔支持整数加 `ms`、`s` 或 `m`，最小 250ms。`points` 是每个性能域保留的最大样本数。
-配置文件无法读取、格式错误或安全项无效时启动为只读，默认路径无文件时使用内置配置。
+配置文件无法读取、格式错误或安全项无效时启动为只读；默认路径无文件时使用内置配置。
 `--readonly` 优先于文件设置。当前版本结束进程始终要求确认。
 
-## 文档
+性能页的速率由相邻采样的累计字节数和实际时间差计算。
+首次采样、计数器重置或硬件缺少指标时显示 `—`。
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) —— 架构设计基线：分层与依赖、
-  模块职责、数据流、采样模型、录制格式、配置、测试策略与里程碑。
-- [docs/README.md](docs/README.md) —— 文档索引与维护约定。
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
-架构文档是实现和目录结构的依据：**实现与文档冲突时，先更新文档，再修改代码。**
+<!-- ROADMAP -->
+## 路线图
 
-## 目录结构（规划）
+- [x] 里程碑 1：终端生命周期 + 单页签进程列表
+- [x] 里程碑 2：分域采样 + Store/History + 性能页
+- [ ] 里程碑 3：页签框架 + 进程树（排序/过滤缓存、折叠、详情、结束进程树）
+- [ ] 里程碑 4：服务、启动项、登录会话（原生 sources、写操作与权限错误分类）
+- [ ] 里程碑 5：配置、主题、键位、i18n、日志（热重载、语言切换、日志文件与采样线程健康）
+- [ ] 里程碑 6：录制（headless `taskmgr-tui record`、TUI 启停、JSONL、进程级录制）
+- [ ] 里程碑 7：跨模块回归、文档核对、Windows 交叉检查与性能调优
+
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
+
+## 目录结构
 
 ```text
-taskmgr/
+taskmgr-tui/
 ├── Cargo.toml
 ├── README.md
-├── config.example.toml
 ├── docs/
 ├── src/
 │   ├── main.rs        # 入口：初始化与模式选择
@@ -131,23 +202,19 @@ taskmgr/
 
 完整目录与模块职责见架构文档第 5、13 节。
 
-## 开发约定
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
-- **单向数据流**：`sources` → `collect` → `store/history` → `ui`，
-  UI 不直接调用采集或系统调用。
-- **平台差异只出现在 `src/sources/`**；终端差异由 crossterm 收敛在 `terminal/`。
-- **不使用 async**：线程 + 不可变快照 + 通道。
-- **页签只读快照**：应用层传入固定帧视图，页签按已显示帧处理输入。
-- **写操作与采样分离**：结束进程、服务启停等由 `commands/` 的独立执行线程处理。
+## 许可证
 
-## 里程碑
+本项目采用 MIT 许可证，详见 [LICENSE](LICENSE)。
 
-1. 终端生命周期 + 单页签进程列表：sysinfo 采集、原生进程身份核验、命令执行、确认与只读模式。
-2. 分域采样 + Store/History + 性能页：CPU、内存、磁盘、网络、GPU。
-3. 页签框架 + 进程树：排序/过滤缓存、折叠、详情、结束进程树。
-4. 服务、启动项、登录会话：原生 sources、写操作与权限错误分类。
-5. 配置、主题、键位、i18n、日志：热重载、语言切换、日志文件与采样线程健康。
-6. 录制：headless `taskmgr record`、TUI 启停、JSONL、进程级录制。
-7. 跨模块回归、文档核对、Windows 交叉检查与性能调优。
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
-每个里程碑同步完成相关测试与 Windows 目标检查。
+<!-- MARKDOWN LINKS & IMAGES -->
+[rust-shield]: https://img.shields.io/badge/rust-1.95%2B-orange?logo=rust
+[rust-url]: https://www.rust-lang.org/
+[platform-shield]: https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue
+[repo-url]: https://github.com/LeonardoTan19/taskmgr-tui
+[status-shield]: https://img.shields.io/badge/status-alpha-yellow
+[license-shield]: https://img.shields.io/badge/license-MIT-green
+[license-url]: https://github.com/LeonardoTan19/taskmgr-tui/blob/main/LICENSE
