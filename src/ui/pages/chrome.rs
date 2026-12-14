@@ -1,4 +1,5 @@
 use super::Tab;
+use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 use crate::ui::theme::palette;
 use ratatui::{
@@ -70,53 +71,48 @@ pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info
     frame.render_widget(Paragraph::new(line).bg(palette().panel), area);
 }
 
-pub fn hints(frame: &mut Frame<'_>, area: Rect, actions: &[&str], navigation: bool) {
+type Hint = (String, &'static str);
+
+pub fn hints(frame: &mut Frame<'_>, area: Rect, actions: &[Hint], navigation: bool) {
     let mut line = Line::default();
     let common = [
-        tr("key.tabs"),
-        tr("key.select"),
-        tr("key.refresh"),
-        tr("key.quit"),
-        tr("key.reload"),
-        tr("key.language"),
+        (B::NextTab.label(), tr("key.tabs")),
+        (B::Up.pair(B::Down), tr("key.select")),
+        (B::Refresh.label(), tr("key.refresh")),
+        (B::Quit.label(), tr("key.quit")),
+        (B::Record.label(), tr("key.record")),
+        (B::Reload.label(), tr("key.reload")),
+        (B::Language.label(), tr("key.language")),
     ];
     let width = area.width as usize;
     let common = if width >= 96 {
         &common[..]
     } else {
-        &common[..4]
+        &common[..5]
     };
-    let common_width = common
-        .iter()
-        .map(|s| Line::from(*s).width() + 1)
-        .sum::<usize>();
-    // Align global shortcuts on the right. Prioritize local actions in narrow terminals.
-    let reserve = if navigation && width >= 64 {
+    let size =
+        |(key, label): &Hint| Span::raw(key.as_str()).width() + Span::raw(*label).width() + 2;
+    let common_width = common.iter().map(size).sum::<usize>();
+    // Long chords must not displace every local action or underflow narrow frames.
+    let reserve = if navigation && width >= 64 && common_width + 24 <= width {
         common_width
     } else {
         0
     };
     for (items, limit) in [(actions, width - reserve), (common, width)] {
-        for hint in items {
-            let Some((key, label)) = hint.split_once(' ') else {
-                continue;
-            };
-            if line.width() + Line::from(*hint).width() + 1 > limit {
+        for hint @ (key, label) in items {
+            if label.is_empty() || line.width() + size(hint) > limit {
                 continue;
             }
             line.push_span(" ");
-            line.push_span(
-                Span::raw(crate::config::keys::label(key))
-                    .fg(palette().accent)
-                    .bold(),
-            );
+            line.push_span(Span::raw(key.clone()).fg(palette().accent).bold());
             line.push_span(format!(" {label}"));
         }
         if !navigation {
             break;
         }
         if reserve > 0 && limit < width {
-            line.push_span(" ".repeat(limit - line.width()));
+            line.push_span(" ".repeat(limit - line.width()))
         }
     }
     frame.render_widget(Paragraph::new(line).bg(palette().panel).gray(), area);
@@ -129,5 +125,13 @@ pub fn editor(frame: &mut Frame<'_>, status: Rect, keys: Rect, input: &str) {
             .fg(palette().accent),
         status,
     );
-    hints(frame, keys, &[tr("key.apply"), tr("key.cancel")], false);
+    hints(
+        frame,
+        keys,
+        &[
+            ("Enter".into(), tr("key.apply")),
+            ("Esc".into(), tr("key.cancel")),
+        ],
+        false,
+    );
 }

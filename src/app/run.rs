@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    collect::{SampleState, Sampler, SamplingPlan},
+    collect::{SampleState, Sampler},
     commands::Executor,
     config::Settings,
     events::{self, Input},
@@ -26,27 +26,7 @@ pub fn run(
     path: Option<&std::path::Path>,
     log: Option<&crate::logging::Log>,
 ) -> io::Result<()> {
-    let [
-        system,
-        processes,
-        disks,
-        networks,
-        gpus,
-        services,
-        startup,
-        sessions,
-    ] = settings.intervals;
-    let sampler = Sampler::start(SamplingPlan {
-        system,
-        processes,
-        disks,
-        networks,
-        gpus,
-        services,
-        startup,
-        sessions,
-        history_points: settings.history_points,
-    })?;
+    let sampler = Sampler::start(settings.intervals, settings.history_points)?;
     let executor = match Executor::start(settings.readonly) {
         Ok(executor) => executor,
         Err(error) => {
@@ -75,12 +55,13 @@ fn run_loop(
 ) -> io::Result<()> {
     let mut state = State::default();
     apply_ui(&mut state, &settings);
+    let invalid = settings.invalid.join(", ");
     let mut warnings = Vec::new();
     if let Some(key) = settings.warning {
         warnings.extend([tr(key), tr("config.safe")])
     }
     if !settings.invalid.is_empty() {
-        warnings.push(tr("config.invalid"))
+        warnings.extend([tr("config.invalid"), invalid.as_str()])
     }
     if log.is_none() {
         warnings.push(tr("config.log"))
@@ -94,6 +75,7 @@ fn run_loop(
     let mut stopped = Vec::new();
     let started = Instant::now();
     let mut dirty = true;
+    let mut displayed_recording = None;
     let mut displayed_age = None;
     loop {
         let now = Instant::now();
@@ -117,6 +99,15 @@ fn run_loop(
                 dirty = true;
             }
         }
+        if state.recording.as_ref().is_some_and(|r| r.finished()) {
+            notice = Some((state.stop_recording(), now + Duration::from_secs(6)));
+            dirty = true;
+        }
+        let progress = state
+            .recording
+            .as_ref()
+            .map(|r| (r.start.elapsed().as_secs(), r.samples()));
+        dirty |= displayed_recording != progress;
         let performance = state.pages.active == crate::ui::Tab::Performance;
         // Update stale ages and the moving time axis even if a source stops.
         let age = if performance
@@ -130,10 +121,32 @@ fn run_loop(
         };
         let previous = (!dirty && age == displayed_age).then_some(&state.displayed);
         if let Some(snapshot) = sampler.frame_if_changed(previous, state.pages.active) {
+            displayed_recording = progress;
+            let status = progress.map(|(seconds, count)| {
+                let elapsed = format!(
+                    "{:02}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                );
+                let mut text = msg!(
+                    "record.progress",
+                    elapsed = elapsed,
+                    count = count,
+                    key = crate::config::keys::Binding::Record.label()
+                );
+                if let Some((message, _)) = &notice {
+                    text.push_str(" · ");
+                    text.push_str(message);
+                }
+                text
+            });
             let ctx = PageCtx {
                 snapshot: &snapshot,
                 readonly: executor.is_readonly(),
-                message: notice.as_ref().map(|(text, _)| text.as_str()),
+                message: status
+                    .as_deref()
+                    .or_else(|| notice.as_ref().map(|(text, _)| text.as_str())),
                 confirm: state.pending.as_ref().map(|p| p.dialog()),
                 termination: tr(if cfg!(windows) {
                     "dialog.force"
@@ -158,7 +171,14 @@ fn run_loop(
         let Some(action) = action else { continue };
         dirty = true;
         let message = match state.dispatch(action, executor.is_readonly()) {
-            Effect::Quit => return Ok(()),
+            Effect::Quit => {
+                executor.set_readonly(true);
+                if let Some(mut recording) = state.recording.take() {
+                    recording.stop()?;
+                }
+                return Ok(());
+            }
+            Effect::Record { process } => state.toggle_recording(process, sampler, &settings),
             Effect::Redraw => continue,
             Effect::Language => {
                 crate::i18n::select(if crate::i18n::locale() == "zh-CN" {
@@ -187,9 +207,10 @@ fn run_loop(
                         log.apply(&next, path)
                     }
                     settings = next;
+                    let invalid = settings.invalid.join(", ");
                     let mut result = vec![tr("config.ok")];
                     if !settings.invalid.is_empty() {
-                        result.push(tr("config.invalid"))
+                        result.extend([tr("config.invalid"), invalid.as_str()])
                     }
                     if restart {
                         result.push(tr("config.restart"))
@@ -217,4 +238,61 @@ fn apply_ui(state: &mut State, settings: &Settings) {
     crate::i18n::select(&settings.language);
     crate::ui::theme::select(&settings.theme);
     settings.keys.install();
+}
+
+impl State {
+    fn stop_recording(&mut self) -> String {
+        let mut rec = self.recording.take().expect("active recording");
+        match rec.stop() {
+            Ok(()) => format!(
+                "{} · {}",
+                tr("record.saved"),
+                crate::common::clean_name(&rec.path.to_string_lossy())
+            ),
+            Err(e) => format!("{} · {e}", tr("record.failed")),
+        }
+    }
+    fn toggle_recording(
+        &mut self,
+        process: bool,
+        sampler: &Sampler,
+        settings: &Settings,
+    ) -> String {
+        if self.recording.is_some() {
+            return self.stop_recording();
+        }
+        let target = if process {
+            if self.displayed.processes.state != SampleState::Ready {
+                return tr("process.wait").into();
+            }
+            let Some(row) = self.pages.processes.selected(&self.displayed) else {
+                return tr("process.choose").into();
+            };
+            let Some(target) = crate::record::Target::bind(row) else {
+                return tr("record.identity").into();
+            };
+            Some(target)
+        } else {
+            None
+        };
+        match crate::record::Recorder::start(
+            sampler.store(),
+            settings,
+            target,
+            None,
+            settings.record_interval,
+            None,
+        ) {
+            Ok(rec) => {
+                let message = format!(
+                    "{} · {}",
+                    tr("record.start"),
+                    crate::common::clean_name(&rec.path.to_string_lossy())
+                );
+                self.recording = Some(rec);
+                message
+            }
+            Err(e) => format!("{} · {e}", tr("record.failed")),
+        }
+    }
 }

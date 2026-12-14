@@ -116,8 +116,7 @@ fn category_navigation_skips_many_cpu_cores() {
 
 #[test]
 fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
-    use crate::ui::Page;
-    use crossterm::event::KeyCode::*;
+    use PerformanceAction::*;
     let mut s = Snapshot::default();
     s.system.data = Some(Arc::new(SystemInfo {
         cores: vec![Some(10.); 4],
@@ -125,7 +124,7 @@ fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
     }));
     let mut page = PerformancePage::default();
     let press = |page: &mut PerformancePage, key| {
-        page.handle(page.binding(key).unwrap());
+        page.handle(PageAction::Performance(key));
         render(page, &s, 100, 24)
     };
     let initial = render(&mut page, &s, 100, 24);
@@ -136,13 +135,13 @@ fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
     press(&mut page, Left);
     assert_eq!(page.selected, 0);
     page.handle(PageAction::PageDown);
-    press(&mut page, Enter);
+    press(&mut page, Toggle);
     page.handle(PageAction::Down);
     page.handle(PageAction::Down);
     let swap = metric(&s, &page.rows[page.selected]);
     assert_eq!(swap.series.len(), 1);
     assert_eq!(swap.series[0].name, "交换区");
-    let text = press(&mut page, Char(' '));
+    let text = press(&mut page, Toggle);
     assert!(text.contains("▸ 内存"));
     assert!(text.contains("▾ CPU"));
     page.handle(PageAction::Home);

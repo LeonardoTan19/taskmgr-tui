@@ -1,6 +1,6 @@
 # taskmgr-tui 架构设计
 
-> 文档版本：v1.1.4
+> 文档版本：v1.1.5
 > 最后更新：2026-12-14
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
@@ -421,6 +421,8 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 ```
 
 
+- `system.data` 包含 `cpu`、`cores`、`memory_used`、`memory_total`、`memory_available`、`swap_used` 和 `swap_total`。
+  `disks`、`networks`、`gpus` 用 `items` 数组列出设备，每项包含 `id` 和 `name`。
 - 单位固定：字节、字节/秒、百分比 0–100。
 - 时间戳为 epoch 毫秒（UTC）。
 - `schema` 用于后续演进；新增字段保持向后兼容。
@@ -437,7 +439,7 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 
 - CLI：`taskmgr-tui record`，无 TUI，前台运行；Ctrl+C 触发优雅停止。
   可选 `--duration` 作为保险，默认手动停止。
-- TUI：快捷键或设置页动作启停；状态栏显示
+- TUI：默认按 `o` 启停系统录制，进程列表按 `O` 可附加选中进程，录制中任一录制键可停止；状态栏显示
   `● REC 00:01:23 · 84 条`。TUI 退出流程见 §5.8。
 - 写盘失败（磁盘满、无权限）时停止录制、记录日志、
   状态栏提示；不崩溃、不影响采样。
@@ -462,9 +464,8 @@ taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
 - `run.rs`：主循环，驱动事件、分发、绘制。
 - `state.rs`：全局状态，包括当前页签、弹窗栈、输入焦点、退出标志、
   状态栏消息、录制状态、共享安全策略句柄、最近成功绘制的帧视图。
-- `tabs.rs`：页签标题 i18n key、全局快捷键、注册顺序，复用 UI 的页签标识。
-- `keymap.rs`：默认键位、配置覆盖、冲突检测，
-  把输入事件映射为全局 `Action` 或页签 `PageAction`。
+- `tabs.rs`：页签注册顺序，复用 UI 的页签标识。
+- `keymap.rs`：处理输入焦点和重复事件，按 `config/keys.rs` 的生效绑定分发全局 `Action` 或页签 `PageAction`。
 - `dispatch.rs`：动作路由、只读拦截、确认流程、命令入队。
 
 输入焦点：
@@ -546,7 +547,7 @@ pub trait Page {
     fn on_snapshot(&mut self, ctx: &PageCtx<'_>);
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Vec<PageIntent>;
     fn draw(&mut self, frame: &mut Frame, area: Rect, ctx: &PageCtx<'_>);
-    fn bindings(&self) -> &[(KeyEvent, PageAction)];
+    fn focus(&self) -> crate::config::keys::Focus;
 }
 ```
 
@@ -749,10 +750,10 @@ UI ──> PageIntent ──> app/dispatch ──> commands ──> sources（�
 - 快照更新：接收新的 store 视图，按需重建派生数据。
 - 动作：处理 `PageAction`，只返回由应用层处理的操作意图。
 - 绘制：给定区域与帧对象。
-- 键位：声明本页签内的局部快捷键。
+- 键位：页面报告当前焦点，动作与适用范围在 `config/keys.rs` 中统一声明。
 
 页签实现细节留在各自目录，`ui/pages/mod.rs` 只负责枚举注册与转发。
-`app/tabs.rs` 只保存页签元数据（标题 key、顺序、全局快捷键），
+`app/tabs.rs` 只保存页签元数据（顺序），
 避免两处注册表分叉。
 
 ### 状态划分
@@ -777,7 +778,7 @@ UI ──> PageIntent ──> app/dispatch ──> commands ──> sources（�
 4. `collect/snapshot.rs` 与 `store.rs`：快照中加入对应域。
 5. `collect/sampler.rs`：加入对应采样组与默认间隔。
 6. `ui/pages/services/`：新增 `mod.rs`、`state.rs`、`view.rs`、`ops.rs`。
-7. `ui/pages/mod.rs` 与 `app/tabs.rs`：注册页签、标题 key 与快捷键。
+7. `ui/pages/mod.rs` 与 `app/tabs.rs`：注册页签和标题。动作键位在 `config/keys.rs` 中注册。
 8. 有写操作时，在 `commands/` 定义命令和执行逻辑，并在 `app/dispatch.rs` 处理意图。
 9. `src/locales/*.toml`：补充页签与列标题文案。
 
@@ -848,11 +849,19 @@ retain_days = 7
 confirm_dangerous = true
 readonly = false
 
-[keybindings]
+[keybindings.global]
 quit = "q"
-refresh = "r"
+refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+record = "o"
+next_tab = "Tab"
+prev_tab = "Shift+Tab"
+
+[keybindings.processes]
+record = "O"
+
+[keybindings.list]
 filter = "f"
 # 其余键位按同样格式覆盖；冲突时记录 warning 并保留默认值
 ```
@@ -880,10 +889,18 @@ filter = "f"
 ### 9.1 里程碑 5 的运行时行为
 
 - `R` 读取原路径，成功后取消待确认操作并更新各域周期、历史容量、可见窗口、主题、语言、键位、安全策略和日志级别。日志目录和保留天数在重启后生效。
-- `L` 临时切换语言。文本输入期间保留原始字符。可重映射的字符键见 `src/config/default.toml`，覆盖值使用一个可见 ASCII 字符。默认字符和确认键保留，冲突项回退。
+- `L` 临时切换语言。文本输入期间保留原始字符。
 - 每个采样线程读取最新周期和容量，配置更新与手动刷新共享有界唤醒通道。周期改变时重建差分基线，保留已有历史。主循环在每次唤醒时检查线程退出状态，跨页提示故障。
 - 写请求携带提交时的写权限版本。切换到只读时使之前的版本失效，即使随后恢复可写，旧请求中尚未开始的目标也会取消。
 - `logging.rs` 通过 `tracing-appender` 后台写入，按 UTC 日期滚动，仅清理超期且符合本程序日期命名的日志。相同采样错误和慢采样每域每分钟最多报告一次。
+
+### 9.2 里程碑 5.1 的键位系统
+
+1. `config/default.toml` 定义全局、列表及各页签的默认按键。`config/keys.rs` 将配置路径、动作标识、适用焦点与旧版字段位置关联。进程表头和进程行使用不同焦点，登录会话复用列表动作。
+2. `config/keys/chord.rs` 将配置字符串与终端事件规范化为相同的键码和修饰键。保留 `Ctrl+C` 退出。普通字符区分大小写，规范化 `BackTab` 与 `Shift+Tab`。
+3. 先应用旧版平铺单字符覆盖，再应用分组字符串或非空数组。数组首项用于提示，所有项均参与路由。按焦点交集检查最终映射，允许合法交换。冲突覆盖恢复默认值，继续检查直至没有新增冲突。
+4. `Page::focus` 报告页面焦点。`app/keymap.rs` 先处理紧急退出、文本输入和确认弹窗，然后按焦点查找动作。仅导航和输入允许重复按键，释放事件忽略。重载成功后换用整套新绑定。
+5. `ui/pages/chrome.rs` 按实际显示宽度排布主键和操作说明。可配置键位由动作注册表提供，翻译资源仅保存操作说明。固定的文本编辑和确认键独立处理。
 
 ## 10. 错误处理
 
@@ -991,7 +1008,7 @@ taskmgr-tui/
 2. 如需新数据，按“新增数据源”接入。
 3. 在 `ui/pages/<name>/` 新建 `mod.rs`、`state.rs`、`view.rs`；
    有写操作时增加 `ops.rs` 生成意图，在 `app/dispatch.rs` 和 `commands/` 接入命令。
-4. 实现 `Page` 契约，声明 `PageAction` 与键位。
+4. 实现 `Page` 契约，声明 `PageAction` 与焦点。在 `config/keys.rs` 注册动作并在 `config/default.toml` 设置默认键位。
 5. 在 `ui/pages/mod.rs`、`app/tabs.rs` 注册。
 6. 在 `src/locales/` 补标题与列名。
 
@@ -1117,6 +1134,7 @@ taskmgr-tui/
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.1.5 | 2026-12-14 | 记录里程碑 5.1 的分组键位、焦点路由和兼容规则 |
 | v1.1.4 | 2026-12-14 | 记录里程碑 5 的重载范围、语言与键位、采样健康和写权限版本 |
 | v1.1.3 | 2026-12-14 | 补充里程碑 4 的独立列表采样、平台开关与结果核验 |
 | v1.1.2 | 2026-12-14 | 全文应用名更新为 taskmgr-tui；移除文档索引 |

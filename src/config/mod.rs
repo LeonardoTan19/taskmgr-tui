@@ -14,6 +14,8 @@ pub struct Settings {
     pub theme: String,
     pub keys: keys::Keys,
     pub level: String,
+    pub record_interval: Duration,
+    pub output_dir: String,
     pub log_dir: String,
     pub retain_days: usize,
     pub warning: Option<&'static str>,
@@ -78,6 +80,14 @@ impl Settings {
             "sessions",
         ]
         .map(|key| duration(&get("intervals", key, |v| duration(v).is_some())).unwrap());
+        let record_interval = duration(&get("record", "interval", |v| {
+            duration(v).is_some_and(|d| !d.is_zero())
+        }))
+        .unwrap();
+        let output_dir = get("record", "output_dir", Value::is_str)
+            .as_str()
+            .unwrap()
+            .to_owned();
         let history_window = duration(&get("history", "window", |v| {
             duration(v).is_some_and(|d| !d.is_zero())
         }))
@@ -121,10 +131,7 @@ impl Settings {
                 *interval = Duration::from_millis(250)
             }
         }
-        let (keys, bad) = keys::Keys::parse(config.get("keybindings"), &defaults["keybindings"]);
-        if bad {
-            invalid.push("keybindings")
-        }
+        let keys = keys::Keys::parse(config.get("keybindings"), &mut invalid);
         let safety = config.get("safety");
         let unsafe_config = safety.is_some_and(|s| {
             !s.as_table().is_some_and(|t| {
@@ -146,6 +153,8 @@ impl Settings {
             language,
             theme,
             level,
+            record_interval,
+            output_dir,
             log_dir,
             retain_days,
             keys,
@@ -155,7 +164,10 @@ impl Settings {
 }
 
 fn duration(value: &Value) -> Option<Duration> {
-    let text = value.as_str()?.trim();
+    parse_duration(value.as_str()?)
+}
+pub fn parse_duration(text: &str) -> Option<Duration> {
+    let text = text.trim();
     let (number, factor) = if let Some(n) = text.strip_suffix("ms") {
         (n, 1)
     } else if let Some(n) = text.strip_suffix('s') {
@@ -253,14 +265,13 @@ mod tests {
         assert_eq!(settings.theme, "default");
         assert_eq!(settings.language, "en-US");
         assert_eq!(settings.retain_days, 7);
-        assert!(settings.invalid.contains(&"keybindings"));
+        use keys::Binding;
+        assert!(settings.invalid.contains(&"global.quit"));
         settings.keys.install();
-        assert_eq!(keys::resolve('g'), Some('f'));
-        assert_eq!(keys::resolve('f'), None);
-        assert_eq!(keys::label("f"), "g");
-        for key in ['q', 'r', 'x'] {
-            assert_eq!(keys::resolve(key), Some(key))
-        }
-        keys::Keys::default().install();
+        assert_eq!(Binding::Filter.label(), "g");
+        assert_eq!(Binding::Quit.label(), "q");
+        assert_eq!(Binding::Refresh.label(), "r");
+        assert_eq!(Binding::Kill.label(), "f");
+        Settings::parse("").keys.install();
     }
 }

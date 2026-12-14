@@ -19,6 +19,7 @@ pub struct ProcessRow {
     pub target: Option<ProcessTarget>,
     pub name: String,
     pub cpu_percent: Option<f32>,
+    pub metrics: ProcessMetrics,
     pub memory_bytes: u64,
 }
 
@@ -27,4 +28,15 @@ pub enum Termination {
     Exited,
     Skipped,
     Cancelled,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProcessMetrics {
+    // Recording also supports protected rows that cannot be terminated.
+    pub instance: Option<u64>,
+    pub exited: bool,
+    pub exe: Option<String>,
+    pub virtual_memory: u64,
+    pub read_bps: Option<u64>,
+    pub write_bps: Option<u64>,
 }

@@ -1,11 +1,12 @@
 use super::{ProcessSource, can_target, native};
 use crate::core::{ProcessKey, ProcessRow, ProcessTarget, SourceError};
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Instant};
 use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
 #[derive(Default)]
 pub(super) struct Sampler {
     system: Option<System>,
+    last: Option<Instant>,
     previous: HashSet<(ProcessKey, Option<u64>)>,
 }
 
@@ -25,7 +26,9 @@ impl ProcessSource for Sampler {
             ProcessRefreshKind::nothing()
                 .without_tasks()
                 .with_cpu()
-                .with_memory(),
+                .with_memory()
+                .with_exe(sysinfo::UpdateKind::Always)
+                .with_disk_usage(),
         );
         // A successful local enumeration must include at least this process.
         if count == 0 || system.processes().is_empty() {
@@ -33,6 +36,8 @@ impl ProcessSource for Sampler {
             return Err(SourceError::Unavailable);
         }
 
+        let now = Instant::now();
+        let elapsed = self.last.replace(now).map(|t| now.duration_since(t));
         let mut seen = HashSet::with_capacity(count);
         let mut rows = Vec::with_capacity(count);
         for p in system.processes().values() {
@@ -40,16 +45,26 @@ impl ProcessSource for Sampler {
                 pid: p.pid().as_u32(),
                 start_time: p.start_time(),
             };
-            let target = if can_target(key.pid)
-                && !matches!(p.status(), ProcessStatus::Zombie | ProcessStatus::Dead)
-            {
-                identities
-                    .instance(key)
-                    .map(|instance| ProcessTarget { key, instance })
-            } else {
+            let exited = matches!(p.status(), ProcessStatus::Zombie | ProcessStatus::Dead);
+            let instance = if exited {
                 None
+            } else {
+                identities.instance(key)
             };
-            let identity = (key, target.map(|target| target.instance));
+            let target = instance
+                .filter(|_| can_target(key.pid))
+                .map(|instance| ProcessTarget { key, instance });
+            let identity = (key, instance);
+            let rate = |bytes: u64| -> Option<u64> {
+                if instance.is_none() || !self.previous.contains(&identity) {
+                    return None;
+                }
+                (u128::from(bytes) * 1_000_000_000)
+                    .checked_div(elapsed?.as_nanos())?
+                    .try_into()
+                    .ok()
+            };
+            let io = p.disk_usage();
             let cpu = p.cpu_usage();
             let cpu_percent =
                 (self.previous.contains(&identity) && !system.cpus().is_empty() && cpu.is_finite())
@@ -63,6 +78,14 @@ impl ProcessSource for Sampler {
                 target,
                 name,
                 cpu_percent,
+                metrics: crate::core::ProcessMetrics {
+                    instance,
+                    exited,
+                    exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
+                    virtual_memory: p.virtual_memory(),
+                    read_bps: rate(io.read_bytes),
+                    write_bps: rate(io.written_bytes),
+                },
                 memory_bytes: p.memory(),
             });
             seen.insert(identity);

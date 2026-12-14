@@ -1,4 +1,5 @@
-use super::{Page, PageAction, PageCtx, PageIntent, Tab, chrome, page::FilterAction};
+use super::{Page, PageAction, PageCtx, PageIntent, Tab, chrome};
+use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 use crate::ui::theme::palette;
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     core::{Change, Entry},
     ui::Dialog,
 };
-use crossterm::event::KeyCode;
+
 use ratatui::{
     Frame,
     layout::{
@@ -121,15 +122,14 @@ impl Page for Listing {
             .unwrap_or(self.index);
         self.select(index, rows);
     }
-    fn binding(&self, key: KeyCode) -> Option<PageAction> {
-        if self.tab != Tab::Startup
-            && (self.editing.is_some()
-                || key == KeyCode::Char('f')
-                || (key == KeyCode::Esc && !self.filter.is_empty()))
-        {
-            return FilterAction::binding(key, self.editing.is_some());
+    fn focus(&self) -> crate::config::keys::Focus {
+        use crate::config::keys::Focus;
+        match self.tab {
+            Tab::Services => Focus::Services,
+            Tab::Startup => Focus::Startup,
+            Tab::Sessions => Focus::Sessions,
+            _ => unreachable!(),
         }
-        (key == KeyCode::Char(' ') && self.tab != Tab::Sessions).then_some(PageAction::Toggle)
     }
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         let view = self.view(ctx.snapshot);
@@ -227,6 +227,10 @@ impl Page for Listing {
             .highlight_symbol("› ")
             .row_highlight_style(Style::new().bg(palette().accent).fg(Color::Black));
         frame.render_stateful_widget(table, body, &mut self.table);
+        if let Some(input) = &self.editing {
+            chrome::editor(frame, status, footer, input);
+            return;
+        }
         let text = match view.state {
             SampleState::Pending => tr("listing.loading").into(),
             SampleState::Stopped => tr("health.stopped").into(),
@@ -240,6 +244,7 @@ impl Page for Listing {
             ),
             SampleState::Ready if !self.filter.is_empty() => msg!(
                 "filter.list",
+                clear = B::Clear.label(),
                 filter = self.filter,
                 result = if self.visible.is_empty() {
                     tr("listing.no_match")
@@ -272,22 +277,22 @@ impl Page for Listing {
                 None => "",
             }
         };
-        if let Some(input) = &self.editing {
-            chrome::editor(frame, status, footer, input);
-            return;
-        }
         if ctx.confirm.is_none() {
             chrome::hints(
                 frame,
                 footer,
                 &[
-                    if self.tab == Tab::Startup {
-                        ""
-                    } else {
-                        tr("key.filter")
-                    },
-                    hint.trim(),
-                    tr("key.page"),
+                    (B::Filter.label(), tr("key.filter")),
+                    (
+                        (if self.tab == Tab::Startup {
+                            B::Startup
+                        } else {
+                            B::Service
+                        })
+                        .label(),
+                        hint,
+                    ),
+                    (B::PageUp.pair(B::PageDown), tr("key.page")),
                 ],
                 true,
             );

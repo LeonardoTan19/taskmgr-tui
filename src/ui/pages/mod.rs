@@ -4,7 +4,7 @@ pub mod page;
 pub(super) mod performance;
 pub(super) mod processes;
 pub use crate::core::Domain as Tab;
-use crossterm::event::KeyCode;
+
 use page::{Page, PageAction, PageCtx, PageIntent};
 
 #[derive(Default)]
@@ -34,11 +34,11 @@ impl Pages {
             tab => self.listings.get(tab).confirm_visible,
         }
     }
-    pub fn binding(&self, key: KeyCode) -> Option<PageAction> {
+    pub fn focus(&self) -> crate::config::keys::Focus {
         match self.active {
-            Tab::Processes => self.processes.binding(key),
-            Tab::Performance => self.performance.binding(key),
-            tab => self.listings.get(tab).binding(key),
+            Tab::Processes => self.processes.focus(),
+            Tab::Performance => self.performance.focus(),
+            tab => self.listings.get(tab).focus(),
         }
     }
     fn current(&mut self) -> &mut dyn Page {
@@ -59,5 +59,45 @@ impl Pages {
         }
         page.on_snapshot(ctx);
         page.draw(frame, ctx);
+    }
+}
+
+#[test]
+fn filter_editor_owns_the_entire_status_line() {
+    use crate::{collect::Snapshot, ui::FilterAction};
+    use ratatui::{Terminal, backend::TestBackend};
+    crate::i18n::select("en-US");
+    let mut snapshot = Snapshot::default();
+    snapshot.processes.data = Some(Vec::new().into());
+    let ctx = PageCtx {
+        snapshot: &snapshot,
+        readonly: false,
+        confirm: None,
+        termination: "",
+        message: Some("accounts-daemon.service  Accounts Service"),
+    };
+    let mut pages = Pages::default();
+    let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+    for tab in [Tab::Processes, Tab::Services, Tab::Startup, Tab::Sessions] {
+        pages.active = tab;
+        let mut status = |pages: &mut Pages| {
+            terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+            let buf = terminal.backend().buffer();
+            (0..80)
+                .map(|x| buf[(x, 10)].symbol())
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        assert_eq!(status(&mut pages), ctx.message.unwrap());
+        for (action, expected) in [
+            (FilterAction::Begin, "Filter ▏"),
+            (FilterAction::Input('a'), "Filter a▏"),
+            (FilterAction::Erase, "Filter ▏"),
+            (FilterAction::Cancel, ctx.message.unwrap()),
+        ] {
+            pages.handle(PageAction::Filter(action), &ctx);
+            assert_eq!(status(&mut pages), expected, "{tab:?}");
+        }
     }
 }

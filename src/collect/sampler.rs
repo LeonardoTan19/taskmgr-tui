@@ -22,19 +22,6 @@ use crate::{
 
 const MIN_INTERVAL: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Debug)]
-pub struct SamplingPlan {
-    pub system: Duration,
-    pub processes: Duration,
-    pub disks: Duration,
-    pub networks: Duration,
-    pub services: Duration,
-    pub startup: Duration,
-    pub sessions: Duration,
-    pub gpus: Duration,
-    pub history_points: usize,
-}
-
 struct Worker {
     wake: SyncSender<()>,
     thread: JoinHandle<()>,
@@ -66,92 +53,140 @@ impl SampleSize for crate::core::SystemInfo {
 }
 
 pub struct Sampler {
-    performance: [Worker; 4],
     store: Arc<Store>,
-    processes: Worker,
-    services: Worker,
-    startup: Worker,
-    sessions: Worker,
+    workers: Vec<(Domain, Worker)>,
 }
 
 impl Sampler {
-    pub fn start(plan: SamplingPlan) -> io::Result<Self> {
-        let store = Arc::new(Store::default());
-        let processes = Self::spawn_domain(
-            &store,
+    pub fn store(&self) -> Arc<Store> {
+        self.store.clone()
+    }
+
+    pub fn start(intervals: [Duration; 8], points: usize) -> io::Result<Self> {
+        let mut sampler = Self::performance(intervals, points.max(1))?;
+        let store = &sampler.store;
+        sampler.workers.extend([
+            (
+                Domain::Processes,
+                Self::processes(store, intervals[1], None)?,
+            ),
+            (
+                Domain::Services,
+                Self::spawn_domain(
+                    store,
+                    "services",
+                    intervals[5],
+                    0,
+                    |s| &mut s.services,
+                    None,
+                    |_| || Native.services(),
+                )?,
+            ),
+            (
+                Domain::Startup,
+                Self::spawn_domain(
+                    store,
+                    "startup",
+                    intervals[6],
+                    0,
+                    |s| &mut s.startup,
+                    None,
+                    |_| || Native.startup(),
+                )?,
+            ),
+            (
+                Domain::Sessions,
+                Self::spawn_domain(
+                    store,
+                    "sessions",
+                    intervals[7],
+                    0,
+                    |s| &mut s.sessions,
+                    None,
+                    |_| || Native.sessions(),
+                )?,
+            ),
+        ]);
+        Ok(sampler)
+    }
+
+    pub fn headless(
+        intervals: [Duration; 8],
+        first: Option<SyncSender<Snapshot>>,
+    ) -> io::Result<Self> {
+        let mut sampler = Self::performance(intervals, 0)?;
+        if first.is_some() {
+            sampler.workers.push((
+                Domain::Processes,
+                Self::processes(&sampler.store, intervals[1], first)?,
+            ));
+        }
+        Ok(sampler)
+    }
+
+    fn processes(
+        store: &Arc<Store>,
+        interval: Duration,
+        first: Option<SyncSender<Snapshot>>,
+    ) -> io::Result<Worker> {
+        Self::spawn_domain(
+            store,
             "processes",
-            plan.processes,
+            interval,
             0,
             |s| &mut s.processes,
+            first,
             |_| {
                 let mut source = process_source();
                 move || source.sample()
             },
-        )?;
-        let points = plan.history_points.max(1);
-        let performance = [
+        )
+    }
+
+    fn performance(intervals: [Duration; 8], points: usize) -> io::Result<Self> {
+        let store = Arc::new(Store::default());
+        let workers = [
             Self::spawn_domain(
                 &store,
                 "system",
-                plan.system,
+                intervals[0],
                 points,
                 |s| &mut s.system,
+                None,
                 diff::system,
             )?,
             Self::spawn_domain(
                 &store,
                 "disks",
-                plan.disks,
+                intervals[2],
                 points,
                 |s| &mut s.disks,
+                None,
                 diff::disks,
             )?,
             Self::spawn_domain(
                 &store,
                 "networks",
-                plan.networks,
+                intervals[3],
                 points,
                 |s| &mut s.networks,
+                None,
                 diff::networks,
             )?,
             Self::spawn_domain(
                 &store,
                 "gpus",
-                plan.gpus,
+                intervals[4],
                 points,
                 |s| &mut s.gpus,
+                None,
                 diff::gpus,
             )?,
-        ];
-        Ok(Self {
-            services: Self::spawn_domain(
-                &store,
-                "services",
-                plan.services,
-                0,
-                |s| &mut s.services,
-                |_| || Native.services(),
-            )?,
-            startup: Self::spawn_domain(
-                &store,
-                "startup",
-                plan.startup,
-                0,
-                |s| &mut s.startup,
-                |_| || Native.startup(),
-            )?,
-            sessions: Self::spawn_domain(
-                &store,
-                "sessions",
-                plan.sessions,
-                0,
-                |s| &mut s.sessions,
-                |_| || Native.sessions(),
-            )?,
-            store,
-            processes,
-            performance,
-        })
+        ]
+        .into_iter()
+        .map(|w| (Domain::Performance, w))
+        .collect();
+        Ok(Self { store, workers })
     }
 
     fn spawn_domain<T: SampleSize + 'static, F: FnMut() -> Result<T, SourceError> + 'static>(
@@ -160,6 +195,7 @@ impl Sampler {
         interval: Duration,
         capacity: usize,
         domain: fn(&mut Snapshot) -> &mut DomainView<T>,
+        first: Option<SyncSender<Snapshot>>,
         factory: fn(Duration) -> F,
     ) -> io::Result<Worker> {
         let interval = interval.max(MIN_INTERVAL);
@@ -174,6 +210,7 @@ impl Sampler {
                 // Only the constructor crosses the thread boundary. In particular,
                 // the GPU source itself need not implement Send.
                 let outcome = catch_unwind(|| {
+                    let mut first = first;
                     let mut interval = interval;
                     let mut sample = factory(interval);
                     let mut last_failure = None;
@@ -216,6 +253,11 @@ impl Sampler {
                             last_slow = Some(started);
                         }
                         publisher.publish_domain(domain, result, capacity);
+                        // Capture the exact first publication even if the CLI is delayed.
+                        if let Some(tx) = first.take() {
+                            let view = publisher.view();
+                            let _ = tx.try_send(view);
+                        }
                         if !wait_for_next(&rx, started, interval) {
                             break;
                         }
@@ -243,14 +285,7 @@ impl Sampler {
 
     pub fn refresh(&self, domain: Domain) {
         // A pending request already wakes the worker. No need to queue a second one.
-        let workers = match domain {
-            Domain::Performance => self.performance.as_slice(),
-            Domain::Processes => std::slice::from_ref(&self.processes),
-            Domain::Services => std::slice::from_ref(&self.services),
-            Domain::Startup => std::slice::from_ref(&self.startup),
-            Domain::Sessions => std::slice::from_ref(&self.sessions),
-        };
-        for worker in workers {
+        for (_, worker) in self.workers.iter().filter(|(group, _)| *group == domain) {
             let _ = worker.wake.try_send(());
         }
     }
@@ -266,37 +301,33 @@ impl Sampler {
             startup,
             sessions,
         ] = intervals;
-        for (worker, interval) in self.performance.iter().zip([system, disks, networks, gpus]) {
-            worker.configure(interval, points);
+        for ((domain, worker), interval) in self.workers.iter().zip([
+            system, disks, networks, gpus, processes, services, startup, sessions,
+        ]) {
+            worker.configure(
+                interval,
+                if *domain == Domain::Performance {
+                    points
+                } else {
+                    0
+                },
+            );
         }
-        self.processes.configure(processes, 0);
-        self.services.configure(services, 0);
-        self.startup.configure(startup, 0);
-        self.sessions.configure(sessions, 0);
     }
 
     pub fn stopped(&self) -> impl Iterator<Item = &str> {
-        self.performance
+        self.workers
             .iter()
-            .chain([
-                &self.processes,
-                &self.services,
-                &self.startup,
-                &self.sessions,
-            ])
-            .filter(|w| w.thread.is_finished())
-            .filter_map(|w| w.thread.thread().name())
+            .filter(|(_, w)| w.thread.is_finished())
+            .filter_map(|(_, w)| w.thread.thread().name())
     }
 
     pub fn stop(self) {
-        // Closing the only sender interrupts even a long scheduled wait.
         let deadline = Instant::now() + Duration::from_millis(250);
-
         let workers: Vec<_> = self
-            .performance
+            .workers
             .into_iter()
-            .chain([self.processes, self.services, self.startup, self.sessions])
-            .map(|worker| {
+            .map(|(_, worker)| {
                 drop(worker.wake);
                 worker.thread
             })
@@ -342,6 +373,7 @@ mod tests {
             Duration::ZERO,
             0,
             |s| &mut s.processes,
+            None,
             |_| || PanickingSource.sample(),
         )
         .unwrap();
@@ -375,6 +407,7 @@ mod tests {
             Duration::from_secs(60),
             10,
             |s| &mut s.disks,
+            None,
             |_| || Ok(Vec::new()),
         )
         .unwrap();
