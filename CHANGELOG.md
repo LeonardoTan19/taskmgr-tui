@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0](https://github.com/LeonardoTan19/taskmgr-tui/releases/tag/v0.1.0) - 2026-12-14
+
+### Added
+
+- 实现分域采样、历史图表与性能监控页（里程碑 2）
+- 实现终端进程列表、只读模式与进程身份核验（里程碑 1）
+
+### Other
+
+- 添加 GitHub Actions 构建与 release-plz 发布流程 ([#1](https://github.com/LeonardoTan19/taskmgr-tui/pull/1))
+- 修订 taskmgr 架构设计基线至 v1.1.0
+- 初始化项目与架构文档
