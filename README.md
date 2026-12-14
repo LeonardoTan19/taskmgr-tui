@@ -101,6 +101,33 @@ cargo run                 # 允许确认后结束进程
 cargo test
 ```
 
+### 安装
+
+**一键安装（推荐）**
+
+Linux / WSL：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LeonardoTan19/taskmgr-tui/main/scripts/install.sh | sh
+```
+
+Windows PowerShell：
+
+```powershell
+irm https://raw.githubusercontent.com/LeonardoTan19/taskmgr-tui/main/scripts/install.ps1 | iex
+```
+
+**手动下载**
+
+从 [Releases](https://github.com/LeonardoTan19/taskmgr-tui/releases) 下载：
+
+| 平台 | 架构 | 文件 |
+|---|---|---|
+| Linux（glibc） | x86_64 | `taskmgr-tui-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux（musl） | x86_64 | `taskmgr-tui-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz` |
+| Linux（glibc） | aarch64 | `taskmgr-tui-vX.Y.Z-aarch64-unknown-linux-gnu.tar.gz` |
+| Windows | x86_64 | `taskmgr-tui-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
+
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 <!-- USAGE -->
