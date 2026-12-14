@@ -131,6 +131,10 @@ impl ProcessPage {
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
+        if let Some(input) = &self.editing {
+            chrome::editor(frame, status, keys, input);
+            return;
+        }
         let (status_text, color) = match ctx.message {
             None if self.header.is_some() => health(ctx.snapshot),
             None if !self.view.tree
@@ -180,10 +184,6 @@ impl ProcessPage {
             Paragraph::new(status_text).bg(palette().panel).fg(color),
             status,
         );
-        if let Some(input) = &self.editing {
-            chrome::editor(frame, status, keys, input);
-            return;
-        }
         if let Some(crate::ui::Dialog::Process(target, count)) = ctx.confirm {
             if count.is_some() && area.width < 36 {
                 frame.render_widget(tr("dialog.resize"), keys);
