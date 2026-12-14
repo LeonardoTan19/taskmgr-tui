@@ -1,7 +1,7 @@
 # taskmgr 架构设计
 
-> 文档版本：v1.0.0
-> 最后更新：2026-12-07
+> 文档版本：v1.1.0
+> 最后更新：2026-12-14
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
 
@@ -12,11 +12,12 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 提供进程查看与管理、系统性能监控、服务管理、启动项和登录用户查看，
 并支持独立的性能录制模式，用于游戏或测评期间记录系统占用。
 
-系统数据主要由 sysinfo 采集；sysinfo 未覆盖的服务、启动项、登录会话
-由平台原生实现补充。所有与操作系统相关的系统调用集中在 `sources/`。
+系统指标主要由 sysinfo 采集。服务、启动项、登录会话和需要可靠进程身份的操作
+由 `sources/` 下的平台适配器提供。终端控制由 `terminal/` 管理。
 
 本文档描述项目的分层结构、模块职责、数据流、扩展方式与关键设计取舍。
-它是目录结构决策的依据：新增代码时应先确认它属于哪一层。
+分层、依赖方向、数据语义与验收场景是设计约束。目录和 Rust 片段用于说明职责，
+具体文件可随功能落地，示例省略了部分类型与字段。
 
 ## 2. 设计目标与非目标
 
@@ -58,7 +59,7 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 3. **页签只读快照**
 
    页签自身只维护 UI 状态（选中行、排序键、过滤词、折叠状态、滚动位置），
-   业务数据一律来自 `collect/store`。
+   应用层通过 `PageCtx` 传入固定的快照与历史视图，页签不持有 Store。
 
 4. **页签之间不横向引用**
 
@@ -78,7 +79,7 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 
 7. **不可变快照发布**
 
-   发生变化的域发布新的 `Arc`，未变化的域复用旧 `Arc`；
+   每次成功采样发布新的数据 `Arc`，未刷新或失败时保留原数据句柄。
    已发布的域数据不再原地修改。页签缓存以 `Arc::ptr_eq` 判断失效，
    不使用全局递增 revision。
 
@@ -92,28 +93,27 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 | 层 | 目录 | 职责 | 允许依赖 |
 |---|---|---|---|
 | 入口层 | `main.rs`, `cli.rs` | 参数解析、初始化、选择 TUI / 录制模式 | 所有层 |
-| 应用层 | `app/` | 全局状态、页签注册、主循环、动作分发、键位映射、录制控制 | `core`, `config`, `collect`, `record`, `ui`, `i18n`, `events`, `common` |
+| 应用层 | `app/` | 全局状态、页签注册、主循环、动作分发、键位映射、录制控制 | `core`, `config`, `collect`, `commands`, `record`, `ui`, `i18n`, `events`, `common` |
 | 配置层 | `config/` | 配置定位、加载、默认值、主题原始值 | `common` |
-| 领域层 | `core/` | 纯数据类型、全局动作枚举，无 IO | `common` |
+| 领域层 | `core/` | 领域类型、进程树算法、全局动作枚举，无 IO | `common` |
 | 数据源层 | `sources/` | sysinfo 适配、平台原生数据源、写操作 | `core`, `common` |
-| 调度层 | `collect/` | 分域采样、差分、历史、共享快照、命令队列 | `core`, `sources`, `common` |
+| 调度层 | `collect/` | 分域采样、差分、历史、共享快照 | `core`, `sources`, `common` |
+| 命令层 | `commands/` | 写命令、执行队列、安全策略、结果 | `core`, `sources`, `common` |
 | 记录层 | `record/` | 会话录制、JSONL 格式、headless 入口 | `core`, `collect`, `config`, `common` |
 | 渲染层 | `ui/` | 布局、组件、页签绘制、页面契约 | `core`, `config`, `collect`, `i18n`, `common` |
-| 事件层 | `events/` | 输入、定时、命令结果与通知的合并 | `crossterm`, `core`, `collect`, `common` |
+| 事件层 | `events/` | 输入、定时、命令结果与通知的合并 | `crossterm`, `core`, `collect`, `commands`, `common` |
 | 终端层 | `terminal/` | raw mode、备用屏幕、恢复、panic hook | `crossterm` |
 | 国际化层 | `i18n/` | 语言选择、rust-i18n 初始化、运行时切换 | 无 |
 | 通用层 | `common/` | 格式化、单位、时间、错误 | 无 |
 
-依赖方向必须是自上而下或同层内的单向引用，禁止出现环：
+主要依赖如下，箭头指向被依赖的模块。完整依赖范围以表格为准，禁止循环依赖。
 
 ```text
-main ──> app ──> ui ──────────────> core ──> common
- │        │       │                  ▲
- │        │       └──> collect ──> sources
- │        ├──> record ──> collect
- │        ├──> config ──> common
- │        ├──> i18n
- │        └──> events ──> crossterm
+main ──> app ──> ui ──────────> collect ──> sources ──> core ──> common
+ │        ├──> record ────────> collect
+ │        ├──> commands ──────> sources
+ │        ├──> events ────────> commands, collect, crossterm
+ │        └──> config, i18n
  ├──> terminal ──> crossterm
  └──> record（headless 模式）
 ```
@@ -123,8 +123,9 @@ main ──> app ──> ui ──────────────> core ─
 - `sources` 是唯一允许出现系统平台条件编译的层。
 - `events` 不依赖 `app`；它只产出输入、tick、命令结果等事件，
   按键到动作的转换由 `app/keymap.rs` 完成，避免 `app ↔ events` 环。
-- `ui` 不依赖 `app`、`sources`、`record`，只读 `collect/store`、
-  `config` 与 `i18n`。
+- `ui` 不依赖 `app`、`sources`、`record`、`commands`。只使用 `collect` 提供的只读视图类型。
+- `collect` 与 `commands` 分别管理采样和写操作，互不依赖。
+  `app` 收到命令结果后向受影响的采样组请求刷新。
 - `record` 不依赖 `ui`；TUI 的录制启停由 `app` 控制，
   录制状态存放在应用状态中供状态栏读取。
 - 主循环由 `app/run.rs` 持有，`main.rs` 只做初始化与模式选择。
@@ -133,12 +134,13 @@ main ──> app ──> ui ──────────────> core ─
 
 ### 5.1 `core/`
 
-统一的领域模型，全部是纯数据结构与枚举，不包含 IO。
+统一的领域模型与纯计算逻辑，不包含 IO。
 
 | 文件 | 内容 |
 |---|---|
 | `action.rs` | 全局动作枚举 `Action` |
-| `process.rs` | 进程条目、进程状态、进程身份 `ProcessKey` |
+| `process.rs` | 进程条目、进程状态、展示键 `ProcessKey` 与操作目标 `ProcessTarget` |
+| `process_tree.rs` | 父子关系、环检测、完整后代查询 |
 | `system.rs` | 整机 CPU、内存、交换区快照 |
 | `disk.rs` | 分区、容量、磁盘 IO |
 | `network.rs` | 网络接口、地址、收发速率 |
@@ -151,16 +153,19 @@ main ──> app ──> ui ──────────────> core ─
 跨平台类型约定：
 
 - PID、PPID 统一为 `u32`，缺失用 `Option`。
-- 进程身份使用 `ProcessKey { pid, start_time }`，不能只用 PID；
-  PID 会复用，折叠状态与选中行必须能区分先后两个进程。
+- `ProcessKey { pid, start_time }` 用于列表选中、折叠和跨帧匹配。
+  sysinfo 的启动时间精度为秒，同一秒内复用 PID 时这个键可能重复。
+  写操作使用 `ProcessTarget`，包含展示键和采样时取得的原生实例标识。
+  标识在 `core` 中用不透明值表示，仅由 `sources` 构造和核验，原生句柄留在平台层。
+  缺少可靠标识时仍可展示进程，但禁用相关写操作并说明原因。
 - 容量、速率统一为字节数与每秒字节数。
 - 百分比统一为 `f32`，范围 0–100：
   - 系统 CPU、GPU 使用率天然是 0–100。
   - 进程 CPU 采用**整机归一**：sysinfo 的值可能超过 100，
     展示前除以逻辑核数，使其落在 0–100。
 - 时间：
-  - 展示与历史点使用 `SystemTime`；
-  - 计算刷新间隔、速率使用单调时钟 `Instant`。
+  - 展示与录制的绝对时间使用 `SystemTime`；
+  - 计算刷新间隔、速率、过期时长及历史点的相对位置使用单调时钟 `Instant`。
 - 全局 `Action` 放在 `core/action.rs`，使 `app`、`ui`、`events`
   都能依赖它而不形成环。
 
@@ -168,22 +173,20 @@ main ──> app ──> ui ──────────────> core ─
 
 数据源层，负责“从哪里读取系统数据”和“如何执行写操作”。
 
-> 原文档中该层叫 `platform/`。引入 sysinfo 后，大部分实现是跨平台适配，
-> 真正与平台强相关的只剩服务、启动项、登录会话，因此改名为 `sources/`。
-
 目录结构：
 
 ```text
 sources/
 ├── { mod, traits, factory, error }
 ├── sysinfo/  { mod, system, process, disk, network, gpu }
-├── linux/    { mod, service, startup, session }
-└── windows/  { mod, service, startup, session }
+├── linux/    { mod, process, service, startup, session }
+└── windows/  { mod, process, service, startup, session }
 ```
 
 按数据域拆分的 trait：
 
-- `ProcessSource`：进程列表、结束进程。
+- `ProcessSource`：采集进程列表，关联同一进程实例的原生标识。
+- `ProcessControl`：验证目标、结束进程并等待结果，见 §5.12。
 - `SystemSource`：CPU、内存。
 - `DiskSource`、`NetworkSource`：存储与网络。
 - `GpuSource`：GPU 使用率与显存。
@@ -195,15 +198,12 @@ sources/
 
 - trait 方法返回 `Result<_, SourceError>`；错误分类为
   `Unavailable`、`Denied`、`Unsupported`、`Io` 等，供 UI 给出不同提示。
-- 某个平台暂不支持某类数据时，返回 `Unsupported` 或空结果，
-  不终止程序。
-- 每个采样线程在自身内部通过 `factory` 构造 source；
-  不要把 source 从主线程移动到采样线程。
-  这既避免共享可变状态，也规避 sysinfo 类型的 `Send` 限制。
-- **GPU 是特例**：`sysinfo::Gpus` 是 `!Send + !Sync`，不能放进跨线程
-  trait object。GPU 采样线程在自己的闭包里构造并持有 `Gpus`，
-  对外只发布纯数据 `GpuInfo`；factory 提供的是 GPU 线程入口，
-  而不是已构造的 boxed source。
+- 不支持整个域时返回 `Unsupported`，权限不足返回 `Denied`。只有成功枚举且确实无条目时
+  才返回空列表。个别指标不可用时返回 `None`。无法确认枚举成功时报告不可用，
+  避免把暂时读不到的进程判定为退出。
+- 采样线程与命令执行线程各自在本线程调用 `factory` 构造所需的 source。
+  GPU 也遵循此约定，`Gpus` 留在采样线程内，只发布纯数据 `GpuInfo`。
+  线程的创建、调度和停止归调用方，factory 只负责构造。
 
 sysinfo 覆盖情况：
 
@@ -212,7 +212,7 @@ sysinfo 覆盖情况：
 | CPU / 内存 | 是 | — |
 | 进程列表、父子关系、CPU、内存 | 是 | — |
 | 进程命令行、可执行文件、cwd | 是（受权限限制） | — |
-| 结束进程 | 是（`kill` / `kill_with` / `kill_and_wait`） | — |
+| 进程身份核验与结束 | 仅凭 sysinfo 的 PID 和秒级启动时间不足以确认身份 | Linux / Windows 原生进程适配器 |
 | 磁盘容量与 IO | 是 | — |
 | 网络接口与流量 | 是 | — |
 | GPU 使用率与显存 | 是（部分平台/驱动可能返回 `None`） | — |
@@ -237,12 +237,10 @@ sysinfo 覆盖情况：
 把“读取系统信息”变成“可被 UI 消费的快照”。
 
 - `sampler.rs`：分域采样线程与调度。
-- `snapshot.rs`：一次采样的聚合产物，是 UI 的唯一当前数据来源。
+- `snapshot.rs`：各域最近一次发布结果的聚合视图，各域采样时间可以不同。
 - `diff.rs`：速率与 CPU 归一化。
 - `history.rs`：固定长度环形缓冲，保存最近 N 个点供图表使用。
 - `store.rs`：跨页签共享的最新快照与历史。
-- `command.rs`：写操作命令、执行队列与结果。
-- `process_ops.rs`：结束进程、结束进程树等操作的执行与结果映射。
 
 #### 分域采样
 
@@ -268,6 +266,7 @@ sysinfo 覆盖情况：
   - disks / networks ≥ 250ms；
   - services ≥ 1s；
   - startup / sessions ≥ 5s。
+- `RefreshNow` 与定时刷新共用最小间隔限制，过早到达的请求合并到下一次允许的刷新。
 - 首次采样时 CPU、进程 CPU、GPU 使用率不可用，
   展示占位符而不是 0。
 - 如果两次采样的时间差异常（休眠、挂起、时钟调整），
@@ -277,33 +276,51 @@ sysinfo 覆盖情况：
 
 ```rust
 pub struct Store {
-    inner: RwLock<Snapshot>,
+    inner: RwLock<StoreState>,
+}
+
+struct StoreState {
+    snapshot: Snapshot,
+    history: History,
 }
 
 pub struct DomainView<T> {
     pub data: Option<Arc<T>>,
     pub sampled_at: Option<SystemTime>, // 最近一次成功采样的时间
+    pub sampled_instant: Option<Instant>, // 与 sampled_at 同次成功时记录
+    pub interval: Duration, // 采样线程当前生效的计划间隔
     pub state: SampleState,
 }
 
 pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 ```
 
-`Snapshot` 的 system、processes、disks、networks、gpus、services、startup、sessions 字段分别使用对应类型的 `DomainView<T>`。生产者在锁外构造数据，在短写锁内一起发布值、时间和状态。`Store::view()` 在同一读锁内取得一致视图；排序、过滤和绘制不持锁。
+`Snapshot` 对每个采样域保存一个 `DomainView<T>`。生产者在锁外构造数据与历史点，
+在同一短写锁内发布该域的数据、时间、状态并追加对应历史点。旧数据的释放移到锁外。
 
-- 首次采样前状态为 `Pending`，数据和时间均为空。成功后发布新 `Arc`、成功时间和 `Ready`；空列表也是成功，首次 CPU 差分缺值不表示域失败。
-- 失败时发布 `Failed`，异常退出时发布 `Stopped`，均保留上次成功的数据与时间，不把旧值追加到历史。此前没有成功数据时显示原因，而不显示空表。
-- 排序和过滤缓存依赖数据 `Arc` 与页面参数；状态变化只触发重绘。已有旧值时显示“上次更新于 N 秒前”，用最近成功时保存的单调时钟计算时长，在显示的秒数变化时重绘。
+| 采样结果 | 状态 | 数据与两个成功时间 | 历史 |
+|---|---|---|---|
+| 尚未采样 | `Pending` | 均为空 | 不追加 |
+| 成功，包括空列表 | `Ready` | 发布新 `Arc`，同时更新两个时间 | 追加本次采样点 |
+| 平台不支持、拒绝访问或读取失败 | `Failed(kind)` | 保留上次成功值，没有则为空 | 不追加 |
+| 线程异常退出 | `Stopped` | 同上 | 不追加 |
+
+- `Store::view()` 在一次读锁内复制快照中的句柄与元数据，供录制器使用。
+  `Store::frame_view(...)` 在一次读锁内取得快照和当前页所需的历史视图。
+  只复制请求范围内的点，若序列对应的数据句柄和请求范围均未变化，可复用上帧的历史副本。
+  两者返回的视图都不持锁。快照与历史反映同一发布进度，各域无需同时采样。
+- 失败或停止时显示具体原因。有旧数据时显示“上次更新于 N 秒前”，
+  用 `sampled_instant` 计算时长。状态或可见秒数变化只触发重绘，不使排序缓存失效。
+- 首次 CPU 差分缺值属于指标暂不可用，整个域仍可为 `Ready`。
 
 #### 历史
 
-- 图表需要时间序列，但不需要快照队列。
-- 每个采样线程把本域的点追加到对应的环形缓冲：
-  `Sample { at: SystemTime, value: f32/u64 }`。
-- 每条序列自带时间戳；不同域频率不同，不能按下标对齐。
-- 容量由配置 `[history].points` 控制，默认 300 点。
-- 历史由生产者写入，UI 只读；即使 UI 忙、切页签或暂停重绘，
-  历史点也不会丢失。
+- 生产者按序列维护环形缓冲。每个点保存单调采样时间和可选值，指标缺失时留空。
+  UI 忙或切换页签不影响追加。已移除设备的序列在超出保留窗口后回收。
+- `[history].points` 是每条序列的容量上限，默认 300 点。图表按实际时间对齐，
+  共用横轴时以所选序列中最早的保留点到当前帧为窗口，历史不足的部分留空。
+  例如 1s 和 2s 采样的两条满序列分别覆盖约 5 分钟和 10 分钟。
+  不按下标对齐，也不把旧值填入失败时段。
 
 #### 差分与速率
 
@@ -312,19 +329,6 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 - 进程 CPU 使用率除以逻辑核数，统一为整机 0–100。
 - 系统 CPU 直接使用 sysinfo 的 0–100 整机值。
 - 差分与归一化逻辑集中在 `diff.rs`，便于单元测试。
-
-#### 命令与写操作
-
-```rust
-pub enum Command {
-    KillProcess { target: ProcessKey, force: bool },
-    KillProcesses { targets: Vec<ProcessKey>, force: bool },
-    ServiceAction { name: String, action: ServiceAction },
-    StartupToggle { key: StartupKey, enable: bool },
-}
-```
-
-写命令队列有界，满时立即报告未入队。执行器串行执行，每个操作有截止时间。执行器通过 `sources` 核对进程身份；平台支持稳定句柄时，用同一句柄完成验证、执行与等待。不能可靠确认身份时拒绝操作，不退回为仅按 PID 执行。已退出或身份不符的目标跳过；批量结果分别统计成功、跳过、取消与失败。观察到目标状态变化后才报告成功，并通知对应采样组刷新。每条已接收命令都有明确结果，包括退出时的取消。
 
 ### 5.4 `record/`
 
@@ -336,10 +340,14 @@ pub enum Command {
 
 基本行为：
 
-- 录制线程按 `[record].interval` 从 `Store::view()` 取最新值写盘；
-  不参与采样，不拖慢采样线程。
-- 每个域的数据带 `sampled_at`；如果录制间隔快于某个域的刷新间隔，
-  该域的值会被重复记录，分析时可依据 `source_t` 判断。
+- 写入间隔取 CLI `--interval` 或 `[record].interval`，会话开始后固定。
+  录制线程按单调时钟调度，每次从 `Store::view()` 取最新值写盘。
+- Headless 模式下，显式传入 `--interval` 时，`headless.rs` 同时把该值作为各启用域的
+  目标采样间隔，按 §5.3 的下限分别钳制。省略该参数时沿用 `[intervals]`。
+- TUI 启停录制不修改采样间隔，配置重载仍可调整各域采样频率。
+  例如写入间隔为 250ms、网络采样间隔为 1s 时，通常会有四行共享一个 `source_t`。
+- 写入慢于采样时，中间的点和峰值可能未被记录。错过写入时刻时跳过该次写入，
+  不补写旧行。重复读取同一个点和未读取的中间采样点均不计入 `dropped`。
 - 支持只录制系统指标，也支持附加一个目标进程。
 - 输出格式固定为 JSONL，不提供 CSV。
 - 不做回放，不把录制文件读入 TUI 图表。
@@ -365,23 +373,36 @@ pub enum Command {
 
 - CLI：`--process <pid>` 或 `--process-name <name>`。
 - TUI：在进程页提供“录制选中进程”动作，或使用当前选中进程。
-- 按 PID：固定绑定；进程退出后不再重新绑定。
-- 按名称：开始时精确匹配进程名或 exe 文件名；多个匹配时选择
-  `start_time` 最新者；未找到则启动失败；退出后不自动重新绑定。
-- 录制中每行都写入目标进程的身份，避免 PID 复用造成误读。
+- CLI 在进程域首次成功刷新后选择目标，首次刷新失败或线程停止时报告启动失败。按 PID 选取当前实例。
+  按名称精确匹配进程名或 exe 文件名，多个匹配时选择 `start_time` 最新者。
+  目标不存在或无法可靠绑定实例时启动失败并说明原因。
+- TUI 从已显示的帧固定目标。会话期间按原生实例标识匹配，目标退出后不重新绑定。
+  原生标识仅在内存中使用，文件中由 header 保存目标展示信息。
 
 #### JSONL v1
 
 UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、零条或多条 sample 和 footer 组成；异常中断可以没有 footer，此前完整的行仍可解析。
 
-`domains` 列出启用域；未启用的域不写。`t` 是读取 Store 的时间，各域的 `source_t` 是最近成功的采样时间。绝对时间（包括 `start_time`）统一为 UTC epoch 毫秒，换算不提高底层精度。域状态为 `pending`、`ready`、`failed` 或 `stopped`；从未成功时数据和 `source_t` 为 `null`，失败或停止保留旧数据与原时间。列表域成功但为空时 `items` 为 `[]`；单项指标不可用写 `null`。
-
-目标身份固定在 header；`process_meta` 保存进程域状态和时间。只有成功刷新才能判定目标消失，之后 `process` 为 `null`，不重新绑定。`seq` 从 1 连续编号；`samples` 统计成功写入的样本，`dropped` 统计错过的计划写入次数，`duration_ms` 用单调时钟计算。
+- header 的 `domains` 列出启用域，未启用的域不写。`interval_ms` 为计划写入间隔，
+  `sampling_intervals_ms` 按录制域名记录会话开始时各域经钳制的生效间隔。
+  录制域 `process` 使用采样组 `processes` 的间隔。TUI 重载后间隔变化时，
+  采样线程同步更新 Store 中的 `interval`。首次读到变化的 sample 追加完整的
+  `sampling_intervals_ms`，沿用至下一次变化。
+- `t` 是读取 Store 的时间，`source_t` 是各域最近成功的采样时间。
+  实际采样间隔可能因调度或采集耗时偏离设定值。绝对时间（含 `start_time`）
+  采用 UTC epoch 毫秒，换算不提高底层精度。
+- 域状态为 `pending`、`ready`、`failed` 或 `stopped`。`failed` 的 `error` 记录错误类别，
+  包括 `unsupported`、`denied`、`unavailable`、`io`。失败或停止时保留旧数据与原时间，
+  从未成功时数据和 `source_t` 为 `null`。成功的空列表写 `items: []`，单项指标不可用写 `null`。
+- `process_meta` 保存进程域状态和时间。只有成功刷新且确认原实例不在时才判定退出，
+  此后 `process` 为 `null`。身份暂时无法核验时按该目标读取失败处理，不能写入其他实例的数据。
+- `seq` 从 1 连续编号，`samples` 统计成功写入的样本，`dropped` 统计错过的计划写入次数，
+  `duration_ms` 用单调时钟计算。
 
 以下节选网络与进程两域说明编码：网络两次读取同一个采样点，不算丢弃；进程域第二次成功刷新时目标已退出。
 
 ```jsonl
-{"kind":"header","schema":1,"app":"taskmgr 0.1.0","started_at":1790000000000,"interval_ms":1000,"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
+{"kind":"header","schema":1,"app":"taskmgr 0.1.0","started_at":1790000000000,"interval_ms":1000,"sampling_intervals_ms":{"networks":2000,"process":1000},"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
 {"kind":"sample","seq":1,"t":1790000001000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000000950},"process":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game","cpu":25.0,"memory":2147483648,"virtual_memory":8589934592,"read_bps":4096,"write_bps":8192}}
 {"kind":"sample","seq":2,"t":1790000002000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000001950},"process":null}
 {"kind":"footer","ended_at":1790000002100,"samples":2,"duration_ms":2100,"dropped":0}
@@ -396,7 +417,8 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
     默认 `~/.local/share/taskmgr/recordings/`。
   - Windows：`%LOCALAPPDATA%\taskmgr\recordings\`。
 - 文件名：`taskmgr-YYYYMMDD-HHMMSS.jsonl`，使用 `create_new` 防止覆盖。
-- 每条记录 flush；崩溃时最多丢失当前行。
+- 每行写完后 flush，减少进程异常退出时的用户态缓冲损失。文件末尾可能有不完整行，
+  不承诺系统崩溃或断电后的持久性。
 - 正常停止时写 footer，包含样本数、时长、丢弃数。
 
 #### 启停与生命周期
@@ -408,7 +430,7 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 - 写盘失败（磁盘满、无权限）时停止录制、记录日志、
   状态栏提示；不崩溃、不影响采样。
 - Headless 录制只启动性能相关采样组（system / disks / networks / gpus，
-  以及启用进程录制时的 processes），不启动服务、启动项、会话采样。
+  以及启用进程录制时的 processes），不启动服务、启动项、会话采样或写命令执行器。
 
 #### 配置与 CLI
 
@@ -427,8 +449,8 @@ taskmgr record [--interval 1s] [--output <path>] [--duration 30m]
 
 - `run.rs`：主循环，驱动事件、分发、绘制。
 - `state.rs`：全局状态，包括当前页签、弹窗栈、输入焦点、退出标志、
-  状态栏消息、录制状态、只读标志。
-- `tabs.rs`：页签枚举、标题 i18n key、快捷键、注册顺序。
+  状态栏消息、录制状态、共享安全策略句柄、最近成功绘制的帧视图。
+- `tabs.rs`：页签标题 i18n key、全局快捷键、注册顺序，复用 UI 的页签标识。
 - `keymap.rs`：默认键位、配置覆盖、冲突检测，
   把输入事件映射为全局 `Action` 或页签 `PageAction`。
 - `dispatch.rs`：动作路由、只读拦截、确认流程、命令入队。
@@ -493,34 +515,50 @@ pub enum Focus {
 
 ```rust
 pub enum PageAction {
-    MoveUp, MoveDown, PageUp, PageDown,
-    SortBy(SortKey), ToggleFilter, ToggleCollapse,
-    Confirm, Cancel, ...
+    MoveUp, MoveDown, PageUp, PageDown, Confirm, Cancel,
+    Processes(ProcessAction),
+    Performance(PerformanceAction),
+    Services(ServicePageAction),
+    // 其余页面按需增加专属动作
+}
+
+pub struct PageCtx<'a> {
+    pub snapshot: &'a Snapshot,
+    pub history: &'a HistoryView,
+    pub i18n: &'a I18n,
+    pub theme: &'a Theme,
 }
 
 pub trait Page {
-    fn on_enter(&mut self, ctx: &mut PageCtx<'_>);
-    fn on_snapshot(&mut self, ctx: &mut PageCtx<'_>);
-    fn handle(&mut self, action: PageAction, ctx: &mut PageCtx<'_>) -> Vec<PageIntent>;
+    fn on_enter(&mut self, ctx: &PageCtx<'_>);
+    fn on_snapshot(&mut self, ctx: &PageCtx<'_>);
+    fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Vec<PageIntent>;
     fn draw(&mut self, frame: &mut Frame, area: Rect, ctx: &PageCtx<'_>);
     fn bindings(&self) -> &[(KeyEvent, PageAction)];
 }
 ```
 
-- `PageCtx` 提供 `&Store`、`&I18n` 等只读上下文。
+- `PageCtx` 只借用应用层固定的帧视图，不提供 Store、命令发送端或可变应用状态。
+  同一帧的 `on_snapshot`、布局与绘制共用这份视图。
+- 通用动作只包含跨页签共享的行为。排序、折叠等专属动作在各页目录中定义，
+  由 `PageAction` 包装。页面通过 `PageIntent` 表达请求，由 `app` 转译为命令或录制动作。
 - 页签数量固定，`ui/pages/mod.rs` 使用枚举分发，不使用 `dyn Page`。
 - 页签缓存排序/过滤结果，以域数据的 `Arc` 指针、
   排序键、过滤词为失效条件。
 
 进程树：
 
-- 由进程页从扁平进程快照派生，放在 `pages/processes/tree.rs`。
-- 根节点：父进程不存在、父 PID 指向自己，或检测到环时截断。
-- 折叠状态以 `ProcessKey` 为键，刷新和 PID 复用时保持稳定。
+- `core/process_tree.rs` 从同一份完整进程快照构建父子关系，提供完整后代查询。
+  父进程缺失、父 PID 指向自己或父进程启动时间晚于子进程时，将该节点视为根。
+  检测到环时截断回边，保证每个节点最多访问一次。PPID 只能反映采样时可推断的关系。
+- `ui/pages/processes/tree.rs` 负责折叠、过滤、缩进和可见行压平。
+- 选中与折叠状态以 `ProcessKey` 为键，发现实例标识变化时清除旧状态。
 - 过滤命中时保留祖先链；是否保留后代作为页签选项。
 - 排序在同层级内生效；渲染前把可见节点压平为行，
   选中与滚动基于压平后的行。
-- 结束进程树的意图从同一份完整快照固定根及后代的去重 `ProcessKey`，不受过滤或折叠影响。弹窗展示目标与数量；之后出现的新后代不在操作范围内。
+- 结束进程树时，按已显示帧的完整进程树查询根与全部后代，去重后固定 `ProcessTarget` 集合，
+  不受过滤或折叠影响。存在无法可靠识别的成员时拒绝整次请求并说明原因。
+  弹窗展示根与目标数量，之后出现的新后代不在操作范围内。
 
 性能页：
 
@@ -538,7 +576,7 @@ pub trait Page {
 - `tick.rs`：重绘节拍，默认 100ms；只用于唤醒与清理过期消息。
 - `channel.rs`：命令结果、录制状态、数据源停止通知等通道。
 
-主循环不接收“快照通道”：每次循环直接读取 store 的最新值。
+主循环直接从 Store 获取下一帧的数据。
 这样 UI 变慢时不会积压旧快照，也不会引入快照队列。
 
 ### 5.8 `terminal/`
@@ -562,10 +600,10 @@ pub trait Page {
 使用 `rust-i18n 4.2`，编译期嵌入 TOML，运行时切换：
 
 ```rust
-rust_i18n::i18n!("locales", fallback = "en-US");
+rust_i18n::i18n!("src/locales", fallback = "en-US");
 ```
 
-- 资源文件：`locales/en-US.toml`、`locales/zh-CN.toml`。
+- 资源文件：`src/locales/en-US.toml`、`src/locales/zh-CN.toml`。
 - 语言优先级：
   1. 命令行 `--lang <tag>`
   2. 配置 `[ui].language`（`auto` / `en-US` / `zh-CN`）
@@ -623,36 +661,65 @@ rust_i18n::i18n!("locales", fallback = "en-US");
   - 操作：结束进程、服务启停、启动项开关的结果与耗时。
   - 配置重载与解析错误。
   - 致命 panic：恢复终端后把 backtrace 写入日志，再输出到 stderr。
-- 不记录：每帧渲染、每次快照、进程命令行原文
-  （可能含敏感信息，除非 debug 级显式开启）。
+- 不记录每帧渲染、每次快照。所有日志级别均禁止记录进程命令行原文、密钥或环境变量。
 - 采样线程顶层包一层 guard；panic 时通过事件通道上报
   `SourceDown`，状态栏显示“某数据源已停止”，
   避免界面静默停在旧数据。
 
+### 5.12 `commands/`
+
+- `command.rs` 定义写命令、命令 ID 和 `CommandDone`。
+- `executor.rs` 管理有界队列、串行执行、截止时间、取消和结果回送。
+- `policy.rs` 封装由 `dispatch` 与执行器共享的只读策略，切换规则见 §9。
+- `process.rs`、`service.rs`、`startup.rs` 负责各类操作的编排与结果映射。系统调用留在 `sources/`。
+
+```rust
+pub enum Command {
+    KillProcess { target: ProcessTarget, force: bool },
+    KillProcesses { targets: Vec<ProcessTarget>, force: bool },
+    ServiceAction { name: String, action: ServiceAction },
+    StartupToggle { key: StartupKey, enable: bool },
+}
+```
+
+队列满时立即告知用户命令未入队。每条已接收命令产生一个最终结果，包括退出时的取消。
+批量操作逐目标检查策略，分别统计成功、跳过、取消与失败。只有观察到目标状态变化
+才报告成功，超时单独说明。结果标明受影响的数据域，由 `app` 请求刷新。
+
+进程操作按以下顺序核验身份。
+
+1. 采样时，平台适配器将原生实例标识与对应的进程条目一起发布。
+   不能可靠关联时不生成可写目标。不得在确认后仅凭 PID 补取原始标识。
+2. 执行时，`sources/linux/process.rs` 或 `sources/windows/process.rs` 打开稳定进程句柄，
+   核验它对应的实例与已固定的目标一致。验证、执行和等待期间保持对同一实例的引用。
+3. 目标已退出或身份不符时跳过。无法可靠核验、权限不足或平台不支持时明确拒绝，
+   禁止回退到仅按 PID 操作。执行器将剩余时间预算传给平台层。
+
 ## 6. 数据流
 
 ```text
-sources ──> 采样线程 ──> Store（最新快照） ──> UI 绘制
-                    │
-                    ├──> History（环形缓冲） ──> 图表
-                    │
-                    └──> Recorder（可选） ──> recordings/*.jsonl
+sources ──> collect ──> Store ──> frame_view ──> app ──> UI
+                          └──> view ──> Recorder ──> recordings/*.jsonl
 
-UI ── PageIntent ──> dispatch ── Command 队列 ──> 命令执行线程 ──> sources（写操作） ──> CommandDone
+UI ──> PageIntent ──> app/dispatch ──> commands ──> sources（写操作）
+                           ▲              │
+                           └─ CommandDone ┘
 ```
 
-主循环（`app/run.rs`）每轮：
+主循环（`app/run.rs`）按以下顺序处理事件。
 
-1. 从事件流取输入、tick、命令结果、数据源通知。
-2. 按输入焦点路由动作；执行全局动作、弹窗、页签局部动作。
-3. 从 `Store::view()` 获取各域 `Arc` 句柄，通知当前页签。
-4. 如果输入、命令结果、录制状态或域数据发生变化，重绘当前页签与弹窗栈。
-5. 命令入队，由独立执行线程处理；结果在下轮作为事件到达。
+1. 首次绘制前取得初始帧。之后从事件流取输入、tick、命令结果或数据源通知。
+2. 输入针对最近一次成功绘制的帧处理。按焦点路由动作，根据当时的选中行和完整快照
+   生成意图。需要确认时把目标存入弹窗，禁止按新快照的行号重新查找目标。
+3. `dispatch` 处理意图和确认结果，按策略提交命令。收到 `CommandDone` 时更新提示，
+   按需发送 `RefreshNow`。命令执行不阻塞 UI。
+4. 根据路由后的活动页签调用一次 `Store::frame_view(...)`。用该视图判断是否需要重绘，
+   需要时通知页面并绘制。绘制成功后才替换已显示帧，未重绘时保留原帧。
 
 约束：
 
 - 渲染不得阻塞在采集上；采集慢时界面保持可响应。
-- 快照只保留最新值，不排队；旧快照没有消费价值。
+- Store 仅保留最新值，不维护快照队列。应用层保留已显示帧以处理输入。
 - 采集失败不终止程序，保留上一次有效数据并标记过期。
 - CPU、进程 CPU、GPU 使用率首次采样不可用，展示占位符。
 - 历史点由生产者直接写入，不依赖 UI 刷新频率。
@@ -678,7 +745,8 @@ UI ── PageIntent ──> dispatch ── Command 队列 ──> 命令执行
 | 状态 | 归属 | 生命周期 |
 |---|---|---|
 | 当前页签、弹窗栈、输入焦点、退出标志 | `app/state.rs` | 整个进程 |
-| 录制状态、只读标志、状态栏消息 | `app/state.rs` | 整个进程 |
+| 录制状态、已显示帧、状态栏消息 | `app/state.rs` | 整个进程 |
+| 只读策略 | `commands/policy.rs`，应用与执行器共享 | 整个进程 |
 | 选中行、排序键、过滤词、折叠状态、滚动位置 | 各页签 `state.rs` | 页签实例 |
 | 最新快照 | `collect/store.rs` | 整个进程 |
 | 历史曲线 | `collect/history.rs` | 整个进程 |
@@ -695,7 +763,8 @@ UI ── PageIntent ──> dispatch ── Command 队列 ──> 命令执行
 5. `collect/sampler.rs`：加入对应采样组与默认间隔。
 6. `ui/pages/services/`：新增 `mod.rs`、`state.rs`、`view.rs`、`ops.rs`。
 7. `ui/pages/mod.rs` 与 `app/tabs.rs`：注册页签、标题 key 与快捷键。
-8. `locales/*.toml`：补充页签与列标题文案。
+8. 有写操作时，在 `commands/` 定义命令和执行逻辑，并在 `app/dispatch.rs` 处理意图。
+9. `src/locales/*.toml`：补充页签与列标题文案。
 
 若新增页签需要改动 `main.rs`、`app/run.rs` 或 `ui/mod.rs` 的主体逻辑，
 说明页签抽象被破坏，应先修抽象再继续。
@@ -714,7 +783,7 @@ UI ── PageIntent ──> dispatch ── Command 队列 ──> 命令执行
 - tick 只负责唤醒与重绘判断，不触发采集。
 - 重绘采用脏标记：输入、命令结果、录制状态变化，
   或页面使用的域数据、采样状态、可见过期时长发生变化时才重绘。
-- 有界通道只用于命令与通知；命令不允许丢弃。
+- 写命令使用有界队列，已接收的命令不允许静默丢弃。采样控制使用独立通道。
 - 快照采用 latest-value，不积压。
 - 采样线程的 panic 必须被主线程感知，避免界面停在旧数据上。
 
@@ -772,9 +841,18 @@ quit = "q"
 
 约定：
 
-- 配置解析失败时，记录警告并用默认值继续启动，不阻止程序运行。
-- 单个配置项非法时，只回退该项，其余配置继续生效。
-- `ReloadConfig` 是应用动作。`config` 读取并校验，`app` 按原优先级应用配置；重载失败保留上一份生效配置。非法安全设置不能解除只读，命令行只读不可被重载覆盖。
+| 场景 | 生效规则 |
+|---|---|
+| 首次启动，默认路径没有配置文件 | 使用内置默认值 |
+| 启动时已有配置无法读取、整份 TOML 无法解析或显式指定的文件不存在 | 使用默认值并强制只读，明确提示原因 |
+| 普通项类型或取值非法 | 仅该项回退默认值，记录警告 |
+| 启动时 `[safety]` 类型、字段名或值非法 | 强制只读并启用危险操作确认，提示修正 |
+| 重载时文件缺失、读取或解析失败、安全配置非法 | 保留上一份生效配置，提示失败 |
+| 命令行指定只读 | 始终只读，配置重载不能覆盖 |
+
+- 先解析 TOML 结构再逐项校验，避免普通项的类型错误导致整份配置丢失。
+  `ReloadConfig` 由 `app` 按原优先级应用。已启用只读时，重载必须显式给出合法的
+  `readonly = false` 才可解除配置层的只读限制。
 - `app` 应用主题、语言、日志级别、键位及安全策略，通过独立采样控制通道发送间隔；立即刷新和停止也不经过写命令队列。
 - `dispatch` 与执行器共享安全策略。切换只读与批准开始写操作使用同一同步边界：取消待确认写操作，拒绝已排队但未开始的目标；已开始的系统调用不承诺撤销，批量操作逐目标检查。
 
@@ -836,17 +914,17 @@ taskmgr/
 │   ├── cli.rs
 │   ├── app/        { mod, run, state, tabs, keymap, dispatch }
 │   ├── config/     { mod, file, theme, default.toml }
-│   ├── core/       { mod, action, process, system, disk, network, gpu,
+│   ├── core/       { mod, action, process, process_tree, system, disk, network, gpu,
 │   │                 service, startup, user, metrics }
 │   ├── i18n/       { mod, lang }
 │   ├── locales/    { en-US.toml, zh-CN.toml }
 │   ├── sources/
 │   │   ├── { mod, traits, factory, error }
 │   │   ├── sysinfo/ { mod, system, process, disk, network, gpu }
-│   │   ├── linux/   { mod, service, startup, session }
-│   │   └── windows/ { mod, service, startup, session }
-│   ├── collect/    { mod, sampler, snapshot, diff, history, store,
-│   │                 command, process_ops }
+│   │   ├── linux/   { mod, process, service, startup, session }
+│   │   └── windows/ { mod, process, service, startup, session }
+│   ├── collect/    { mod, sampler, snapshot, diff, history, store }
+│   ├── commands/   { mod, command, executor, policy, process, service, startup }
 │   ├── record/     { mod, recorder, format, headless }
 │   ├── ui/
 │   │   ├── { mod, theme, layout }
@@ -886,22 +964,22 @@ taskmgr/
 1. 复用或新增 `core/` 模型。
 2. 如需新数据，按“新增数据源”接入。
 3. 在 `ui/pages/<name>/` 新建 `mod.rs`、`state.rs`、`view.rs`；
-   有写操作时增加 `ops.rs`。
+   有写操作时增加 `ops.rs` 生成意图，在 `app/dispatch.rs` 和 `commands/` 接入命令。
 4. 实现 `Page` 契约，声明 `PageAction` 与键位。
 5. 在 `ui/pages/mod.rs`、`app/tabs.rs` 注册。
-6. 在 `locales/` 补标题与列名。
+6. 在 `src/locales/` 补标题与列名。
 
 ### 新增平台（例如 macOS）
 
 1. sysinfo 覆盖的数据域无需改动。
-2. 在 `sources/` 下新增 `macos/`，实现服务、启动项、登录会话等原生部分。
+2. 在 `sources/` 下新增 `macos/`，实现进程身份核验与控制、服务、启动项、登录会话等原生部分。
 3. 在 `sources/factory.rs` 增加 `cfg(target_os = "macos")` 分支。
 4. 在 `Cargo.toml` 增加 `[target.'cfg(target_os = "macos")'.dependencies]`。
-5. 其它层无需改动；若某个 trait 无可用数据，返回 `Unsupported`。
+5. 若某项能力不可用，返回 `Unsupported`，并验证该平台的降级行为。
 
 ### 新增语言
 
-1. 在 `locales/` 新增 `<tag>.toml`。
+1. 在 `src/locales/` 新增 `<tag>.toml`。
 2. 在 `i18n/lang.rs` 增加标签解析。
 3. 在配置与命令行文档中补充可选值。
 4. 更新 key 集合一致性测试。
@@ -922,7 +1000,7 @@ taskmgr/
 ## 15. 测试策略
 
 - **单元测试**：
-  - `core/` 的排序、过滤、进程树构建。
+  - `core/process_tree.rs` 的进程树构建与后代查询，进程页的排序、过滤、折叠。
   - `collect/diff.rs` 的速率与 CPU 归一化。
   - `collect/history.rs` 的环形缓冲与时间戳。
   - `config/` 的合并、默认值、非法值回退。
@@ -933,7 +1011,17 @@ taskmgr/
     历史追加、命令执行与页面路由。
   - 使用显式时间戳或可注入时钟，避免依赖真实系统状态。
   - 录制器写入临时文件后解析，断言 header / sample / footer。
-- **验收场景**：确认期间 PID 复用不误杀；树操作包含原快照中的折叠后代，不包含确认期间出现的新后代；采样失败保留旧值、不重复追加历史，恢复后清除提示；采样线程 panic 不破坏终端；只读切换拒绝未开始的目标；结果通道满时退出仍恢复终端。逐行解析 §5.4 示例，验证两个网络样本共享 `source_t`、第二个进程值为空且 `dropped` 为零。
+- **验收场景**：
+  - 绘制 A 后发布 B 并改变排序，输入仍绑定 A 的目标。确认期间复用 PID，即使启动秒相同也不得操作新实例。
+  - 父进程晚于子进程时断开父子关系。树操作包含原快照的折叠后代，不包含确认期间出现的新后代。
+  - 刷新成功即使内容相同也更换数据句柄。失败保留旧值和两个时间，不追加历史，恢复后清除提示。
+    交错发布与读取时，帧内快照与历史保持同一发布进度。分别验证空列表、无权限与平台不支持。
+  - 配置文件损坏时启动只读，重载失败保留原配置，命令行只读始终有效。
+    只读切换拒绝未开始的目标。采样线程 panic 或结果通道满时退出仍恢复终端。
+  - Headless 显式 `--interval 100ms` 时写入间隔为 100ms，系统采样钳制到 250ms。
+    TUI 录制不改变采样间隔，重载后的间隔变化写入样本。
+  - 逐行解析 §5.4 示例，验证 header 的域间隔、两个网络样本共享 `source_t`、
+    第二个进程值为空且 `dropped` 为零。模拟错过一次写入，验证 `dropped` 加一。
 - **渲染测试**：
   - 使用 ratatui 的 `TestBackend`，对固定输入断言输出缓冲。
   - 中英文两种 locale 各渲染一次关键页面。
@@ -944,20 +1032,20 @@ taskmgr/
 - **基准测试**：
   - 万级进程的排序与过滤。
   - 一帧渲染耗时。
-  - 历史追加与图表取点。
+  - 历史追加、图表取点与大量序列下 `frame_view` 的持锁时间。
 
 ## 16. 性能考虑
 
-- 每个采样组一个独立线程；互不阻塞。
+- 各采样组独立执行系统读取，只在发布到 Store 时短暂竞争写锁。
 - CPU 与进程使用两个独立 `System` 实例，避免进程刷新拖慢 CPU 曲线。
 - Store 使用 latest-value，不排队；UI 帧开始时克隆 `Arc` 句柄，
   绘制期间不持锁。
-- 每个域每次刷新只分配一个 `Arc` 控制块；
-  未变化的域零分配；不重建外层 `Snapshot`。
+- 成功刷新时为该域发布新数据句柄，不为复用句柄而深比较整个列表。
+  未刷新或失败时复用原数据。只复制当前页需要的历史范围，录制器不复制历史。
 - 页签缓存排序/过滤结果，以 `Arc::ptr_eq` + 排序键 + 过滤词失效。
 - 历史使用固定容量环形缓冲，内存有界。
 - sysinfo 进程刷新使用 `ProcessRefreshKind` 控制字段；
-  不需要 tasks 时关闭；录制目标进程时优先定向刷新。
+  不需要 tasks 时关闭；Headless 绑定目标进程后优先定向刷新，TUI 保持全列表刷新。
 - 高频数据的格式化放到渲染时进行，不在采集时预生成字符串。
 - tick 默认 100ms，只在脏状态下重绘。
 - 录制写盘按行 flush，1 Hz 下开销很小；录制不参与采样。
@@ -966,12 +1054,11 @@ taskmgr/
 
 - 结束进程、停止服务、切换启动项默认需要确认；
   确认流程见 5.5。
-- 支持只读模式：`dispatch` 禁止一切写动作，
-  命令执行层再做一次校验；热重载后立即生效。
+- 只读模式禁止改变进程、服务和启动项状态，仍允许本地日志与录制。
+  `dispatch` 拒绝系统写命令，执行器逐目标再次校验，热重载后立即生效。
 - 权限不足时给出明确提示（`Denied`），不静默失败。
-- 不执行 shell 拼接命令：
-  - Linux 服务使用 `systemctl` 参数数组；
-  - 其它系统调用直接使用 sysinfo 或 `windows-rs`。
+- 禁止拼接 shell 命令，Linux 服务使用 `systemctl` 参数数组。
+- 进程控制通过平台原生适配器执行，身份核验要求见 §5.12。
 - 判断操作成功时不能只看“信号已发送”，
   要等待目标状态变化或超时后报告。
 - 录制文件可能包含进程名、exe 路径、PID：
@@ -983,7 +1070,7 @@ taskmgr/
 ## 18. 里程碑
 
 1. 终端生命周期 + 单页签进程列表：
-   sysinfo 适配、结束进程、确认与只读模式。
+   sysinfo 采集、原生进程身份核验、命令执行、确认与只读模式。
 2. 分域采样 + Store/History + 性能页：
    CPU、内存、磁盘、网络、GPU。
 3. 页签框架 + 进程树：
@@ -994,13 +1081,15 @@ taskmgr/
    热重载、语言切换、日志文件与采样线程健康。
 6. 录制：
    headless `taskmgr record`、TUI 启停、JSONL、进程级录制。
-7. 测试、文档、Windows 交叉检查与性能调优。
+7. 跨模块回归、文档核对、Windows 交叉检查与性能调优。
 
-每个里程碑至少运行一次 Windows 目标检查；
+每个里程碑同步完成相关单元测试、集成测试和 §15 中适用的验收场景，
+至少运行一次 Windows 目标检查。
 平台原生模块完成后补充 Windows 实机验证。
 
 ## 附录 A. 文档变更
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.1.0 | 2026-12-14 | 独立命令层、原生进程身份核验、固定帧视图、领域进程树、采样与录制间隔、只读回退及验收规则 |
 | v1.0.0 | 2026-12-07 | 基于设计讨论形成基线：sysinfo 数据源、分域采样、latest-value store、进程树、后台录制、GPU、i18n、日志与安全约定 |

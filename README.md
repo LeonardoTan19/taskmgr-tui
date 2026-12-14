@@ -5,7 +5,7 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 服务管理、启动项与登录用户查看，并支持独立的性能录制模式。
 
 > **项目状态：架构设计完成，代码尚未实现。**
-> 架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.0.0）；
+> 架构基线见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（v1.1.0）；
 > 当前 `src/main.rs` 仅为占位程序。
 
 ## 功能规划
@@ -26,7 +26,7 @@ taskmgr 是一个运行在终端里的跨平台任务管理器，支持 Windows 
 |---|---|
 | 语言 | Rust（edition 2024） |
 | TUI | ratatui + crossterm |
-| 系统数据 | sysinfo；服务、启动项、登录会话由平台原生实现补充 |
+| 系统数据 | sysinfo；进程身份核验与控制、服务、启动项、登录会话由平台原生实现补充 |
 | 序列化 | serde、serde_json、toml |
 | CLI | clap |
 | 日志 | tracing + tracing-subscriber + tracing-appender |
@@ -69,9 +69,10 @@ taskmgr/
 │   ├── cli.rs         # 命令行参数
 │   ├── app/           # 全局状态、主循环、页签注册、键位、动作分发
 │   ├── config/        # 配置加载与默认值
-│   ├── core/          # 领域模型与全局动作，无 IO
+│   ├── core/          # 领域模型、进程树算法、全局动作，无 IO
 │   ├── sources/       # 数据源：sysinfo 适配与平台原生实现
-│   ├── collect/       # 分域采样、快照、历史、命令队列
+│   ├── collect/       # 分域采样、快照、历史
+│   ├── commands/      # 写命令队列、执行器、只读策略与结果
 │   ├── record/        # 性能录制（JSONL）与 headless 入口
 │   ├── ui/            # 布局、组件、各页签绘制
 │   ├── events/        # 输入、定时、命令结果合并
@@ -91,15 +92,17 @@ taskmgr/
   UI 不直接调用采集或系统调用。
 - **平台差异只出现在 `src/sources/`**；终端差异由 crossterm 收敛在 `terminal/`。
 - **不使用 async**：线程 + 不可变快照 + 通道。
-- **页签只读快照**：页签只维护选中行、排序键、过滤词等 UI 状态。
-- **写操作与采样分离**：结束进程、服务启停等经命令队列由独立线程执行。
+- **页签只读快照**：应用层传入固定帧视图，页签按已显示帧处理输入。
+- **写操作与采样分离**：结束进程、服务启停等由 `commands/` 的独立执行线程处理。
 
 ## 里程碑
 
-1. 终端生命周期 + 单页签进程列表：sysinfo 适配、结束进程、确认与只读模式。
+1. 终端生命周期 + 单页签进程列表：sysinfo 采集、原生进程身份核验、命令执行、确认与只读模式。
 2. 分域采样 + Store/History + 性能页：CPU、内存、磁盘、网络、GPU。
 3. 页签框架 + 进程树：排序/过滤缓存、折叠、详情、结束进程树。
 4. 服务、启动项、登录会话：原生 sources、写操作与权限错误分类。
 5. 配置、主题、键位、i18n、日志：热重载、语言切换、日志文件与采样线程健康。
 6. 录制：headless `taskmgr record`、TUI 启停、JSONL、进程级录制。
-7. 测试、文档、Windows 交叉检查与性能调优。
+7. 跨模块回归、文档核对、Windows 交叉检查与性能调优。
+
+每个里程碑同步完成相关测试与 Windows 目标检查。
