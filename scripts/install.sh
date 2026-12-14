@@ -115,6 +115,8 @@ else
 fi
 
 archive="${BIN}-${VERSION}-${target}.tar.gz"
+# 校验文件以压缩包基名命名（不含 .tar.gz），与 release 工作流生成的一致
+checksum_file="${BIN}-${VERSION}-${target}.sha256"
 base_url="https://github.com/${REPO}/releases/download/${VERSION}"
 
 tmpdir="$(mktemp -d)"
@@ -124,13 +126,13 @@ echo "下载 ${archive} ..."
 curl --proto '=https' --tlsv1.2 -fL --retry 3 --retry-delay 2 \
   -o "${tmpdir}/${archive}" "${base_url}/${archive}"
 curl --proto '=https' --tlsv1.2 -fL --retry 3 --retry-delay 2 \
-  -o "${tmpdir}/${archive}.sha256" "${base_url}/${archive}.sha256"
+  -o "${tmpdir}/${checksum_file}" "${base_url}/${checksum_file}"
 
 echo "校验 SHA256 ..."
 if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$tmpdir" && sha256sum -c "${archive}.sha256")
+  (cd "$tmpdir" && sha256sum -c "${checksum_file}")
 elif command -v shasum >/dev/null 2>&1; then
-  expected=$(sed -n 's/^\([0-9a-fA-F]\{64\}\).*/\1/p' "${tmpdir}/${archive}.sha256" | head -n 1)
+  expected=$(sed -n 's/^\([0-9a-fA-F]\{64\}\).*/\1/p' "${tmpdir}/${checksum_file}" | head -n 1)
   actual=$(shasum -a 256 "${tmpdir}/${archive}" | sed -n 's/^\([0-9a-fA-F]\{64\}\).*/\1/p')
   if [ "$expected" != "$actual" ]; then
     echo "错误：SHA256 校验失败" >&2

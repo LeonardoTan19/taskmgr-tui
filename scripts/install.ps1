@@ -33,17 +33,19 @@ if (-not $Version.StartsWith('v')) {
 }
 
 $archive = "$Bin-$Version-$Target.zip"
+# 校验文件以压缩包基名命名（不含 .zip），与 release 工作流生成的一致
+$checksumFile = "$Bin-$Version-$Target.sha256"
 $baseUrl = "https://github.com/$Repo/releases/download/$Version"
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("taskmgr-tui-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempDir | Out-Null
 
 try {
     $zipPath = Join-Path $tempDir $archive
-    $shaPath = "$zipPath.sha256"
+    $shaPath = Join-Path $tempDir $checksumFile
 
     Write-Host "下载 $archive ..."
     Invoke-WebRequest -Uri "$baseUrl/$archive" -OutFile $zipPath -Headers $headers
-    Invoke-WebRequest -Uri "$baseUrl/$archive.sha256" -OutFile $shaPath -Headers $headers
+    Invoke-WebRequest -Uri "$baseUrl/$checksumFile" -OutFile $shaPath -Headers $headers
 
     Write-Host '校验 SHA256 ...'
     $expected = ((Get-Content -Path $shaPath -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
