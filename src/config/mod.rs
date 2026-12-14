@@ -1,100 +1,155 @@
-//! Startup settings for the live process and performance views.
+pub mod keys;
 use std::{fs, io, path::Path, time::Duration};
 use toml::{Table, Value};
 
 #[derive(Debug)]
 pub struct Settings {
     pub readonly: bool,
+    pub confirm: bool,
+    explicit_writable: bool,
+    pub history_window: Duration,
     pub history_points: usize,
-    pub intervals: [Duration; 5],
-    pub warning: Option<String>,
+    pub intervals: [Duration; 8],
+    pub language: String,
+    pub theme: String,
+    pub keys: keys::Keys,
+    pub level: String,
+    pub log_dir: String,
+    pub retain_days: usize,
+    pub warning: Option<&'static str>,
+    pub invalid: Vec<&'static str>,
 }
 
 impl Settings {
     pub fn load(path: Option<&Path>, explicit: bool) -> Self {
         let Some(path) = path else {
-            return Self::fallback("无法定位配置文件");
+            return Self::fallback("config.path");
         };
         match fs::read_to_string(path) {
             Ok(text) => Self::parse(&text),
             Err(e) if !explicit && e.kind() == io::ErrorKind::NotFound => Self::parse(""),
-            Err(_) => Self::fallback("无法读取配置文件"),
+            Err(_) => Self::fallback("config.read"),
         }
     }
-
-    fn fallback(reason: &str) -> Self {
+    pub fn reload(&self, path: Option<&Path>) -> Result<Self, &'static str> {
+        let mut next = Self::load(path, true);
+        if let Some(reason) = next.warning {
+            return Err(reason);
+        }
+        next.readonly |= self.readonly && !next.explicit_writable;
+        Ok(next)
+    }
+    fn fallback(reason: &'static str) -> Self {
         Self {
             readonly: true,
-            warning: Some(format!("{reason}，已使用默认配置并强制只读")),
+            warning: Some(reason),
             ..Self::parse("")
         }
     }
-
     fn parse(text: &str) -> Self {
         let Ok(config) = text.parse::<Table>() else {
-            return Self::fallback("配置文件格式错误");
+            return Self::fallback("config.syntax");
         };
         let defaults = include_str!("default.toml")
             .parse::<Table>()
             .expect("valid defaults");
-        let mut warning = None;
-        let intervals = ["system", "processes", "disks", "networks", "gpus"].map(|key| {
-            let default = duration(&defaults["intervals"][key]).expect("valid interval");
-            let Some(table) = config.get("intervals") else {
-                return default;
-            };
-            let Some(table) = table.as_table() else {
-                warning = Some("intervals 配置无效，使用默认采样周期".into());
-                return default;
-            };
-            let Some(value) = table.get(key) else {
-                return default;
-            };
-            match duration(value) {
-                Some(d) if d >= Duration::from_millis(250) => d,
-                Some(_) => {
-                    warning = Some(format!("{key} 采样周期已调整到 250ms"));
-                    Duration::from_millis(250)
-                }
-                None => {
-                    warning = Some(format!("{key} 采样周期无效，使用默认值"));
-                    default
+        let mut invalid = Vec::new();
+        let mut get = |section: &'static str, key: &'static str, valid: fn(&Value) -> bool| {
+            if let Some(table) = config.get(section) {
+                if let Some(value) = table.get(key) {
+                    if valid(value) {
+                        return value.clone();
+                    }
+                    invalid.push(key);
+                } else if !table.is_table() && !invalid.contains(&section) {
+                    invalid.push(section)
                 }
             }
-        });
-        let history_points = config
-            .get("history")
-            .unwrap_or(&defaults["history"])
-            .get("points")
-            .and_then(Value::as_integer)
-            .filter(|n| *n > 0)
-            .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or_else(|| {
-                warning = Some("历史点数无效，使用默认值".into());
-                defaults["history"]["points"].as_integer().unwrap() as usize
-            });
-        let safety = config
-            .get("safety")
-            .unwrap_or(&defaults["safety"])
-            .as_table();
-        let readonly = match safety {
-            Some(t)
-                if t.iter().all(|(k, v)| {
-                    matches!(k.as_str(), "readonly" | "confirm_dangerous") && v.is_bool()
-                }) =>
-            {
-                t.get("readonly").and_then(Value::as_bool).unwrap_or(false)
-            }
-            _ => {
-                warning = Some("安全配置无效，已强制只读".into());
-                true
-            }
+            defaults[section][key].clone()
         };
+        let mut intervals = [
+            "system",
+            "processes",
+            "disks",
+            "networks",
+            "gpus",
+            "services",
+            "startup",
+            "sessions",
+        ]
+        .map(|key| duration(&get("intervals", key, |v| duration(v).is_some())).unwrap());
+        let history_window = duration(&get("history", "window", |v| {
+            duration(v).is_some_and(|d| !d.is_zero())
+        }))
+        .unwrap();
+        let positive = |v: &Value| {
+            v.as_integer()
+                .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
+        };
+        let history_points = get("history", "points", positive).as_integer().unwrap() as usize;
+        let retain_days = get("logging", "retain_days", positive)
+            .as_integer()
+            .unwrap() as usize;
+        let log_dir = get("logging", "dir", Value::is_str)
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let level = get("logging", "level", |v| {
+            matches!(
+                v.as_str(),
+                Some("off" | "error" | "warn" | "info" | "debug" | "trace")
+            )
+        })
+        .as_str()
+        .unwrap()
+        .to_owned();
+        let theme = get("ui", "theme", |v| {
+            matches!(v.as_str(), Some("default" | "amber" | "violet"))
+        })
+        .as_str()
+        .unwrap()
+        .to_owned();
+        let language = get("ui", "language", |v| {
+            matches!(v.as_str(), Some("auto" | "en-US" | "zh-CN"))
+        })
+        .as_str()
+        .unwrap()
+        .to_owned();
+        for interval in &mut intervals {
+            if *interval < Duration::from_millis(250) {
+                invalid.push("intervals");
+                *interval = Duration::from_millis(250)
+            }
+        }
+        let (keys, bad) = keys::Keys::parse(config.get("keybindings"), &defaults["keybindings"]);
+        if bad {
+            invalid.push("keybindings")
+        }
+        let safety = config.get("safety");
+        let unsafe_config = safety.is_some_and(|s| {
+            !s.as_table().is_some_and(|t| {
+                t.iter().all(|(k, v)| {
+                    matches!(k.as_str(), "readonly" | "confirm_dangerous") && v.is_bool()
+                })
+            })
+        });
+        let flag = |key: &str| safety?.get(key)?.as_bool();
+        let readonly = flag("readonly");
         Self {
-            readonly,
-            history_points,
+            readonly: unsafe_config || readonly.unwrap_or(false),
+            explicit_writable: readonly == Some(false) && !unsafe_config,
+            confirm: unsafe_config || flag("confirm_dangerous").unwrap_or(true),
+            warning: unsafe_config.then_some("config.safety"),
             intervals,
-            warning,
+            history_points,
+            history_window,
+            language,
+            theme,
+            level,
+            log_dir,
+            retain_days,
+            keys,
+            invalid,
         }
     }
 }
@@ -126,10 +181,10 @@ mod tests {
         );
         assert_eq!(
             settings.intervals.map(|d| d.as_millis()),
-            [250, 500, 2000, 60_000, 1000]
+            [250, 500, 2000, 60_000, 1000, 10000, 60000, 30000]
         );
         assert_eq!(settings.history_points, 12);
-        assert!(settings.readonly && settings.warning.is_some());
+        assert!(settings.readonly && !settings.invalid.is_empty());
     }
 
     #[test]
@@ -141,7 +196,71 @@ mod tests {
             "[safety]\nread_only=false",
         ] {
             let settings = Settings::parse(text);
-            assert!(settings.readonly && settings.warning.is_some());
+            assert!(settings.readonly && settings.confirm && settings.warning.is_some());
         }
+    }
+
+    #[test]
+    fn window_is_independent_of_retention() {
+        let s = Settings::parse("[history]\nwindow='2m'");
+        assert_eq!(s.history_window, Duration::from_secs(120));
+        assert_eq!(s.history_points, 300);
+        assert!(s.warning.is_none());
+        for value in ["0s", "bad"] {
+            let s = Settings::parse(&format!("[history]\nwindow='{value}'"));
+            assert_eq!(s.history_window, Duration::from_secs(60));
+            assert!(!s.invalid.is_empty());
+        }
+    }
+
+    #[test]
+    fn reload_fails_closed_and_requires_explicit_unlock() {
+        use clap::Parser;
+        let path = std::env::temp_dir().join(format!("taskmgr-reload-{}.toml", std::process::id()));
+        let path = path.as_path();
+        fs::File::create_new(path).unwrap();
+        let current = Settings::parse("[safety]\nreadonly=true");
+        for input in ["[bad", "[safety]\nreadonly=0", "[safety]\nread_only=false"] {
+            fs::write(path, input).unwrap();
+            assert!(current.reload(Some(path)).is_err());
+        }
+        fs::write(path, "[ui]\ntheme='amber'").unwrap();
+        let next = current.reload(Some(path)).unwrap();
+        assert!(next.readonly);
+        assert_eq!(next.theme, "amber");
+        fs::write(path, "[safety]\nreadonly=false\nconfirm_dangerous=false").unwrap();
+        let mut writable = next.reload(Some(path)).unwrap();
+        assert!(!writable.readonly && !writable.confirm);
+        writable.apply_cli(&crate::cli::Cli::parse_from([
+            "test",
+            "--readonly",
+            "--lang",
+            "zh-CN",
+            "--log-level",
+            "warn",
+        ]));
+        assert!(writable.readonly);
+        assert_eq!(writable.language, "zh-CN");
+        assert_eq!(writable.level, "warn");
+        fs::remove_file(path).unwrap();
+        assert!(current.reload(Some(path)).is_err());
+    }
+    #[test]
+    fn bad_fields_and_conflicting_keys_fall_back_independently() {
+        let settings = Settings::parse(
+            "[ui]\ntheme=123\nlanguage='en-US'\n[logging]\nretain_days=0\n[keybindings]\nfilter='g'\nquit='p'\nrefresh='p'\nkill='f'",
+        );
+        assert_eq!(settings.theme, "default");
+        assert_eq!(settings.language, "en-US");
+        assert_eq!(settings.retain_days, 7);
+        assert!(settings.invalid.contains(&"keybindings"));
+        settings.keys.install();
+        assert_eq!(keys::resolve('g'), Some('f'));
+        assert_eq!(keys::resolve('f'), None);
+        assert_eq!(keys::label("f"), "g");
+        for key in ['q', 'r', 'x'] {
+            assert_eq!(keys::resolve(key), Some(key))
+        }
+        keys::Keys::default().install();
     }
 }

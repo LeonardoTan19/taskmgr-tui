@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -13,4 +14,16 @@ pub fn join_until(handle: JoinHandle<()>, deadline: Instant) {
         thread::sleep(remaining.min(Duration::from_millis(5)));
     }
     let _ = handle.join();
+}
+
+/// Keep system-provided text confined to one visible field, including in dialogs.
+pub fn clean_name(name: &str) -> Cow<'_, str> {
+    let unsafe_char = |ch: char| {
+        ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    if name.contains(unsafe_char) {
+        Cow::Owned(name.replace(unsafe_char, "�"))
+    } else {
+        Cow::Borrowed(name)
+    }
 }

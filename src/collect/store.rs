@@ -4,7 +4,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use crate::core::{DiskInfo, GpuInfo, NetworkInfo, ProcessRow, SourceError, SystemInfo};
+use crate::core::{
+    DiskInfo, Domain, Entry, GpuInfo, NetworkInfo, ProcessRow, SourceError, SystemInfo,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SampleState {
@@ -85,6 +87,9 @@ pub struct Snapshot {
     pub disks: DomainView<Vec<DiskInfo>>,
     pub networks: DomainView<Vec<NetworkInfo>>,
     pub gpus: DomainView<Vec<GpuInfo>>,
+    pub services: DomainView<Vec<Entry>>,
+    pub startup: DomainView<Vec<Entry>>,
+    pub sessions: DomainView<Vec<Entry>>,
     pub processes: DomainView<Vec<ProcessRow>>,
 }
 
@@ -102,10 +107,10 @@ impl Store {
     pub(super) fn frame_if_changed(
         &self,
         previous: Option<&Snapshot>,
-        performance: bool,
+        domain: Domain,
     ) -> Option<Snapshot> {
         let view = self.0.read().unwrap_or_else(|e| e.into_inner());
-        if performance {
+        if domain == Domain::Performance {
             if previous.is_some_and(|old| {
                 !view.system.changed(&old.system)
                     && !view.disks.changed(&old.disks)
@@ -116,13 +121,25 @@ impl Store {
             }
             return Some(view.clone());
         }
-        if previous.is_some_and(|old| !view.processes.changed(&old.processes)) {
-            return None;
+        macro_rules! latest {
+            ($field:ident) => {
+                if previous.is_some_and(|old| !view.$field.changed(&old.$field)) {
+                    None
+                } else {
+                    Some(Snapshot {
+                        $field: view.$field.clone(),
+                        ..Snapshot::default()
+                    })
+                }
+            };
         }
-        Some(Snapshot {
-            processes: view.processes.clone(),
-            ..Snapshot::default()
-        })
+        match domain {
+            Domain::Processes => latest!(processes),
+            Domain::Services => latest!(services),
+            Domain::Startup => latest!(startup),
+            Domain::Sessions => latest!(sessions),
+            Domain::Performance => unreachable!(),
+        }
     }
 
     pub(super) fn update<T, R>(
@@ -169,17 +186,27 @@ mod tests {
     fn process_frames_skip_performance_histories() {
         let store = Store::default();
         store.publish_domain(|s| &mut s.system, Ok(SystemInfo::default()), 1);
-        let process = store.frame_if_changed(None, false).unwrap();
+        let process = store.frame_if_changed(None, Domain::Processes).unwrap();
         assert!(process.system.history.is_empty());
-        let perf = store.frame_if_changed(None, true).unwrap();
+        let perf = store.frame_if_changed(None, Domain::Performance).unwrap();
         assert!(Arc::ptr_eq(
             perf.system.data.as_ref().unwrap(),
             &perf.system.history[0].1
         ));
-        assert!(store.frame_if_changed(Some(&perf), true).is_none());
+        assert!(
+            store
+                .frame_if_changed(Some(&perf), Domain::Performance)
+                .is_none()
+        );
         store.publish_domain(|s| &mut s.system, Err(SourceError::Io), 1);
-        assert!(store.frame_if_changed(Some(&process), false).is_none());
-        let failed = store.frame_if_changed(Some(&perf), true).unwrap();
+        assert!(
+            store
+                .frame_if_changed(Some(&process), Domain::Processes)
+                .is_none()
+        );
+        let failed = store
+            .frame_if_changed(Some(&perf), Domain::Performance)
+            .unwrap();
         assert_eq!(failed.system.state, SampleState::Failed(SourceError::Io));
         assert_eq!(failed.system.history.len(), 1);
     }

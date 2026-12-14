@@ -11,16 +11,90 @@ pub enum SourceError {
     Unsupported,
     Io,
     Timeout,
+    Changed,
+    Cancelled,
 }
 
-impl std::fmt::Display for SourceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Unavailable => "数据源不可用",
-            Self::Denied => "权限不足",
-            Self::Unsupported => "系统不支持此操作",
-            Self::Io => "系统读写失败",
-            Self::Timeout => "操作超时，未确认退出",
-        })
+pub mod process_tree;
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Domain {
+    #[default]
+    Processes,
+    Performance,
+    Services,
+    Startup,
+    Sessions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Service {
+        name: String,
+        start: bool,
+    },
+    Startup {
+        id: String,
+        enable: bool,
+        revision: u64,
+    },
+}
+
+impl Change {
+    pub fn domain(&self) -> Domain {
+        match self {
+            Self::Service { .. } => Domain::Services,
+            Self::Startup { .. } => Domain::Startup,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: String,
+    pub status: EntryStatus,
+    pub detail: String,
+    pub change: Option<Change>,
+}
+
+impl Domain {
+    pub const ORDER: [Self; 5] = [
+        Self::Processes,
+        Self::Performance,
+        Self::Services,
+        Self::Startup,
+        Self::Sessions,
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EntryStatus {
+    Native(String),
+    Enabled,
+    Disabled,
+    #[cfg(windows)]
+    Unknown,
+    #[cfg(windows)]
+    Active,
+    #[cfg(windows)]
+    Disconnected,
+    #[cfg(windows)]
+    Other,
+    #[cfg(windows)]
+    Running,
+    #[cfg(windows)]
+    Stopped,
+    #[cfg(windows)]
+    Paused,
+    #[cfg(windows)]
+    Starting,
+    #[cfg(windows)]
+    Stopping,
+    #[cfg(windows)]
+    Transition,
+}
+impl From<&str> for EntryStatus {
+    fn from(value: &str) -> Self {
+        Self::Native(value.to_owned())
     }
 }

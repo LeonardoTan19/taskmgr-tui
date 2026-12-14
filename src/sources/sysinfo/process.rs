@@ -58,6 +58,7 @@ impl ProcessSource for Sampler {
             let mut name = p.name().to_string_lossy().into_owned();
             name.retain(|c| !c.is_control());
             rows.push(ProcessRow {
+                parent: p.parent().map(|pid| pid.as_u32()),
                 key,
                 target,
                 name,

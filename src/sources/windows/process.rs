@@ -11,8 +11,6 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 
-pub(super) const TERMINATION_DESCRIPTION: &str = "强制终止";
-
 pub(super) struct Identities {
     cutoff: u64,
 }

@@ -12,18 +12,38 @@ use std::{
 
 use crate::{
     common::join_until,
-    core::{ProcessTarget, SourceError, Termination},
+    core::{SourceError, Termination},
     sources::{ProcessControl, process_control},
 };
 
-use super::{CommandDone, SubmitError, policy::Policy};
+use super::{CommandDone, Request, SubmitError, policy::Policy};
 
 const CAPACITY: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Command {
-    target: ProcessTarget,
+    epoch: u64,
+    request: Request,
     deadline: Instant,
+}
+
+fn guarded<T>(
+    gate: &Policy,
+    epoch: u64,
+    deadline: Instant,
+    execute: impl FnOnce() -> Result<T, SourceError> + std::panic::UnwindSafe,
+) -> Result<T, SourceError> {
+    if gate.check().ok() != Some(epoch) {
+        return Err(SourceError::Cancelled);
+    }
+    if Instant::now() >= deadline {
+        return Err(SourceError::Timeout);
+    }
+    catch_unwind(execute).unwrap_or_else(|_| {
+        gate.close();
+        tracing::error!("controller panicked; disabling further commands");
+        Err(SourceError::Unavailable)
+    })
 }
 
 struct Dispatcher {
@@ -61,23 +81,61 @@ impl Executor {
         let worker = thread::Builder::new()
             .name("command-executor".into())
             .spawn(move || {
-                for Command { target, deadline } in queue {
-                    let result = if gate.check().is_err() {
-                        Ok(Termination::Cancelled)
-                    } else if Instant::now() >= deadline {
-                        Err(SourceError::Timeout)
-                    } else {
-                        catch_unwind(|| factory().terminate(&target, deadline)).unwrap_or_else(
-                            |_| {
-                                gate.close();
-                                tracing::error!(
-                                    "process controller panicked; disabling further commands"
-                                );
-                                Err(SourceError::Unavailable)
-                            },
-                        )
+                for Command {
+                    request,
+                    deadline,
+                    epoch,
+                } in queue
+                {
+                    let started = Instant::now();
+                    let done = match request {
+                        Request::Change(change) => {
+                            let result = guarded(&gate, epoch, deadline, || {
+                                crate::sources::apply(&crate::sources::Native, &change, deadline)
+                            });
+                            CommandDone::Changed(change, result)
+                        }
+                        Request::Processes(targets) => {
+                            let mut results = Vec::with_capacity(targets.len());
+                            for target in targets {
+                                let result = guarded(&gate, epoch, deadline, || {
+                                    factory().terminate(&target, deadline)
+                                });
+                                let result = match result {
+                                    Err(SourceError::Cancelled) => Ok(Termination::Cancelled),
+                                    other => other,
+                                };
+                                results.push((target, result));
+                            }
+                            CommandDone::Processes(results)
+                        }
                     };
-                    if replies.send(CommandDone { target, result }).is_err() {
+                    let elapsed = started.elapsed();
+                    match &done {
+                        CommandDone::Changed(change, result) => tracing::info!(
+                            domain=?change.domain(), ?result, ?elapsed, "change completed"
+                        ),
+                        CommandDone::Processes(results) => {
+                            let (mut exited, mut skipped, mut cancelled, mut failed) = (0, 0, 0, 0);
+                            for (_, result) in results {
+                                match result {
+                                    Ok(Termination::Exited) => exited += 1,
+                                    Ok(Termination::Skipped) => skipped += 1,
+                                    Ok(Termination::Cancelled) => cancelled += 1,
+                                    Err(_) => failed += 1,
+                                }
+                            }
+                            tracing::info!(
+                                exited,
+                                skipped,
+                                cancelled,
+                                failed,
+                                ?elapsed,
+                                "termination completed"
+                            );
+                        }
+                    }
+                    if replies.send(done).is_err() {
                         break;
                     }
                 }
@@ -90,21 +148,31 @@ impl Executor {
         })
     }
 
+    pub fn set_readonly(&self, value: bool) {
+        self.dispatch.policy.set_readonly(value)
+    }
+
     pub fn is_readonly(&self) -> bool {
         self.dispatch.policy.is_readonly()
     }
 
-    pub fn submit(&self, target: ProcessTarget) -> Result<(), SubmitError> {
-        self.dispatch.policy.check()?;
+    pub fn submit(&self, request: impl Into<Request>) -> Result<(), SubmitError> {
+        let epoch = self.dispatch.policy.check()?;
         // Reserve one reply slot until try_result consumes it. Shutdown can never
         // block on a full reply queue, even when the UI stops reading immediately.
         let count = self.outstanding.get();
         if count == CAPACITY {
             return Err(SubmitError::Full);
         }
+        let request = request.into();
+        let timeout = match request {
+            Request::Processes(_) => TIMEOUT,
+            Request::Change(_) => Duration::from_secs(10),
+        };
         let command = Command {
-            target,
-            deadline: Instant::now() + TIMEOUT,
+            epoch,
+            request,
+            deadline: Instant::now() + timeout,
         };
         self.dispatch
             .requests
@@ -132,7 +200,7 @@ impl Executor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::ProcessKey;
+    use crate::core::{ProcessKey, ProcessTarget};
 
     fn target(pid: u32) -> ProcessTarget {
         ProcessTarget {
@@ -165,7 +233,14 @@ mod tests {
     fn readonly_rejects_before_enqueuing() {
         let executor = Executor::spawn::<MockControl>(true, || unreachable!()).unwrap();
         assert!(executor.is_readonly());
-        assert_eq!(executor.submit(target(2)), Err(SubmitError::ReadOnly));
+        assert_eq!(executor.submit(vec![target(2)]), Err(SubmitError::ReadOnly));
+        assert_eq!(
+            executor.submit(Request::Change(crate::core::Change::Service {
+                name: "demo.service".into(),
+                start: true
+            })),
+            Err(SubmitError::ReadOnly)
+        );
         assert!(executor.try_result().is_none());
         executor.stop();
     }
@@ -174,11 +249,11 @@ mod tests {
     fn controller_panic_reports_failure_and_disables_further_writes() {
         let executor =
             Executor::spawn::<MockControl>(false, || panic!("controller fault")).unwrap();
-        executor.submit(target(9)).unwrap();
+        executor.submit(vec![target(9)]).unwrap();
         let reply = executor.results.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(reply.target, target(9));
-        assert_eq!(reply.result, Err(SourceError::Unavailable));
-        assert_eq!(executor.submit(target(10)), Err(SubmitError::Closed));
+        assert_eq!(reply.results()[0].0, target(9));
+        assert_eq!(reply.results()[0].1, Err(SourceError::Unavailable));
+        assert_eq!(executor.submit(vec![target(10)]), Err(SubmitError::Closed));
         executor.stop();
     }
 
@@ -186,15 +261,15 @@ mod tests {
     fn shutdown_cancels_pending_work_even_if_results_are_not_polled() {
         let (begin, started) = sync_channel(1);
         let executor = Executor::spawn(false, move || MockControl(begin.clone())).unwrap();
-        executor.submit(target(9)).unwrap();
-        executor.submit(target(10)).unwrap();
+        executor.submit(vec![target(9)]).unwrap();
+        executor.submit(vec![target(10)]).unwrap();
         let resume = started.recv_timeout(TIMEOUT).unwrap();
         // Processing 10 means 9 has a buffered result. Consume it to release a slot.
-        assert_eq!(executor.try_result().unwrap().target, target(9));
+        assert_eq!(executor.try_result().unwrap().results()[0].0, target(9));
         for i in 1..CAPACITY {
-            executor.submit(target(10 + i as u32)).unwrap();
+            executor.submit(vec![target(10 + i as u32)]).unwrap();
         }
-        assert_eq!(executor.submit(target(99)), Err(SubmitError::Full));
+        assert_eq!(executor.submit(vec![target(99)]), Err(SubmitError::Full));
         drop(executor.dispatch);
         resume.send(()).unwrap();
 
@@ -202,10 +277,66 @@ mod tests {
         executor.worker.join().unwrap();
         let replies: Vec<_> = executor.results.try_iter().collect();
         assert_eq!(replies.len(), CAPACITY);
-        assert_eq!(replies[0].result, Ok(Termination::Exited));
+        assert_eq!(replies[0].results()[0].1, Ok(Termination::Exited));
         for (i, reply) in replies.iter().enumerate().skip(1) {
-            assert_eq!(reply.target, target(10 + i as u32));
-            assert_eq!(reply.result, Ok(Termination::Cancelled));
+            assert_eq!(reply.results()[0].0, target(10 + i as u32));
+            assert_eq!(reply.results()[0].1, Ok(Termination::Cancelled));
         }
+    }
+
+    #[test]
+    fn shutdown_checks_each_member_of_one_batch() {
+        let (begin, started) = sync_channel(1);
+        let executor = Executor::spawn(false, move || MockControl(begin.clone())).unwrap();
+        executor.submit(vec![target(10), target(11)]).unwrap();
+        let resume = started.recv_timeout(TIMEOUT).unwrap();
+        drop(executor.dispatch);
+        resume.send(()).unwrap();
+        executor.worker.join().unwrap();
+        let done = executor.results.try_recv().unwrap();
+        assert_eq!(
+            done.results(),
+            [
+                (target(10), Ok(Termination::Exited)),
+                (target(11), Ok(Termination::Cancelled))
+            ]
+        );
+        assert!(executor.results.try_recv().is_err());
+    }
+    #[test]
+    fn readonly_revokes_old_batches_even_if_reenabled() {
+        let (begin, started) = sync_channel(1);
+        let executor = Executor::spawn(false, move || MockControl(begin.clone())).unwrap();
+        executor.submit(vec![target(10), target(11)]).unwrap();
+        let resume = started.recv_timeout(TIMEOUT).unwrap();
+        executor.submit(vec![target(12)]).unwrap();
+        executor.set_readonly(true);
+        assert_eq!(
+            executor.submit(vec![target(13)]),
+            Err(SubmitError::ReadOnly)
+        );
+        executor.set_readonly(false);
+        executor.submit(vec![target(14)]).unwrap();
+        resume.send(()).unwrap();
+        let results: Vec<_> = (0..3)
+            .flat_map(|_| {
+                executor
+                    .results
+                    .recv_timeout(TIMEOUT)
+                    .unwrap()
+                    .results()
+                    .to_vec()
+            })
+            .collect();
+        assert_eq!(
+            results,
+            [
+                (target(10), Ok(Termination::Exited)),
+                (target(11), Ok(Termination::Cancelled)),
+                (target(12), Ok(Termination::Cancelled)),
+                (target(14), Ok(Termination::Exited))
+            ]
+        );
+        executor.stop();
     }
 }

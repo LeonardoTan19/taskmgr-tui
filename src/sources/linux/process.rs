@@ -3,8 +3,6 @@ use crate::core::{ProcessKey, ProcessTarget, SourceError, Termination};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{fs, io, time::Instant};
 
-pub(super) const TERMINATION_DESCRIPTION: &str = "请求终止";
-
 pub(super) struct Identities {
     cutoff: Option<u64>,
 }

@@ -1,5 +1,8 @@
-use std::borrow::Cow;
+use super::super::{Tab, chrome};
+use crate::common::clean_name;
+use crate::i18n::tr;
 
+use crate::ui::theme::palette;
 use ratatui::{
     Frame,
     layout::{
@@ -11,15 +14,13 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Row, Table, TableState},
 };
 
-use super::ProcessPage;
+use super::{ProcessPage, tree::Sort};
 use crate::{
     collect::{SampleState, Snapshot},
     core::ProcessRow,
     ui::PageCtx,
 };
 
-const PANEL: Color = Color::Indexed(235);
-const ACCENT: Color = Color::LightCyan;
 const MUTED: Color = Color::Indexed(250);
 
 impl ProcessPage {
@@ -27,91 +28,223 @@ impl ProcessPage {
         self.confirm_visible = false;
         let area = frame.area();
         if area.width < 22 || area.height < 5 {
-            frame.render_widget("请放大终端", area);
+            frame.render_widget(tr("dialog.small"), area);
             return;
         }
-        let [title, table, status, keys] =
-            Layout::vertical([Length(1), Fill(1), Length(1), Length(1)]).areas(area);
+        let detail_height = if self.detail && area.height >= 8 {
+            3
+        } else {
+            0
+        };
+        let [title, table, detail, status, keys] = Layout::vertical([
+            Length(1),
+            Fill(1),
+            Length(detail_height),
+            Length(1),
+            Length(1),
+        ])
+        .areas(area);
         let rows = ctx
             .snapshot
             .processes
             .data
             .as_deref()
             .map_or(&[][..], Vec::as_slice);
-        let (start, selected) = self.viewport(rows.len(), usize::from(table.height - 1));
-        let position = selected.map_or(0, |index| start + index + 1);
-        let mode = if ctx.readonly { " 只读 " } else { " 可写 " };
-        let heading = if area.width >= 48 {
-            format!(" taskmgr-tui   进程   Tab 性能   {position}/{}", rows.len())
-        } else {
-            format!(" Tab 性能 {position}/{}", rows.len())
+        self.last_column = match table.width {
+            0..32 => 1,
+            32..46 => 2,
+            _ => 3,
         };
-        let [left, right] = Layout::horizontal([Fill(1), Length(6)]).areas(title);
-        frame.render_widget(Paragraph::new(heading).bg(PANEL).fg(ACCENT).bold(), left);
-        let badge = if ctx.readonly { Color::Yellow } else { ACCENT };
-        frame.render_widget(Paragraph::new(mode).bg(badge).black().bold(), right);
-
-        let visible = rows.iter().skip(start).take(usize::from(table.height - 1));
-        draw_table(frame, table, visible, selected);
-        if rows.is_empty() {
+        self.header = self.header.map(|i| i.min(self.last_column));
+        let (start, selected) = self.viewport(self.visible.len(), usize::from(table.height - 1));
+        let position = selected.map_or(0, |index| start + index + 1);
+        chrome::tabs(
+            frame,
+            title,
+            Tab::Processes,
+            ctx.readonly,
+            format!(
+                "  {}{position}/{}  {}",
+                if self.view.tree {
+                    tr("process.tree")
+                } else {
+                    ""
+                },
+                self.visible.len(),
+                self.view.sort_label()
+            ),
+        );
+        let visible = self
+            .visible
+            .iter()
+            .skip(start)
+            .take(usize::from(table.height - 1))
+            .map(|v| {
+                let row = &rows[v.index];
+                let indent =
+                    (v.depth * 2).min(usize::from(table.width.saturating_sub(40)).max(6) / 2);
+                (
+                    row,
+                    format!(
+                        "{}{}{}",
+                        " ".repeat(indent),
+                        v.marker,
+                        clean_name(&row.name)
+                    ),
+                )
+            });
+        draw_table(frame, table, visible, selected, self);
+        if detail_height > 0
+            && let Some(r) = self.selected(ctx.snapshot)
+        {
+            let lines = vec![
+                Line::from(format!(" PID {}  {}", r.key.pid, clean_name(&r.name))),
+                Line::from(msg!(
+                    "process.started",
+                    parent = r.parent.map_or_else(|| "—".into(), |p| p.to_string()),
+                    start = r.key.start_time
+                )),
+                Line::from(msg!(
+                    "process.detail",
+                    bytes = r.memory_bytes,
+                    cpu = r
+                        .cpu_percent
+                        .map_or_else(|| "—".into(), |v| format!("{v:.2}%")),
+                    verification = if r.target.is_some() {
+                        tr("process.verified")
+                    } else {
+                        tr("process.view")
+                    }
+                )),
+            ];
+            frame.render_widget(Paragraph::new(lines).fg(palette().accent), detail);
+        }
+        if self.visible.is_empty() {
             let text = match ctx.snapshot.processes.state {
-                SampleState::Pending => "正在采集进程…",
-                SampleState::Ready => "没有进程",
-                _ => "暂无进程数据",
+                SampleState::Pending => tr("process.loading"),
+                SampleState::Ready if !rows.is_empty() => tr("process.no_match"),
+                SampleState::Ready => tr("process.empty"),
+                _ => tr("process.no_data"),
             };
             let center = Rect::new(table.x, table.y + table.height / 2, table.width, 1);
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
         let (status_text, color) = match ctx.message {
+            None if self.header.is_some() => health(ctx.snapshot),
+            None if !self.view.tree
+                && !self.view.filter.is_empty()
+                && ctx.snapshot.processes.state == SampleState::Ready =>
+            {
+                (
+                    msg!("filter.active", filter = self.view.filter),
+                    palette().accent,
+                )
+            }
+            None if !self.view.filter.is_empty()
+                && ctx.snapshot.processes.state == SampleState::Ready =>
+            {
+                (
+                    msg!(
+                        "filter.descendants",
+                        key = crate::config::keys::label("d"),
+                        state = if self.view.descendants {
+                            tr("process.on")
+                        } else {
+                            tr("process.off")
+                        },
+                        filter = self.view.filter
+                    ),
+                    palette().accent,
+                )
+            }
             Some(message) => (message.to_owned(), Color::Yellow),
             None if ctx.snapshot.processes.state == SampleState::Ready && !rows.is_empty() => {
                 match self.selected(ctx.snapshot) {
-                    None => (" ↑↓ 重新选择进程".into(), MUTED),
+                    None => (tr("process.select").into(), MUTED),
                     Some(row) if !ctx.readonly && row.target.is_none() => {
-                        (" 此进程仅供查看".into(), MUTED)
+                        (tr("process.locked").into(), MUTED)
                     }
                     Some(_) => health(ctx.snapshot),
                 }
             }
             None => health(ctx.snapshot),
         };
-        frame.render_widget(Paragraph::new(status_text).bg(PANEL).fg(color), status);
-        if let Some(target) = ctx.confirm {
-            confirm(frame, target, ctx.termination);
+        frame.render_widget(
+            Paragraph::new(status_text).bg(palette().panel).fg(color),
+            status,
+        );
+        if let Some(input) = &self.editing {
+            chrome::editor(frame, status, keys, input);
+            return;
+        }
+        if let Some(crate::ui::Dialog::Process(target, count)) = ctx.confirm {
+            if count.is_some() && area.width < 36 {
+                frame.render_widget(tr("dialog.resize"), keys);
+                return;
+            }
+            confirm(frame, target, ctx.termination, count);
             self.confirm_visible = true;
             return;
         }
-        let hints = match (keys.width, ctx.readonly) {
-            (64.., true) => " ↑↓/jk 移动   PgUp/PgDn 翻页   Home/End 首尾   F5/r 刷新   q 退出",
-            (76.., false) => {
-                " ↑↓/jk 移动   PgUp/PgDn 翻页   Home/End 首尾   F5/r 刷新   Del/x 结束   q 退出"
-            }
-            (38.., true) => " ↑↓ 移动   r 刷新   q 退出",
-            (38.., false) => " ↑↓ 移动   r 刷新   x 结束   q 退出",
-            (_, true) => "r 刷新  q 退出",
-            (_, false) => "x 结束  r 刷新  q 退出",
-        };
-        frame.render_widget(Line::from(hints).fg(ACCENT), keys);
+        if self.header.is_some() {
+            chrome::hints(
+                frame,
+                keys,
+                &[
+                    tr("key.sort"),
+                    tr("key.column"),
+                    tr("key.first"),
+                    tr("key.back"),
+                ],
+                false,
+            );
+        } else {
+            chrome::hints(
+                frame,
+                keys,
+                &[
+                    tr("key.filter"),
+                    if self.view.tree {
+                        tr("key.list")
+                    } else {
+                        tr("key.tree")
+                    },
+                    if self.view.tree && self.view.filter.is_empty() {
+                        tr("key.toggle")
+                    } else {
+                        ""
+                    },
+                    tr("key.header"),
+                    tr("key.detail"),
+                    if ctx.readonly { "" } else { tr("key.kill") },
+                    if ctx.readonly { "" } else { tr("key.family") },
+                ],
+                true,
+            );
+        }
     }
 }
 
 fn health(snapshot: &Snapshot) -> (String, Color) {
     let error = match snapshot.processes.state {
-        SampleState::Pending => return (" 等待首次采样".into(), MUTED),
+        SampleState::Pending => return (tr("health.first").into(), MUTED),
         SampleState::Ready => {
             return (
-                format!(" 采样间隔  {:?}", snapshot.processes.interval),
+                msg!(
+                    "health.interval",
+                    interval = format!("{:?}", snapshot.processes.interval)
+                ),
                 MUTED,
             );
         }
         SampleState::Failed(error) => error.to_string(),
-        SampleState::Stopped => "采样已停止".into(),
+        SampleState::Stopped => tr("health.stopped").into(),
     };
     let age = snapshot
         .processes
         .sampled_instant
-        .map(|t| format!(" · 上次更新于 {} 秒前", t.elapsed().as_secs()));
+        .map(|t| msg!("health.age", seconds = t.elapsed().as_secs()));
     (
         format!(" {error}{}", age.unwrap_or_default()),
         Color::LightRed,
@@ -121,22 +254,35 @@ fn health(snapshot: &Snapshot) -> (String, Color) {
 fn draw_table<'a>(
     frame: &mut Frame<'_>,
     area: Rect,
-    rows: impl Iterator<Item = &'a ProcessRow>,
+    rows: impl Iterator<Item = (&'a ProcessRow, String)>,
     selected: Option<usize>,
+    page: &ProcessPage,
 ) {
-    let mut widths = vec![Fill(1), Length(10)];
-    let mut labels = vec![Line::from("进程名称"), Line::from("PID").right_aligned()];
-    if area.width >= 32 {
-        widths.push(Length(7));
-        labels.push(Line::from("CPU").right_aligned());
-    }
-    if area.width >= 46 {
-        widths.push(Length(11));
-        labels.push(Line::from("内存").right_aligned());
-    }
-    let body = rows.map(|row| {
+    let widths = [Fill(1), Length(10), Length(7), Length(11)];
+    let labels = Sort::COLUMNS[..=page.last_column]
+        .iter()
+        .enumerate()
+        .map(|(i, &column)| {
+            let text = if column == page.view.sort {
+                page.view.sort_label()
+            } else {
+                column.name().to_string()
+            };
+            let line = if i == 0 {
+                Line::from(text)
+            } else {
+                Line::from(text).right_aligned()
+            };
+            let cell = ratatui::widgets::Cell::from(line);
+            if page.header == Some(i) {
+                cell.bg(palette().accent).black().bold()
+            } else {
+                cell
+            }
+        });
+    let body = rows.map(|(row, name)| {
         let mut cells = vec![
-            Line::from(clean_name(&row.name)),
+            Line::from(name),
             Line::from(row.key.pid.to_string()).right_aligned(),
         ];
         if area.width >= 32 {
@@ -150,28 +296,21 @@ fn draw_table<'a>(
         }
         Row::new(cells)
     });
-    let table = Table::new(body, widths)
+    let table = Table::new(body, &widths[..=page.last_column])
         .header(Row::new(labels).fg(MUTED).bg(Color::Indexed(238)).bold())
+        .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
         .highlight_symbol("› ")
-        .row_highlight_style(Style::new().fg(ACCENT).bg(Color::Indexed(24)).bold());
+        .row_highlight_style(
+            Style::new()
+                .fg(palette().accent)
+                .bg(palette().selection)
+                .bold(),
+        );
     frame.render_stateful_widget(
         table,
         area,
         &mut TableState::default().with_selected(selected),
     );
-}
-
-// Process names may contain line breaks, terminal controls or bidi overrides.
-// Keep them confined to one visible field, especially in the confirmation dialog.
-fn clean_name(name: &str) -> Cow<'_, str> {
-    let unsafe_char = |ch: char| {
-        ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
-    if name.contains(unsafe_char) {
-        Cow::Owned(name.replace(unsafe_char, "�"))
-    } else {
-        Cow::Borrowed(name)
-    }
 }
 
 fn memory(bytes: u64) -> String {
@@ -185,26 +324,33 @@ fn memory(bytes: u64) -> String {
     unreachable!("all u64 byte counts fit into EiB")
 }
 
-fn confirm(frame: &mut Frame<'_>, target: &ProcessRow, termination: &str) {
+fn confirm(frame: &mut Frame<'_>, target: &ProcessRow, termination: &str, count: Option<usize>) {
     let area = frame.area().centered(Length(54), Length(7));
     let panel = if area.height >= 7 && area.width >= 26 {
         Block::bordered().border_style(Color::Yellow)
     } else {
         Block::default()
     }
-    .bg(PANEL)
+    .bg(palette().panel)
     .white();
     let inner = panel.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(panel, area);
     let lines = vec![
-        Line::from(format!("确认{termination}进程？"))
-            .yellow()
-            .bold(),
+        Line::from(if count.is_some() {
+            msg!("dialog.tree", termination = termination)
+        } else {
+            msg!("dialog.process", termination = termination)
+        })
+        .yellow()
+        .bold(),
         Line::from(clean_name(&target.name)).bold(),
-        Line::from(format!("PID {}", target.key.pid)),
-        Line::from("未保存的工作可能丢失").fg(MUTED),
-        Line::from("y 确认   n/Esc 取消").fg(ACCENT).bold(),
+        Line::from(match count {
+            Some(n) => msg!("dialog.root", pid = target.key.pid, n = n),
+            None => format!("PID {}", target.key.pid),
+        }),
+        Line::from(tr("dialog.loss")).fg(MUTED),
+        Line::from(tr("dialog.keys")).fg(palette().accent).bold(),
     ];
     frame.render_widget(Paragraph::new(lines).centered(), inner);
 }

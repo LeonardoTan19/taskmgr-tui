@@ -4,9 +4,37 @@ processes = "1s"
 disks = "2s"
 networks = "1s"
 gpus = "1s"
+services = "10s"
+startup = "60s"
+sessions = "30s"
 
 [history]
 points = 300
+window = "60s"
 
 [safety]
 readonly = false
+confirm_dangerous = true
+
+[ui]
+language = "auto"
+theme = "default"
+
+[logging]
+level = "info"
+dir = ""
+retain_days = 7
+
+[keybindings]
+quit = "q"
+refresh = "r"
+reload = "R"
+language = "L"
+filter = "f"
+tree = "t"
+header = "s"
+descendants = "d"
+kill = "x"
+kill_tree = "X"
+up = "k"
+down = "j"

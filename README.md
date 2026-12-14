@@ -56,8 +56,8 @@
 它以 Windows 任务管理器的信息组织方式为参考，在终端中提供进程列表、
 整机性能指标和历史曲线，适合在 Windows Terminal、WSL 和 Linux 终端中使用。
 
-项目当前实现到第二个里程碑：进程页与性能页可用，后续将补充进程树、服务、
-启动项、登录会话、语言切换、配置热重载和录制。
+项目已完成第五个里程碑，支持进程树、性能监控、服务启停、启动项切换、登录会话查看、
+中英文切换和配置热重载。下一步将支持录制。
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
@@ -97,7 +97,7 @@ cargo build --release
 
 ```bash
 cargo run -- --readonly   # 只读查看
-cargo run                 # 允许确认后结束进程
+cargo run                 # 确认后可结束进程、启停服务或切换启动项
 cargo test
 ```
 
@@ -133,29 +133,21 @@ irm https://raw.githubusercontent.com/LeonardoTan19/taskmgr-tui/main/scripts/ins
 <!-- USAGE -->
 ## 使用
 
-启动后默认进入进程页，按 `Tab` 切换到性能页。
+启动后默认进入进程页。按 `Tab` 依次切换到性能、服务、启动项和登录会话，按 `Shift+Tab` 返回上一页。
 
 ```bash
 taskmgr-tui                 # 正常运行
 taskmgr-tui --readonly      # 只读模式
 taskmgr-tui --config <路径> # 指定配置文件
+taskmgr-tui --lang zh-CN    # 指定中文，也支持 en-US 和 auto
+taskmgr-tui --log-level warn
 ```
-
-进程列表按 PID 升序排列，默认每秒刷新一次。CPU 按整机归一，缺少上一轮采样时显示 `—`。
-Linux 通过 pidfd 请求进程退出，内核不支持时拒绝操作。Windows 使用进程句柄强制终止。
-未保存的工作可能丢失。
 
 ### 键盘操作
 
-| 按键 | 操作 |
-|---|---|
-| `Tab` 或 `Shift+Tab` | 切换进程页和性能页 |
-| `↑` / `↓` 或 `k` / `j` | 移动选中行 |
-| `PgUp` / `PgDn`、`Home` / `End` | 进程页翻页、性能页跳到相邻类别，或跳到首尾 |
-| `F5` 或 `r` | 请求刷新当前页的数据 |
-| `Del` 或 `x` | 打开结束进程确认框 |
-| `y`、`n` 或 `Esc` | 确认，或取消 |
-| `q`、`Ctrl+C` | 正常退出，弹窗内可用 `Ctrl+C` 退出 |
+按 `r` 刷新当前页，按 `R` 重载配置，按 `L` 切换中英文，按 `q` 退出。
+进程、服务和登录会话页按 `f` 过滤。输入时按 `Enter` 应用或按 `Esc` 取消。
+`Ctrl+C` 在任何界面都可退出。
 
 ### 配置
 
@@ -170,20 +162,46 @@ processes = "1s"
 disks = "2s"
 networks = "1s"
 gpus = "1s"
+services = "10s"
+startup = "60s"
+sessions = "30s"
 
 [history]
 points = 300
+window = "60s"
 
 [safety]
 readonly = false
+confirm_dangerous = true
+
+[ui]
+language = "auto"  # auto / zh-CN / en-US
+theme = "default"  # default / amber / violet
+
+[keybindings]
+quit = "q"
+reload = "R"
+language = "L"
+filter = "f"
+
+[logging]
+level = "info"
+dir = ""
+retain_days = 7
 ```
 
 采样间隔支持整数加 `ms`、`s` 或 `m`，最小 250ms。`points` 是每个性能域保留的最大样本数。
-配置文件无法读取、格式错误或安全项无效时启动为只读；默认路径无文件时使用内置配置。
-`--readonly` 优先于文件设置。当前版本结束进程始终要求确认。
+`history.window` 控制图表显示的最近时长，支持正整数加 `ms`、`s` 或 `m`，默认 60 秒。
 
-性能页的速率由相邻采样的累计字节数和实际时间差计算。
-首次采样、计数器重置或硬件缺少指标时显示 `—`。
+- 默认路径无文件时使用内置配置。文件损坏或安全项无效时启动为只读，重载失败则保留原配置。
+  解除只读需显式设置 `readonly = false`。`--readonly` 始终优先。写操作默认需要确认。
+- `auto` 依次检查 `LC_ALL`、`LC_MESSAGES`、`LANG`，中文环境显示中文，其他环境显示英文。
+  `L` 仅临时切换语言，重载后恢复命令行或文件指定的语言。
+- 可改键列表见[默认配置](src/config/default.toml)。每项使用一个可见 ASCII 字符，区分大小写。
+  默认键、确认与取消键以及重复绑定会触发冲突回退。底部提示同步更新。
+- 日志级别按 `--log-level`、`RUST_LOG`、`logging.level` 的顺序取值，支持热重载。
+  日志目录和保留天数重启后生效。Linux 默认目录为 `$XDG_STATE_HOME/taskmgr-tui/logs`
+  或 `~/.local/state/taskmgr-tui/logs`，Windows 为 `%LOCALAPPDATA%\taskmgr-tui\logs`。
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
@@ -192,9 +210,9 @@ readonly = false
 
 - [x] 里程碑 1：终端生命周期 + 单页签进程列表
 - [x] 里程碑 2：分域采样 + Store/History + 性能页
-- [ ] 里程碑 3：页签框架 + 进程树（排序/过滤缓存、折叠、详情、结束进程树）
-- [ ] 里程碑 4：服务、启动项、登录会话（原生 sources、写操作与权限错误分类）
-- [ ] 里程碑 5：配置、主题、键位、i18n、日志（热重载、语言切换、日志文件与采样线程健康）
+- [x] 里程碑 3：页签框架 + 进程树（排序/过滤缓存、折叠、详情、结束进程树）
+- [x] 里程碑 4：服务、启动项、登录会话（原生 sources、写操作与权限错误分类）
+- [x] 里程碑 5：配置、主题、键位、i18n、日志（热重载、语言切换、日志文件与采样线程健康）
 - [ ] 里程碑 6：录制（headless `taskmgr-tui record`、TUI 启停、JSONL、进程级录制）
 - [ ] 里程碑 7：跨模块回归、文档核对、Windows 交叉检查与性能调优
 
@@ -220,7 +238,8 @@ taskmgr-tui/
 │   ├── ui/            # 布局、组件、各页签绘制
 │   ├── events/        # 输入、定时、命令结果合并
 │   ├── terminal/      # raw mode、备用屏幕、恢复、panic hook
-│   ├── i18n/          # 语言选择与运行时切换
+│   ├── i18n.rs        # 语言选择与运行时切换
+│   ├── logging.rs     # 文件日志与级别重载
 │   ├── locales/       # 翻译资源
 │   └── common/        # 单位、格式化、时间、错误
 ├── tests/

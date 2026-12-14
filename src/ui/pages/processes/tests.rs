@@ -15,6 +15,7 @@ fn row(pid: u32, instance: u64) -> ProcessRow {
         start_time: 42,
     };
     ProcessRow {
+        parent: None,
         key,
         target: Some(ProcessTarget { key, instance }),
         name: format!("进程-{pid}"),
@@ -51,7 +52,7 @@ fn draw(
                 snapshot,
                 readonly: confirm.is_none(),
                 message: None,
-                confirm,
+                confirm: confirm.map(|r| crate::ui::Dialog::Process(r, None)),
                 termination: "请求终止",
             },
         );
@@ -118,4 +119,90 @@ fn stale_data_keeps_metrics_and_error() {
     for needle in ["权限不足", "上次更新", "2.0 MiB", "—", "进程-100"] {
         assert!(text.contains(needle), "missing {needle} in {text}");
     }
+}
+
+#[test]
+fn sibling_sort_filter_detail_and_reused_fold() {
+    use super::ProcessAction::*;
+    let mut page = ProcessPage::default();
+    let mut child = row(20, 2);
+    child.parent = Some(10);
+    child.cpu_percent = Some(5.);
+    let mut sibling = row(30, 3);
+    sibling.parent = Some(10);
+    sibling.cpu_percent = Some(20.);
+    let mut leaf = row(40, 4);
+    leaf.parent = Some(20);
+    leaf.cpu_percent = Some(90.);
+    let mut data = snapshot(vec![row(10, 1), child, sibling, leaf]);
+    draw(&mut page, &data, 80, 12, None);
+    let order = |p: &ProcessPage| {
+        p.visible
+            .iter()
+            .map(|v| (v.index, v.depth))
+            .collect::<Vec<_>>()
+    };
+    page.handle(PageAction::Processes(Tree));
+    for action in [Header, Right, Sort, Clear] {
+        page.handle(PageAction::Processes(action));
+    }
+    assert_eq!(order(&page), [(0, 0), (2, 1), (1, 1), (3, 2)]);
+    page.handle(PageAction::Processes(Fold));
+    assert_eq!(page.visible.len(), 1);
+    use super::super::page::FilterAction;
+    for a in [
+        FilterAction::Begin,
+        FilterAction::Input('2'),
+        FilterAction::Apply,
+    ] {
+        page.handle(PageAction::Filter(a))
+    }
+    page.handle(PageAction::Processes(Detail));
+    assert_eq!(order(&page), [(0, 0), (1, 1)]);
+    assert_eq!(page.selected(&data).unwrap().key.pid, 20);
+    assert!(draw(&mut page, &data, 80, 12, None).contains("PPID"));
+    page.handle(PageAction::Processes(Descendants));
+    assert_eq!(order(&page), [(0, 0), (1, 1), (3, 2)]);
+    page.handle(PageAction::Processes(Clear));
+    assert_eq!(page.visible.len(), 1);
+    Arc::make_mut(data.processes.data.as_mut().unwrap())[0] = row(10, 99);
+    page.on_snapshot(&data);
+    assert_eq!(page.visible.len(), 4);
+    assert!(page.selected(&data).is_none());
+}
+
+#[test]
+fn header_focus_sort_direction_and_visible_columns() {
+    use crate::ui::Page;
+    use crossterm::event::KeyCode::*;
+    let mut a = row(2, 1);
+    a.cpu_percent = Some(10.);
+    let mut b = row(3, 1);
+    b.cpu_percent = Some(80.);
+    let data = snapshot(vec![a, b, row(4, 1)]);
+    let mut page = ProcessPage::default();
+    let initial = draw(&mut page, &data, 90, 12, None);
+    assert!(!initial.contains("排序"));
+    assert!(initial.contains("切换进程树"));
+    page.handle(PageAction::Up);
+    assert!(page.selected(&data).is_none());
+    assert!(page.binding(Char('X')).is_none());
+    assert!(draw(&mut page, &data, 90, 12, None).contains("Space 排序"));
+    let key = |page: &mut ProcessPage, k| page.handle(page.binding(k).unwrap());
+    key(&mut page, Right);
+    key(&mut page, Right);
+    key(&mut page, Char(' '));
+    let order = |page: &ProcessPage| page.visible.iter().map(|v| v.index).collect::<Vec<_>>();
+    assert_eq!(order(&page), [1, 0, 2]);
+    assert!(draw(&mut page, &data, 90, 12, None).contains("CPU↓"));
+    key(&mut page, Char(' '));
+    assert_eq!(order(&page), [0, 1, 2]);
+    assert!(draw(&mut page, &data, 90, 12, None).contains("CPU↑"));
+    draw(&mut page, &data, 24, 8, None);
+    key(&mut page, Right);
+    assert_eq!(page.header, Some(1));
+    key(&mut page, Char(' '));
+    key(&mut page, Char(' '));
+    page.handle(PageAction::Down);
+    assert_eq!(page.selected(&data).unwrap().key.pid, 4);
 }

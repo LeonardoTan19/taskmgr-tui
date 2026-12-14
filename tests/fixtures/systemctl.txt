@@ -1,0 +1,4 @@
+accounts-daemon.service     loaded    active   running Accounts Service
+acpid.service               not-found inactive dead    acpid.service
+demo.service                loaded    failed   failed  Demo Service
+waiting.service             loaded    activating start Waiting

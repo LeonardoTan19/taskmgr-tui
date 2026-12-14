@@ -14,6 +14,7 @@ pub struct ProcessTarget {
 
 #[derive(Clone, Debug)]
 pub struct ProcessRow {
+    pub parent: Option<u32>,
     pub key: ProcessKey,
     pub target: Option<ProcessTarget>,
     pub name: String,

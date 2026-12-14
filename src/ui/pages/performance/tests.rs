@@ -6,6 +6,17 @@ use crate::{
 use ratatui::{Terminal, backend::TestBackend};
 use std::{sync::Arc, time::Duration};
 
+fn metric(s: &Snapshot, row: &Row) -> Metric {
+    super::metric(
+        s,
+        row,
+        Window {
+            now: Instant::now(),
+            span: Duration::from_secs(60),
+        },
+    )
+}
+
 fn render(page: &mut PerformancePage, s: &Snapshot, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
@@ -54,22 +65,17 @@ fn selected_series_uses_real_times_and_omits_missing_values() {
     });
     s.system.data = Some(b.clone());
     s.system.history = vec![(now - Duration::from_secs(7), a), (now, b)].into();
-    let ctx = PageCtx {
-        snapshot: &s,
-        readonly: true,
-        message: None,
-        confirm: None,
-        termination: "",
-    };
-    let all = metrics(&ctx, 0);
+    let mut page = PerformancePage::default();
+    page.update(&s);
+    let cpu = metric(&s, &page.rows[0]);
     assert_eq!(
-        all[0].series[0].values,
+        cpu.series[0].values,
         vec![(now - Duration::from_secs(7), 20.)]
     );
-    assert!(all[1].series[0].values.is_empty());
-    assert!(all[0].detail.contains('—'));
-    let all = metrics(&ctx, 1);
-    assert_eq!(all[1].series[0].values.len(), 2);
+    assert!(cpu.detail.contains('—'));
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    page.update(&s);
+    assert_eq!(metric(&s, &page.rows[1]).series[0].values.len(), 2);
 }
 #[test]
 fn disk_rates_and_swap_fit_summary() {
@@ -83,10 +89,8 @@ fn disk_rates_and_swap_fit_summary() {
         read_bps: Some(2048),
         ..Default::default()
     }]));
-    let mut page = PerformancePage {
-        selected: 1,
-        ..Default::default()
-    };
+    let mut page = PerformancePage::default();
+    page.selected = 1;
     assert!(render(&mut page, &s, 100, 24).contains("交换区"));
     page.selected = 2;
     assert!(render(&mut page, &s, 100, 24).contains("2.0 KiB/s"));
@@ -101,8 +105,177 @@ fn category_navigation_skips_many_cpu_cores() {
     }));
     let mut page = PerformancePage::default();
     render(&mut page, &s, 100, 24);
+    assert_eq!(page.rows.len(), 5);
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    render(&mut page, &s, 100, 24);
     page.handle(PageAction::PageDown);
     assert_eq!(page.selected, 257);
     page.handle(PageAction::PageUp);
     assert_eq!(page.selected, 0);
+}
+
+#[test]
+fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
+    use crate::ui::Page;
+    use crossterm::event::KeyCode::*;
+    let mut s = Snapshot::default();
+    s.system.data = Some(Arc::new(SystemInfo {
+        cores: vec![Some(10.); 4],
+        ..Default::default()
+    }));
+    let mut page = PerformancePage::default();
+    let press = |page: &mut PerformancePage, key| {
+        page.handle(page.binding(key).unwrap());
+        render(page, &s, 100, 24)
+    };
+    let initial = render(&mut page, &s, 100, 24);
+    assert!(initial.contains("▸ CPU (4)"));
+    assert!(!initial.contains("核心 0"));
+    assert!(press(&mut page, Right).contains("▾ CPU"));
+    assert!(press(&mut page, Right).contains("逻辑核心 0"));
+    press(&mut page, Left);
+    assert_eq!(page.selected, 0);
+    page.handle(PageAction::PageDown);
+    press(&mut page, Enter);
+    page.handle(PageAction::Down);
+    page.handle(PageAction::Down);
+    let swap = metric(&s, &page.rows[page.selected]);
+    assert_eq!(swap.series.len(), 1);
+    assert_eq!(swap.series[0].name, "交换区");
+    let text = press(&mut page, Char(' '));
+    assert!(text.contains("▸ 内存"));
+    assert!(text.contains("▾ CPU"));
+    page.handle(PageAction::Home);
+    press(&mut page, Left);
+    assert_eq!(page.rows.len(), 5);
+}
+
+#[test]
+fn device_selection_follows_id_and_falls_back_to_group_on_removal() {
+    let mut s = Snapshot::default();
+    let disk = |id: &str, n| DiskInfo {
+        id: id.into(),
+        name: "same".into(),
+        read_bps: Some(n),
+        ..Default::default()
+    };
+    let disks = Arc::new(vec![disk("a", 11), disk("b", 22)]);
+    s.disks.data = Some(disks.clone());
+    s.disks.history = vec![(Instant::now(), disks)].into();
+    let mut page = PerformancePage::default();
+    page.update(&s);
+    page.handle(PageAction::PageDown);
+    page.handle(PageAction::PageDown);
+    assert_eq!(
+        metric(&s, &page.rows[page.selected]).series[0].values[0].1,
+        22.
+    );
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    page.update(&s);
+    page.handle(PageAction::Down);
+    s.disks.data = Some(Arc::new(vec![disk("b", 22), disk("a", 11)]));
+    page.update(&s);
+    assert_eq!(page.selected, 4);
+    assert_eq!(
+        metric(&s, &page.rows[page.selected]).series[0].values[0].1,
+        11.
+    );
+    s.disks.data = Some(Arc::new(vec![disk("b", 22)]));
+    page.update(&s);
+    assert_eq!(page.selected, 2);
+    assert!(page.rows[2].item.is_none());
+}
+
+#[test]
+fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
+    let now = Instant::now();
+    let mut s = Snapshot::default();
+    let sample = Arc::new(SystemInfo {
+        cpu_percent: Some(90.),
+        ..Default::default()
+    });
+    s.system.history = [11, 10, 5]
+        .map(|age| (now - Duration::from_secs(age), sample.clone()))
+        .into();
+    let window = Window {
+        now,
+        span: Duration::from_secs(10),
+    };
+    let mut page = PerformancePage::default();
+    page.update(&s);
+    let m = super::metric(&s, &page.rows[0], window);
+    assert_eq!(m.series[0].values.len(), 2);
+    let mut term = Terminal::new(TestBackend::new(90, 22)).unwrap();
+    term.draw(|f| draw_metric(f, f.area(), &m, window)).unwrap();
+    let screen = term.backend().to_string();
+    assert!(screen.contains("-10s"));
+    assert!(
+        screen
+            .lines()
+            .filter(|line| line.contains(['⡇', '⢸', '⣿']))
+            .count()
+            > 4,
+        "{screen}"
+    );
+}
+
+#[test]
+fn bars_follow_the_smaller_series_at_each_sample() {
+    let now = Instant::now();
+    let window = Window {
+        now,
+        span: Duration::from_secs(3),
+    };
+    let t = |age| now - Duration::from_secs(age);
+    let series = [
+        Series {
+            name: "读取",
+            color: palette().accent,
+            values: vec![(t(3), 23.), (t(2), 100.), (t(1), 50.)],
+        },
+        Series {
+            name: "写入",
+            color: Color::LightMagenta,
+            values: vec![(t(3), 100.), (t(2), 23.), (t(1), 50.), (now, 50.)],
+        },
+    ];
+    let mut terminal = Terminal::new(TestBackend::new(4, 10)).unwrap();
+    terminal
+        .draw(|frame| draw_bars(frame, frame.area(), &series, window, 100.))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    for (x, low, high) in [
+        (0, palette().accent, Color::LightMagenta),
+        (1, Color::LightMagenta, palette().accent),
+    ] {
+        for y in 0..10 {
+            assert_eq!(buf[(x, y)].fg, if y >= 7 { low } else { high });
+            assert_eq!(buf[(x, y)].symbol(), "⣿");
+        }
+    }
+    assert_eq!(buf[(2, 9)].fg, palette().accent);
+    assert_eq!(buf[(3, 9)].fg, Color::LightMagenta);
+    assert_eq!(buf[(3, 4)].symbol(), " ");
+
+    let metric = Metric {
+        detail: "磁盘".into(),
+        status: (String::new(), Color::Gray),
+        series: series.into(),
+        unit: Unit::Rate,
+    };
+    let mut terminal = Terminal::new(TestBackend::new(40, 15)).unwrap();
+    terminal
+        .draw(|frame| draw_metric(frame, frame.area(), &metric, window))
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    for (label, color) in [("读", palette().accent), ("写", Color::LightMagenta)] {
+        assert_eq!(
+            buf.content
+                .iter()
+                .find(|cell| cell.symbol() == label)
+                .unwrap()
+                .fg,
+            color
+        );
+    }
 }
