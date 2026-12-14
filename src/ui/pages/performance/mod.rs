@@ -1,4 +1,5 @@
 //! Read-only performance explorer. Selection and scrolling are local to this page.
+use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
@@ -96,7 +97,11 @@ impl PerformancePage {
         super::chrome::hints(
             frame,
             keys,
-            &[tr("key.toggle"), tr("key.level"), tr("key.category")],
+            &[
+                (B::Toggle.label(), tr("key.toggle")),
+                (B::Left.pair(B::Right), tr("key.level")),
+                (B::PageUp.pair(B::PageDown), tr("key.category")),
+            ],
             true,
         );
     }
@@ -535,14 +540,9 @@ fn draw_bars(frame: &mut Frame<'_>, plot: Rect, series: &[Series], window: Windo
 mod tests;
 
 impl crate::ui::Page for PerformancePage {
-    fn binding(&self, key: crossterm::event::KeyCode) -> Option<PageAction> {
-        use crossterm::event::KeyCode;
-        Some(PageAction::Performance(match key {
-            KeyCode::Left => PerformanceAction::Left,
-            KeyCode::Right => PerformanceAction::Right,
-            KeyCode::Char(' ') | KeyCode::Enter => PerformanceAction::Toggle,
-            _ => return None,
-        }))
+    fn focus(&self) -> crate::config::keys::Focus {
+        use crate::config::keys::Focus;
+        Focus::Performance
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<crate::ui::PageIntent> {
         self.handle(action);

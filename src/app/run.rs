@@ -75,12 +75,13 @@ fn run_loop(
 ) -> io::Result<()> {
     let mut state = State::default();
     apply_ui(&mut state, &settings);
+    let invalid = settings.invalid.join(", ");
     let mut warnings = Vec::new();
     if let Some(key) = settings.warning {
         warnings.extend([tr(key), tr("config.safe")])
     }
     if !settings.invalid.is_empty() {
-        warnings.push(tr("config.invalid"))
+        warnings.extend([tr("config.invalid"), invalid.as_str()])
     }
     if log.is_none() {
         warnings.push(tr("config.log"))
@@ -187,9 +188,10 @@ fn run_loop(
                         log.apply(&next, path)
                     }
                     settings = next;
+                    let invalid = settings.invalid.join(", ");
                     let mut result = vec![tr("config.ok")];
                     if !settings.invalid.is_empty() {
-                        result.push(tr("config.invalid"))
+                        result.extend([tr("config.invalid"), invalid.as_str()])
                     }
                     if restart {
                         result.push(tr("config.restart"))

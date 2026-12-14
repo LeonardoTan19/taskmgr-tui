@@ -218,13 +218,11 @@ mod tests {
     };
     use ratatui::{Terminal, backend::TestBackend};
 
+    fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
+        crate::app::keymap::map(code.into(), state.pending.is_some(), &state.pages)
+    }
     fn kill(state: &State) -> Action {
-        Action::Navigate(
-            state
-                .pages
-                .binding(crossterm::event::KeyCode::Char('x'))
-                .unwrap(),
-        )
+        lookup(state, crossterm::event::KeyCode::Char('x')).unwrap()
     }
     fn frame(instance: u64) -> Snapshot {
         let key = ProcessKey {
@@ -298,12 +296,7 @@ mod tests {
         draw(&mut state, frame(1), 80);
         state.dispatch(Action::SwitchTab, false);
         assert!(state.pages.active == Tab::Performance);
-        assert!(
-            state
-                .pages
-                .binding(crossterm::event::KeyCode::Char('x'))
-                .is_none()
-        );
+        assert!(lookup(&state, crossterm::event::KeyCode::Char('x')).is_none());
         assert!(state.pending.is_none());
         state.dispatch(Action::PreviousTab, false);
         state.dispatch(kill(&state), false);
@@ -345,13 +338,7 @@ mod tests {
     }
 
     fn press(state: &mut State, code: crossterm::event::KeyCode) -> Effect {
-        use crossterm::event::{KeyEvent, KeyModifiers};
-        let action = crate::app::keymap::map(
-            KeyEvent::new(code, KeyModifiers::NONE),
-            state.pending.is_some(),
-            &state.pages,
-        )
-        .unwrap();
+        let action = lookup(state, code).unwrap();
         state.dispatch(action, false)
     }
 
@@ -423,7 +410,7 @@ mod tests {
         }
         press(&mut state, KeyCode::BackTab);
         assert_eq!(state.pages.active, Tab::Sessions);
-        assert!(state.pages.binding(KeyCode::Char(' ')).is_none());
+        assert!(lookup(&state, KeyCode::Char(' ')).is_none());
     }
 
     #[test]
@@ -459,11 +446,8 @@ mod tests {
                 .into(),
             );
             draw(&mut state, snapshot.clone(), 80);
-            let toggle = state.pages.binding(Char(' ')).unwrap();
-            assert!(matches!(
-                state.dispatch(Action::Navigate(toggle), true),
-                Effect::Notice(_)
-            ));
+            let toggle = lookup(&state, Char(' ')).unwrap();
+            assert!(matches!(state.dispatch(toggle, true), Effect::Notice(_)));
             assert!(state.pending.is_none());
             press(&mut state, Char(' '));
             draw(&mut state, Snapshot::default(), 10);
@@ -554,7 +538,7 @@ mod tests {
                 assert!(text.contains(label), "{label} missing in {text}");
             }
             assert!(!text.contains("taskmgr-tui"));
-            assert!(state.pages.binding(Char('/')).is_none());
+            assert!(lookup(&state, Char('/')).is_none());
         }
         for (tab, expected) in [
             (Tab::Services, Some(&change)),
@@ -608,5 +592,88 @@ mod tests {
             state.dispatch(kill(&state), false),
             Effect::Notice(_)
         ));
+    }
+
+    #[test]
+    fn remapped_keys_drive_hints_header_filter_and_modal() {
+        use crate::config::keys::Keys;
+        use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
+        let config = r#"
+            [global]
+            refresh=["Ctrl+r","F6"]
+            reload="F8"
+            [list]
+            filter="/"
+            clear="F4"
+            [processes]
+            header="F2"
+            sort="Enter"
+            kill="Alt+k"
+            left="h"
+            right="l"
+        "#
+        .parse::<toml::Table>()
+        .unwrap();
+        let mut invalid = vec![];
+        Keys::parse(Some(&toml::Value::Table(config)), &mut invalid).install();
+        assert!(invalid.is_empty(), "{invalid:?}");
+        let mut state = State::default();
+        let snapshot = frame(1);
+        let render = |state: &mut State| {
+            let mut term = Terminal::new(TestBackend::new(160, 12)).unwrap();
+            term.draw(|frame| {
+                state.pages.draw(
+                    frame,
+                    &PageCtx {
+                        snapshot: &snapshot,
+                        readonly: false,
+                        message: None,
+                        confirm: None,
+                        termination: "",
+                    },
+                )
+            })
+            .unwrap();
+            state.displayed = snapshot.clone();
+            term.backend().to_string()
+        };
+        let text = render(&mut state);
+        for label in ["/ 过滤", "F2 表头", "Alt+k 结束", "Ctrl+r 刷新", "F8 重载"] {
+            assert!(text.contains(label), "{label} in {text}");
+        }
+        for code in [Char('f'), Char('x'), Delete, Char('r'), F(5)] {
+            assert_eq!(lookup(&state, code), None);
+        }
+        assert_eq!(press(&mut state, F(6)), Effect::Refresh);
+        press(&mut state, F(2));
+        let header = render(&mut state);
+        assert!(
+            header.contains("Enter 排序")
+                && header.contains("h/l 选择列")
+                && header.contains("F4 返回")
+        );
+        let kill = KeyEvent::new(Char('k'), KeyModifiers::ALT);
+        let map = |state: &State, event| {
+            crate::app::keymap::map(event, state.pending.is_some(), &state.pages)
+        };
+        assert_eq!(map(&state, kill), None);
+        assert_eq!(lookup(&state, Char('X')), None);
+        press(&mut state, F(4));
+        press(&mut state, Char('/'));
+        assert!(state.pages.editing());
+        assert_eq!(map(&state, kill), None);
+        assert_eq!(lookup(&state, F(8)), None);
+        press(&mut state, Char('q'));
+        press(&mut state, Enter);
+        assert!(render(&mut state).contains("F4 清除"));
+        press(&mut state, F(4));
+        press(&mut state, Home);
+        render(&mut state);
+        state.dispatch(map(&state, kill).unwrap(), false);
+        assert!(state.pending.is_some());
+        assert_eq!(map(&state, kill), None);
+        assert_eq!(lookup(&state, F(8)), Some(Action::Reload));
+        assert_eq!(press(&mut state, Esc), Effect::Redraw);
+        assert!(state.pending.is_none());
     }
 }

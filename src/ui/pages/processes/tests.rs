@@ -173,8 +173,7 @@ fn sibling_sort_filter_detail_and_reused_fold() {
 
 #[test]
 fn header_focus_sort_direction_and_visible_columns() {
-    use crate::ui::Page;
-    use crossterm::event::KeyCode::*;
+    use super::ProcessAction::{Right, Sort};
     let mut a = row(2, 1);
     a.cpu_percent = Some(10.);
     let mut b = row(3, 1);
@@ -186,23 +185,22 @@ fn header_focus_sort_direction_and_visible_columns() {
     assert!(initial.contains("切换进程树"));
     page.handle(PageAction::Up);
     assert!(page.selected(&data).is_none());
-    assert!(page.binding(Char('X')).is_none());
     assert!(draw(&mut page, &data, 90, 12, None).contains("Space 排序"));
-    let key = |page: &mut ProcessPage, k| page.handle(page.binding(k).unwrap());
+    let key = |page: &mut ProcessPage, k| page.handle(PageAction::Processes(k));
     key(&mut page, Right);
     key(&mut page, Right);
-    key(&mut page, Char(' '));
+    key(&mut page, Sort);
     let order = |page: &ProcessPage| page.visible.iter().map(|v| v.index).collect::<Vec<_>>();
     assert_eq!(order(&page), [1, 0, 2]);
     assert!(draw(&mut page, &data, 90, 12, None).contains("CPU↓"));
-    key(&mut page, Char(' '));
+    key(&mut page, Sort);
     assert_eq!(order(&page), [0, 1, 2]);
     assert!(draw(&mut page, &data, 90, 12, None).contains("CPU↑"));
     draw(&mut page, &data, 24, 8, None);
     key(&mut page, Right);
     assert_eq!(page.header, Some(1));
-    key(&mut page, Char(' '));
-    key(&mut page, Char(' '));
+    key(&mut page, Sort);
+    key(&mut page, Sort);
     page.handle(PageAction::Down);
     assert_eq!(page.selected(&data).unwrap().key.pid, 4);
 }

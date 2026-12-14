@@ -121,10 +121,7 @@ impl Settings {
                 *interval = Duration::from_millis(250)
             }
         }
-        let (keys, bad) = keys::Keys::parse(config.get("keybindings"), &defaults["keybindings"]);
-        if bad {
-            invalid.push("keybindings")
-        }
+        let keys = keys::Keys::parse(config.get("keybindings"), &mut invalid);
         let safety = config.get("safety");
         let unsafe_config = safety.is_some_and(|s| {
             !s.as_table().is_some_and(|t| {
@@ -253,14 +250,13 @@ mod tests {
         assert_eq!(settings.theme, "default");
         assert_eq!(settings.language, "en-US");
         assert_eq!(settings.retain_days, 7);
-        assert!(settings.invalid.contains(&"keybindings"));
+        use keys::Binding;
+        assert!(settings.invalid.contains(&"global.quit"));
         settings.keys.install();
-        assert_eq!(keys::resolve('g'), Some('f'));
-        assert_eq!(keys::resolve('f'), None);
-        assert_eq!(keys::label("f"), "g");
-        for key in ['q', 'r', 'x'] {
-            assert_eq!(keys::resolve(key), Some(key))
-        }
-        keys::Keys::default().install();
+        assert_eq!(Binding::Filter.label(), "g");
+        assert_eq!(Binding::Quit.label(), "q");
+        assert_eq!(Binding::Refresh.label(), "r");
+        assert_eq!(Binding::Kill.label(), "f");
+        Settings::parse("").keys.install();
     }
 }
