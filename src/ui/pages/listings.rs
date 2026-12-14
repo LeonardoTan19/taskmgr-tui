@@ -1,4 +1,5 @@
-use super::{Page, PageAction, PageCtx, PageIntent, Tab, chrome, page::FilterAction};
+use super::{Page, PageAction, PageCtx, PageIntent, Tab, chrome};
+use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 use crate::ui::theme::palette;
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     core::{Change, Entry},
     ui::Dialog,
 };
-use crossterm::event::KeyCode;
+
 use ratatui::{
     Frame,
     layout::{
@@ -121,14 +122,14 @@ impl Page for Listing {
             .unwrap_or(self.index);
         self.select(index, rows);
     }
-    fn binding(&self, key: KeyCode) -> Option<PageAction> {
-        if self.editing.is_some()
-            || key == KeyCode::Char('f')
-            || (key == KeyCode::Esc && !self.filter.is_empty())
-        {
-            return FilterAction::binding(key, self.editing.is_some());
+    fn focus(&self) -> crate::config::keys::Focus {
+        use crate::config::keys::Focus;
+        match self.tab {
+            Tab::Services => Focus::Services,
+            Tab::Startup => Focus::Startup,
+            Tab::Sessions => Focus::Sessions,
+            _ => unreachable!(),
         }
-        (key == KeyCode::Char(' ') && self.tab != Tab::Sessions).then_some(PageAction::Toggle)
     }
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         let view = self.view(ctx.snapshot);
@@ -239,6 +240,7 @@ impl Page for Listing {
             ),
             SampleState::Ready if !self.filter.is_empty() => msg!(
                 "filter.list",
+                clear = B::Clear.label(),
                 filter = self.filter,
                 result = if self.visible.is_empty() {
                     tr("listing.no_match")
@@ -279,7 +281,19 @@ impl Page for Listing {
             chrome::hints(
                 frame,
                 footer,
-                &[tr("key.filter"), hint.trim(), tr("key.page")],
+                &[
+                    (B::Filter.label(), tr("key.filter")),
+                    (
+                        (if self.tab == Tab::Startup {
+                            B::Startup
+                        } else {
+                            B::Service
+                        })
+                        .label(),
+                        hint,
+                    ),
+                    (B::PageUp.pair(B::PageDown), tr("key.page")),
+                ],
                 true,
             );
         }

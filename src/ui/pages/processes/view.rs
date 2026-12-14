@@ -1,5 +1,6 @@
 use super::super::{Tab, chrome};
 use crate::common::clean_name;
+use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 
 use crate::ui::theme::palette;
@@ -137,7 +138,11 @@ impl ProcessPage {
                 && ctx.snapshot.processes.state == SampleState::Ready =>
             {
                 (
-                    msg!("filter.active", filter = self.view.filter),
+                    msg!(
+                        "filter.active",
+                        clear = B::Clear.label(),
+                        filter = self.view.filter
+                    ),
                     palette().accent,
                 )
             }
@@ -147,7 +152,8 @@ impl ProcessPage {
                 (
                     msg!(
                         "filter.descendants",
-                        key = crate::config::keys::label("d"),
+                        clear = B::Clear.label(),
+                        key = B::Descendants.label(),
                         state = if self.view.descendants {
                             tr("process.on")
                         } else {
@@ -161,7 +167,7 @@ impl ProcessPage {
             Some(message) => (message.to_owned(), Color::Yellow),
             None if ctx.snapshot.processes.state == SampleState::Ready && !rows.is_empty() => {
                 match self.selected(ctx.snapshot) {
-                    None => (tr("process.select").into(), MUTED),
+                    None => (msg!("process.select", keys = B::Up.pair(B::Down)), MUTED),
                     Some(row) if !ctx.readonly && row.target.is_none() => {
                         (tr("process.locked").into(), MUTED)
                     }
@@ -192,10 +198,10 @@ impl ProcessPage {
                 frame,
                 keys,
                 &[
-                    tr("key.sort"),
-                    tr("key.column"),
-                    tr("key.first"),
-                    tr("key.back"),
+                    (B::Sort.label(), tr("key.sort")),
+                    (B::ColumnLeft.pair(B::ColumnRight), tr("key.column")),
+                    (B::Down.label(), tr("key.first")),
+                    (B::Clear.label(), tr("key.back")),
                 ],
                 false,
             );
@@ -204,21 +210,33 @@ impl ProcessPage {
                 frame,
                 keys,
                 &[
-                    tr("key.filter"),
-                    if self.view.tree {
-                        tr("key.list")
-                    } else {
-                        tr("key.tree")
-                    },
-                    if self.view.tree && self.view.filter.is_empty() {
-                        tr("key.toggle")
-                    } else {
-                        ""
-                    },
-                    tr("key.header"),
-                    tr("key.detail"),
-                    if ctx.readonly { "" } else { tr("key.kill") },
-                    if ctx.readonly { "" } else { tr("key.family") },
+                    (B::Filter.label(), tr("key.filter")),
+                    (
+                        B::Tree.label(),
+                        tr(if self.view.tree {
+                            "key.list"
+                        } else {
+                            "key.tree"
+                        }),
+                    ),
+                    (
+                        B::Fold.label(),
+                        if self.view.tree && self.view.filter.is_empty() {
+                            tr("key.toggle")
+                        } else {
+                            ""
+                        },
+                    ),
+                    (B::Header.label(), tr("key.header")),
+                    (B::Detail.label(), tr("key.detail")),
+                    (
+                        B::Kill.label(),
+                        if ctx.readonly { "" } else { tr("key.kill") },
+                    ),
+                    (
+                        B::KillTree.label(),
+                        if ctx.readonly { "" } else { tr("key.family") },
+                    ),
                 ],
                 true,
             );

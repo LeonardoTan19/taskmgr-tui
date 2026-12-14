@@ -2,7 +2,9 @@
 mod pages;
 pub use pages::{
     Pages, Tab,
-    page::{Dialog, Page, PageAction, PageCtx, PageIntent},
+    page::{Dialog, FilterAction, Page, PageAction, PageCtx, PageIntent},
+    performance::PerformanceAction,
+    processes::ProcessAction,
 };
 mod text;
 pub mod theme;

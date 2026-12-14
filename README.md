@@ -179,10 +179,13 @@ confirm_dangerous = true
 language = "auto"  # auto / zh-CN / en-US
 theme = "default"  # default / amber / violet
 
-[keybindings]
+[keybindings.global]
 quit = "q"
+refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+
+[keybindings.list]
 filter = "f"
 
 [logging]
@@ -198,11 +201,36 @@ retain_days = 7
   解除只读需显式设置 `readonly = false`。`--readonly` 始终优先。写操作默认需要确认。
 - `auto` 依次检查 `LC_ALL`、`LC_MESSAGES`、`LANG`，中文环境显示中文，其他环境显示英文。
   `L` 仅临时切换语言，重载后恢复命令行或文件指定的语言。
-- 可改键列表见[默认配置](src/config/default.toml)。每项使用一个可见 ASCII 字符，区分大小写。
-  默认键、确认与取消键以及重复绑定会触发冲突回退。底部提示同步更新。
 - 日志级别按 `--log-level`、`RUST_LOG`、`logging.level` 的顺序取值，支持热重载。
   日志目录和保留天数重启后生效。Linux 默认目录为 `$XDG_STATE_HOME/taskmgr-tui/logs`
   或 `~/.local/state/taskmgr-tui/logs`，Windows 为 `%LOCALAPPDATA%\taskmgr-tui\logs`。
+
+#### 自定义快捷键
+
+只需写要修改的动作。比如把所有列表的过滤键换成 `/`，并为刷新设置两个按键，可以在配置文件中使用以下内容。已有同名分组时直接修改组内字段。
+
+```toml
+[keybindings.list]
+filter = "/"
+
+[keybindings.global]
+refresh = ["Ctrl+r", "F5"]
+```
+
+保存后按当前的重载键（默认 `R`）。一个字符串或非空数组会替换该动作的整组按键，底部提示显示第一个。删除该项并重载即可恢复默认值。
+
+| 分组 | 适用范围 |
+|---|---|
+| `global` | 退出、刷新、重载、语言、切换页签 |
+| `list` | 各页导航，以及进程、服务、启动项、登录会话的过滤与清除 |
+| `processes` | 进程列表、树、详情、结束操作和表头排序 |
+| `performance` | 性能层级导航和展开折叠 |
+| `services`、`startup` | 各自的启停或启用开关 |
+
+- [完整动作表和默认键位](src/config/default.toml)支持单个可见 ASCII 字符、`Space`、`Enter`、`Tab`、方向键、翻页键、`F1` 到 `F24` 等。使用 `+` 连接 `Ctrl`、`Alt`、`Shift`，如 `Alt+k`、`Shift+Tab`。普通字母区分大小写，`Shift+x` 等同于 `X`。部分组合键可能被终端拦截。
+- 不同页签或不同焦点可以复用按键。例如 `processes.fold` 和 `processes.sort` 都能用 `Space`。同一焦点下可交换两个动作的键。冲突项回退默认值，状态栏和日志提示相关字段。
+- `Ctrl+C` 固定退出。输入过滤词时保留文本编辑键，确认弹窗仍用 `y` 确认、`n` 或 `Esc` 取消。
+- 旧版 `[keybindings]` 单字符配置仍可使用，并保留原有的方向键、`F5` 和 `Delete` 别名。新旧配置同时出现时，分组配置优先。
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
@@ -214,6 +242,7 @@ retain_days = 7
 - [x] 里程碑 3：页签框架 + 进程树（排序/过滤缓存、折叠、详情、结束进程树）
 - [x] 里程碑 4：服务、启动项、登录会话（原生 sources、写操作与权限错误分类）
 - [x] 里程碑 5：配置、主题、键位、i18n、日志（热重载、语言切换、日志文件与采样线程健康）
+- [x] 里程碑 5.1：按作用域配置快捷键、组合键、多键绑定和冲突检测
 - [ ] 里程碑 6：录制（headless `taskmgr-tui record`、TUI 启停、JSONL、进程级录制）
 - [ ] 里程碑 7：跨模块回归、文档核对、Windows 交叉检查与性能调优
 

@@ -4,7 +4,6 @@ use crate::{
     collect::Snapshot,
     core::{Change, ProcessRow},
 };
-use crossterm::event::KeyCode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageAction {
@@ -42,9 +41,7 @@ pub struct PageCtx<'a> {
 pub trait Page {
     fn on_enter(&mut self, _ctx: &PageCtx<'_>) {}
     fn on_snapshot(&mut self, _ctx: &PageCtx<'_>) {}
-    fn binding(&self, _key: KeyCode) -> Option<PageAction> {
-        None
-    }
+    fn focus(&self) -> crate::config::keys::Focus;
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent>;
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>);
 }
@@ -60,18 +57,6 @@ pub enum FilterAction {
 }
 
 impl FilterAction {
-    pub fn binding(key: KeyCode, editing: bool) -> Option<PageAction> {
-        use KeyCode::*;
-        Some(PageAction::Filter(match (editing, key) {
-            (false, Char('f')) => Self::Begin,
-            (false, Esc) => Self::Clear,
-            (true, Char(c)) if !c.is_control() => Self::Input(c),
-            (true, Backspace) => Self::Erase,
-            (true, Enter) => Self::Apply,
-            (true, Esc) => Self::Cancel,
-            _ => return None,
-        }))
-    }
     pub fn update(self, editing: &mut Option<String>, filter: &mut String) -> bool {
         match self {
             Self::Begin => *editing = Some(filter.clone()),
@@ -92,6 +77,7 @@ impl FilterAction {
                     return true;
                 }
             }
+            Self::Clear if filter.is_empty() => return false,
             Self::Clear => {
                 filter.clear();
                 return true;

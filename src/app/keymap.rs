@@ -1,6 +1,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::ui::{PageAction, Pages};
+use crate::{
+    config::keys::{self, Binding, Chord},
+    ui::{FilterAction, PageAction, Pages, PerformanceAction, ProcessAction, Tab},
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -16,53 +19,79 @@ pub enum Action {
 }
 
 pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
-    use KeyCode::*;
     if key.kind == KeyEventKind::Release {
         return None;
     }
-    if key.modifiers.contains(KeyModifiers::CONTROL) && matches!(key.code, Char('c' | 'C')) {
+    let chord = Chord::event(key);
+    if chord.emergency() {
         return Some(Action::Quit);
     }
-    if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
-        return None;
-    }
-    let press = key.kind == KeyEventKind::Press;
-    let editing = pages.editing();
-    let code = match key.code {
-        Char(c) if !editing => Char(crate::config::keys::resolve(c)?),
-        other => other,
-    };
-    if press && code == Char('R') && !editing {
-        return Some(Action::Reload);
-    }
-    if confirming {
-        return match key.code {
-            Char('y' | 'Y') if press => Some(Action::Confirm),
-            Char('n' | 'N') | Esc => Some(Action::Cancel),
-            _ => None,
-        };
-    }
-    if press || editing {
-        if let Some(action) = pages.binding(code) {
-            return Some(Action::Navigate(action));
-        }
-        if editing {
+    if pages.editing() {
+        if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
             return None;
         }
+        let edit = match key.code {
+            KeyCode::Char(c) if !c.is_control() => FilterAction::Input(c),
+            KeyCode::Backspace => FilterAction::Erase,
+            KeyCode::Enter => FilterAction::Apply,
+            KeyCode::Esc => FilterAction::Cancel,
+            _ => return None,
+        };
+        return Some(Action::Navigate(PageAction::Filter(edit)));
     }
-    Some(match code {
-        Tab if !key.modifiers.contains(KeyModifiers::SHIFT) => Action::SwitchTab,
-        Tab | BackTab => Action::PreviousTab,
-        Char('L') if press => Action::Language,
-        Char('q') => Action::Quit,
-        Char('r') | F(5) => Action::Refresh,
-        Up | Char('k') => Action::Navigate(PageAction::Up),
-        Down | Char('j') => Action::Navigate(PageAction::Down),
+    let press = key.kind == KeyEventKind::Press;
+    let binding = keys::resolve(chord, pages.focus());
+    if confirming {
+        if !press {
+            return None;
+        }
+        if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => return Some(Action::Confirm),
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => return Some(Action::Cancel),
+                _ => {}
+            }
+        }
+        return (binding == Some(Binding::Reload)).then_some(Action::Reload);
+    }
+    use Binding::*;
+    let binding = binding?;
+    if !press && !matches!(binding, Up | Down | PageUp | PageDown | Home | End) {
+        return None;
+    }
+    use PageAction::{Performance, Processes};
+    Some(match binding {
+        Quit => Action::Quit,
+        Refresh => Action::Refresh,
+        Reload => Action::Reload,
+        Language => Action::Language,
+        NextTab => Action::SwitchTab,
+        PrevTab => Action::PreviousTab,
+        Up => Action::Navigate(PageAction::Up),
+        Down => Action::Navigate(PageAction::Down),
         PageUp => Action::Navigate(PageAction::PageUp),
         PageDown => Action::Navigate(PageAction::PageDown),
         Home => Action::Navigate(PageAction::Home),
         End => Action::Navigate(PageAction::End),
-        _ => return None,
+        Filter => Action::Navigate(PageAction::Filter(FilterAction::Begin)),
+        Clear if pages.active == Tab::Processes => {
+            Action::Navigate(Processes(ProcessAction::Clear))
+        }
+        Clear => Action::Navigate(PageAction::Filter(FilterAction::Clear)),
+        Tree => Action::Navigate(Processes(ProcessAction::Tree)),
+        Header => Action::Navigate(Processes(ProcessAction::Header)),
+        Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),
+        Kill => Action::Navigate(Processes(ProcessAction::Kill)),
+        KillTree => Action::Navigate(Processes(ProcessAction::KillTree)),
+        Detail => Action::Navigate(Processes(ProcessAction::Detail)),
+        Fold => Action::Navigate(Processes(ProcessAction::Fold)),
+        ColumnLeft => Action::Navigate(Processes(ProcessAction::Left)),
+        ColumnRight => Action::Navigate(Processes(ProcessAction::Right)),
+        Sort => Action::Navigate(Processes(ProcessAction::Sort)),
+        Left => Action::Navigate(Performance(PerformanceAction::Left)),
+        Right => Action::Navigate(Performance(PerformanceAction::Right)),
+        Toggle => Action::Navigate(Performance(PerformanceAction::Toggle)),
+        Service | Startup => Action::Navigate(PageAction::Toggle),
     })
 }
 

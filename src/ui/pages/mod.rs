@@ -4,7 +4,7 @@ pub mod page;
 pub(super) mod performance;
 pub(super) mod processes;
 pub use crate::core::Domain as Tab;
-use crossterm::event::KeyCode;
+
 use page::{Page, PageAction, PageCtx, PageIntent};
 
 #[derive(Default)]
@@ -34,11 +34,11 @@ impl Pages {
             tab => self.listings.get(tab).confirm_visible,
         }
     }
-    pub fn binding(&self, key: KeyCode) -> Option<PageAction> {
+    pub fn focus(&self) -> crate::config::keys::Focus {
         match self.active {
-            Tab::Processes => self.processes.binding(key),
-            Tab::Performance => self.performance.binding(key),
-            tab => self.listings.get(tab).binding(key),
+            Tab::Processes => self.processes.focus(),
+            Tab::Performance => self.performance.focus(),
+            tab => self.listings.get(tab).focus(),
         }
     }
     fn current(&mut self) -> &mut dyn Page {

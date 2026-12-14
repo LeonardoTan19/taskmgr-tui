@@ -25,16 +25,43 @@ level = "info"
 dir = ""
 retain_days = 7
 
-[keybindings]
+[keybindings.global]
 quit = "q"
-refresh = "r"
+refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+next_tab = "Tab"
+prev_tab = "Shift+Tab"
+
+[keybindings.list]
+up = ["Up", "k"]
+down = ["Down", "j"]
+page_up = "PageUp"
+page_down = "PageDown"
+home = "Home"
+end = "End"
 filter = "f"
+clear = "Esc"
+
+[keybindings.processes]
 tree = "t"
 header = "s"
 descendants = "d"
-kill = "x"
+kill = ["x", "Delete"]
 kill_tree = "X"
-up = "k"
-down = "j"
+detail = "Enter"
+fold = "Space"
+left = "Left"
+right = "Right"
+sort = "Space"
+
+[keybindings.performance]
+left = "Left"
+right = "Right"
+toggle = ["Space", "Enter"]
+
+[keybindings.services]
+toggle = "Space"
+
+[keybindings.startup]
+toggle = "Space"
