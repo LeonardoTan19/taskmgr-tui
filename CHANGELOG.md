@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.2...v0.1.3) - 2026-12-14
+
+### Added
+
+- 支持命令行与 TUI 录制系统和指定进程的 JSONL 性能数据
+- 按作用域重构键位系统，支持组合键、多键绑定和冲突回退
+- 启动项支持按名称、状态和来源过滤
+
+### Fixed
+
+- 过滤输入时独占状态栏，避免残留进程提示和条目详情
+
+### Other
+
+- Merge branch 'feat/recording' into main
+
 ## [0.1.2](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.1...v0.1.2) - 2026-12-14
 
 ### Added
