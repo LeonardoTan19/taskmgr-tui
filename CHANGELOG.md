@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.3...v0.1.4) - 2026-12-14
+
+### Added
+
+- 显示进程所属用户并明确是否可请求结束进程
+- 进程启动时间按系统时区显示为可读时间
+
 ## [0.1.3](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.2...v0.1.3) - 2026-12-14
 
 ### Added
