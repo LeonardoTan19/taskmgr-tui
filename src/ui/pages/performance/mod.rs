@@ -88,7 +88,7 @@ impl PerformancePage {
             Layout::vertical([Length(1), Fill(1), Length(1), Length(1)]).areas(area);
         let [heading, badge] = Layout::horizontal([Fill(1), Length(6)]).areas(title);
         frame.render_widget(
-            Paragraph::new(" taskmgr   性能   Tab 进程")
+            Paragraph::new(" taskmgr-tui   性能   Tab 进程")
                 .bg(PANEL)
                 .fg(ACCENT)
                 .bold(),

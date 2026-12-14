@@ -42,7 +42,7 @@ impl ProcessPage {
         let position = selected.map_or(0, |index| start + index + 1);
         let mode = if ctx.readonly { " 只读 " } else { " 可写 " };
         let heading = if area.width >= 48 {
-            format!(" taskmgr   进程   Tab 性能   {position}/{}", rows.len())
+            format!(" taskmgr-tui   进程   Tab 性能   {position}/{}", rows.len())
         } else {
             format!(" Tab 性能 {position}/{}", rows.len())
         };

@@ -1,0 +1,5 @@
+[workspace]
+git_only = true
+release_always = false
+semver_check = false
+changelog_update = true
