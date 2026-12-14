@@ -88,6 +88,7 @@ fn breaks_cycles_and_invalid_links() {
         name: String::new(),
         target: None,
         cpu_percent: None,
+        metrics: Default::default(),
         memory_bytes: 0,
     })
     .collect();

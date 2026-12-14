@@ -94,9 +94,32 @@ pub struct Snapshot {
 }
 
 #[derive(Default)]
-pub(super) struct Store(RwLock<Snapshot>);
+pub struct Store(RwLock<Snapshot>);
 
 impl Store {
+    /// Only clone current handles under the lock. History stays in the store.
+    pub fn view(&self) -> Snapshot {
+        fn latest<T>(v: &DomainView<T>) -> DomainView<T> {
+            DomainView {
+                data: v.data.clone(),
+                state: v.state,
+                sampled_at: v.sampled_at,
+                sampled_instant: v.sampled_instant,
+                interval: v.interval,
+                history: VecDeque::new(),
+            }
+        }
+        let s = self.0.read().unwrap_or_else(|e| e.into_inner());
+        Snapshot {
+            system: latest(&s.system),
+            disks: latest(&s.disks),
+            networks: latest(&s.networks),
+            gpus: latest(&s.gpus),
+            processes: latest(&s.processes),
+            ..Snapshot::default()
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn frame_view(&self) -> Snapshot {
         self.0.read().unwrap().clone()
@@ -186,6 +209,9 @@ mod tests {
     fn process_frames_skip_performance_histories() {
         let store = Store::default();
         store.publish_domain(|s| &mut s.system, Ok(SystemInfo::default()), 1);
+        let recording = store.view();
+        assert!(recording.system.history.is_empty());
+        assert!(recording.system.data.is_some());
         let process = store.frame_if_changed(None, Domain::Processes).unwrap();
         assert!(process.system.history.is_empty());
         let perf = store.frame_if_changed(None, Domain::Performance).unwrap();

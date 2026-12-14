@@ -10,6 +10,7 @@ mod config;
 mod core;
 mod events;
 mod logging;
+mod record;
 mod sources;
 mod terminal;
 mod ui;
@@ -28,6 +29,10 @@ fn main() -> Result<()> {
     let log = logging::Log::start(&settings);
     if let Some(log) = &log {
         log.apply(&settings, path.as_deref())
+    }
+
+    if let Some(cli::Command::Record(options)) = cli.command {
+        return Ok(record::headless::run(&settings, options)?);
     }
 
     // Worker panics are isolated locally. Printing a panic report while the

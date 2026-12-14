@@ -43,6 +43,8 @@ registry! {
     Refresh => "global.refresh", ALL, legacy = 0;
     Reload => "global.reload", ALL, legacy = 0;
     Language => "global.language", ALL, legacy = 0;
+    Record => "global.record", ALL;
+    RecordProcess => "processes.record", ROWS;
     NextTab => "global.next_tab", ALL;
     PrevTab => "global.prev_tab", ALL;
     Up => "list.up", ALL & !HEADER, legacy = 1;
