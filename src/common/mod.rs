@@ -1,3 +1,7 @@
+mod local_time;
+
+pub use local_time::local_time;
+
 use std::{
     borrow::Cow,
     thread::{self, JoinHandle},

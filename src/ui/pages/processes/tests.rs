@@ -161,7 +161,9 @@ fn sibling_sort_filter_detail_and_reused_fold() {
     page.handle(PageAction::Processes(Detail));
     assert_eq!(order(&page), [(0, 0), (1, 1)]);
     assert_eq!(page.selected(&data).unwrap().key.pid, 20);
-    assert!(draw(&mut page, &data, 80, 12, None).contains("PPID"));
+    let detail = draw(&mut page, &data, 80, 12, None);
+    assert!(detail.contains("PPID"));
+    assert!(!detail.contains("Unix"), "{detail}");
     page.handle(PageAction::Processes(Descendants));
     assert_eq!(order(&page), [(0, 0), (1, 1), (3, 2)]);
     page.handle(PageAction::Processes(Clear));

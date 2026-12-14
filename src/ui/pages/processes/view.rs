@@ -1,5 +1,5 @@
 use super::super::{Tab, chrome};
-use crate::common::clean_name;
+use crate::common::{clean_name, local_time};
 use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 
@@ -103,7 +103,7 @@ impl ProcessPage {
                 Line::from(msg!(
                     "process.started",
                     parent = r.parent.map_or_else(|| "—".into(), |p| p.to_string()),
-                    start = r.key.start_time
+                    start = local_time(r.key.start_time).unwrap_or_else(|| "—".into())
                 )),
                 Line::from(msg!(
                     "process.detail",

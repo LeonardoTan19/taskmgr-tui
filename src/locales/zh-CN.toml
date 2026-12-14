@@ -126,7 +126,7 @@
 "process.off" = "关"
 "process.on" = "开"
 "process.select" = " %{keys} 重新选择进程"
-"process.started" = " PPID %{parent}  启动时间 (Unix 秒) %{start}"
+"process.started" = " PPID %{parent}  启动时间 %{start}"
 "process.tree" = "进程树  "
 "process.verified" = "身份已核验"
 "process.view" = "仅供查看"

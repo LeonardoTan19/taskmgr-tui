@@ -126,7 +126,7 @@
 "process.off" = "off"
 "process.on" = "on"
 "process.select" = " %{keys} Select a process"
-"process.started" = " PPID %{parent}  Started (Unix s) %{start}"
+"process.started" = " PPID %{parent}  Started %{start}"
 "process.tree" = "Tree  "
 "process.verified" = "Verified"
 "process.view" = "View only"
