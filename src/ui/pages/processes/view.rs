@@ -227,6 +227,7 @@ impl ProcessPage {
                             ""
                         },
                     ),
+                    (B::RecordProcess.label(), tr("key.record_process")),
                     (B::Header.label(), tr("key.header")),
                     (B::Detail.label(), tr("key.detail")),
                     (

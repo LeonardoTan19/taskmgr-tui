@@ -8,6 +8,7 @@ use crate::{
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     Quit,
+    Record { process: bool },
     Language,
     Reload,
     Refresh,
@@ -62,6 +63,9 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
     use PageAction::{Performance, Processes};
     Some(match binding {
         Quit => Action::Quit,
+        Record | RecordProcess => Action::Record {
+            process: binding == RecordProcess,
+        },
         Refresh => Action::Refresh,
         Reload => Action::Reload,
         Language => Action::Language,

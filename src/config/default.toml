@@ -8,6 +8,10 @@ services = "10s"
 startup = "60s"
 sessions = "30s"
 
+[record]
+interval = "1s"
+output_dir = ""
+
 [history]
 points = 300
 window = "60s"
@@ -27,6 +31,7 @@ retain_days = 7
 
 [keybindings.global]
 quit = "q"
+record = "o"
 refresh = ["r", "F5"]
 reload = "R"
 language = "L"
@@ -44,6 +49,7 @@ filter = "f"
 clear = "Esc"
 
 [keybindings.processes]
+record = "O"
 tree = "t"
 header = "s"
 descendants = "d"

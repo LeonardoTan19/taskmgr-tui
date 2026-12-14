@@ -3,17 +3,19 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(version, about = "跨平台终端任务管理器")]
 pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
     /// 界面语言
-    #[arg(long,value_parser=["en-US","zh-CN","auto"])]
+    #[arg(global=true,long,value_parser=["en-US","zh-CN","auto"])]
     pub lang: Option<String>,
     /// 日志级别
-    #[arg(long,value_parser=["off","error","warn","info","debug","trace"])]
+    #[arg(global=true,long,value_parser=["off","error","warn","info","debug","trace"])]
     pub log_level: Option<String>,
     /// 只允许查看，禁止结束进程、启停服务和切换启动项
-    #[arg(long)]
+    #[arg(global = true, long)]
     pub readonly: bool,
     /// 从指定的 TOML 文件加载采样周期、历史点数与只读设置
-    #[arg(long, value_name = "PATH")]
+    #[arg(global = true, long, value_name = "PATH")]
     pub config: Option<std::path::PathBuf>,
 }
 
@@ -32,4 +34,10 @@ impl crate::config::Settings {
             self.level = filter
         }
     }
+}
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// 前台录制系统性能，可附加一个进程。按 Ctrl+C 停止
+    Record(crate::record::headless::Options),
 }

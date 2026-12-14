@@ -19,6 +19,7 @@ fn row(pid: u32, instance: u64) -> ProcessRow {
         key,
         target: Some(ProcessTarget { key, instance }),
         name: format!("进程-{pid}"),
+        metrics: Default::default(),
         memory_bytes: 1024 * 1024 * 2,
         cpu_percent: None,
     }

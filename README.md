@@ -40,6 +40,7 @@
     <li><a href="#使用">使用</a>
       <ul>
         <li><a href="#键盘操作">键盘操作</a></li>
+        <li><a href="#性能录制">性能录制</a></li>
         <li><a href="#配置">配置</a></li>
       </ul>
     </li>
@@ -56,8 +57,8 @@
 它以 Windows 任务管理器的信息组织方式为参考，在终端中提供进程列表、
 整机性能指标和历史曲线，适合在 Windows Terminal、WSL 和 Linux 终端中使用。
 
-项目已完成第五个里程碑，支持进程树、性能监控、服务启停、启动项切换、登录会话查看、
-中英文切换和配置热重载。下一步将支持录制。
+项目已完成第六个里程碑，支持进程树、性能监控、服务启停、启动项切换、登录会话查看、
+中英文切换、配置热重载和性能录制。
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
@@ -83,7 +84,7 @@
 
 - Rust 1.95 及以上
 - Windows 或 Linux
-- 交互式终端（程序使用备用屏幕、raw mode 和定时刷新）
+- 交互界面需要终端，命令行录制可在无界面环境运行
 
 ### 构建
 
@@ -150,6 +151,22 @@ taskmgr-tui --log-level warn
 输入时按 `Enter` 应用或按 `Esc` 取消，应用后按 `Esc` 清除过滤。
 `Ctrl+C` 在任何界面都可退出。
 
+### 性能录制
+
+按 `o` 开始系统录制，或在进程列表按 `O` 同时录制选中的进程。按 `o` 停止，退出时自动保存。只读模式也支持录制。
+
+```bash
+taskmgr-tui record                                    # Ctrl+C 停止
+taskmgr-tui record --duration 30m --output run.jsonl
+taskmgr-tui record --interval 500ms --process 1234
+taskmgr-tui record --process-name game.exe
+```
+
+进程名和可执行文件名按完整名称匹配，重名时选择最新启动的实例。进程退出后继续录制系统指标。
+每次创建一个新的 [JSONL 文件](docs/ARCHITECTURE.md#jsonl-v1)，已有文件不会被覆盖。进程录制会包含 PID、进程名和可用的可执行文件路径，请留意分享范围。
+
+默认目录为 Linux 的 `$XDG_DATA_HOME/taskmgr-tui/recordings/`（通常在 `~/.local/share/` 下）或 Windows 的 `%LOCALAPPDATA%\taskmgr-tui\recordings\`。
+
 ### 配置
 
 启动时读取 Linux 的 `~/.config/taskmgr-tui/config.toml` 或
@@ -166,6 +183,10 @@ gpus = "1s"
 services = "10s"
 startup = "60s"
 sessions = "30s"
+
+[record]
+interval = "1s"
+output_dir = ""
 
 [history]
 points = 300
@@ -184,6 +205,10 @@ quit = "q"
 refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+record = "o"
+
+[keybindings.processes]
+record = "O"
 
 [keybindings.list]
 filter = "f"
@@ -193,6 +218,9 @@ level = "info"
 dir = ""
 retain_days = 7
 ```
+
+`record.interval` 控制写入间隔，重载后从下一次录制生效。TUI 录制沿用各域的采样间隔。
+命令行显式指定 `--interval` 时同时调整采样间隔，采样仍受 250ms 下限约束。写入更快时，相邻样本可能共享同一个采样时间。
 
 采样间隔支持整数加 `ms`、`s` 或 `m`，最小 250ms。`points` 是每个性能域保留的最大样本数。
 `history.window` 控制图表显示的最近时长，支持正整数加 `ms`、`s` 或 `m`，默认 60 秒。
@@ -221,9 +249,9 @@ refresh = ["Ctrl+r", "F5"]
 
 | 分组 | 适用范围 |
 |---|---|
-| `global` | 退出、刷新、重载、语言、切换页签 |
+| `global` | 退出、刷新、重载、语言、切换页签、系统录制 |
 | `list` | 各页导航，以及进程、服务、启动项、登录会话的过滤与清除 |
-| `processes` | 进程列表、树、详情、结束操作和表头排序 |
+| `processes` | 进程列表、树、详情、结束操作、表头排序和进程录制 |
 | `performance` | 性能层级导航和展开折叠 |
 | `services`、`startup` | 各自的启停或启用开关 |
 
@@ -243,7 +271,7 @@ refresh = ["Ctrl+r", "F5"]
 - [x] 里程碑 4：服务、启动项、登录会话（原生 sources、写操作与权限错误分类）
 - [x] 里程碑 5：配置、主题、键位、i18n、日志（热重载、语言切换、日志文件与采样线程健康）
 - [x] 里程碑 5.1：按作用域配置快捷键、组合键、多键绑定和冲突检测
-- [ ] 里程碑 6：录制（headless `taskmgr-tui record`、TUI 启停、JSONL、进程级录制）
+- [x] 里程碑 6：录制（headless `taskmgr-tui record`、TUI 启停、JSONL、进程级录制）
 - [ ] 里程碑 7：跨模块回归、文档核对、Windows 交叉检查与性能调优
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>

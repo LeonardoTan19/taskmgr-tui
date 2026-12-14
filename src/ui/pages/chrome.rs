@@ -80,6 +80,7 @@ pub fn hints(frame: &mut Frame<'_>, area: Rect, actions: &[Hint], navigation: bo
         (B::Up.pair(B::Down), tr("key.select")),
         (B::Refresh.label(), tr("key.refresh")),
         (B::Quit.label(), tr("key.quit")),
+        (B::Record.label(), tr("key.record")),
         (B::Reload.label(), tr("key.reload")),
         (B::Language.label(), tr("key.language")),
     ];
@@ -87,7 +88,7 @@ pub fn hints(frame: &mut Frame<'_>, area: Rect, actions: &[Hint], navigation: bo
     let common = if width >= 96 {
         &common[..]
     } else {
-        &common[..4]
+        &common[..5]
     };
     let size =
         |(key, label): &Hint| Span::raw(key.as_str()).width() + Span::raw(*label).width() + 2;

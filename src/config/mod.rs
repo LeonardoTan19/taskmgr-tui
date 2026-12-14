@@ -14,6 +14,8 @@ pub struct Settings {
     pub theme: String,
     pub keys: keys::Keys,
     pub level: String,
+    pub record_interval: Duration,
+    pub output_dir: String,
     pub log_dir: String,
     pub retain_days: usize,
     pub warning: Option<&'static str>,
@@ -78,6 +80,14 @@ impl Settings {
             "sessions",
         ]
         .map(|key| duration(&get("intervals", key, |v| duration(v).is_some())).unwrap());
+        let record_interval = duration(&get("record", "interval", |v| {
+            duration(v).is_some_and(|d| !d.is_zero())
+        }))
+        .unwrap();
+        let output_dir = get("record", "output_dir", Value::is_str)
+            .as_str()
+            .unwrap()
+            .to_owned();
         let history_window = duration(&get("history", "window", |v| {
             duration(v).is_some_and(|d| !d.is_zero())
         }))
@@ -143,6 +153,8 @@ impl Settings {
             language,
             theme,
             level,
+            record_interval,
+            output_dir,
             log_dir,
             retain_days,
             keys,
@@ -152,7 +164,10 @@ impl Settings {
 }
 
 fn duration(value: &Value) -> Option<Duration> {
-    let text = value.as_str()?.trim();
+    parse_duration(value.as_str()?)
+}
+pub fn parse_duration(text: &str) -> Option<Duration> {
+    let text = text.trim();
     let (number, factor) = if let Some(n) = text.strip_suffix("ms") {
         (n, 1)
     } else if let Some(n) = text.strip_suffix('s') {

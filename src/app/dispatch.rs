@@ -12,6 +12,7 @@ use super::keymap::Action;
 /// action additionally keeps its own row across an arbitrary number of frames.
 #[derive(Default)]
 pub(super) struct State {
+    pub recording: Option<crate::record::Recorder>,
     pub pages: Pages,
     pub displayed: Snapshot,
     pub skip_confirmation: bool,
@@ -63,6 +64,7 @@ impl Request {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Effect {
+    Record { process: bool },
     Redraw,
     Quit,
     Reload,
@@ -82,6 +84,7 @@ impl State {
     }
     pub fn dispatch(&mut self, action: Action, readonly: bool) -> Effect {
         match action {
+            Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
             Action::Language => Effect::Language,
             Action::Quit => Effect::Quit,
@@ -234,6 +237,7 @@ mod tests {
             key,
             name: format!("demo-{instance}"),
             cpu_percent: None,
+            metrics: Default::default(),
             memory_bytes: 1,
             target: Some(ProcessTarget { key, instance }),
         };

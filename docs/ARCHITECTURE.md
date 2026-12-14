@@ -421,6 +421,8 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 ```
 
 
+- `system.data` 包含 `cpu`、`cores`、`memory_used`、`memory_total`、`memory_available`、`swap_used` 和 `swap_total`。
+  `disks`、`networks`、`gpus` 用 `items` 数组列出设备，每项包含 `id` 和 `name`。
 - 单位固定：字节、字节/秒、百分比 0–100。
 - 时间戳为 epoch 毫秒（UTC）。
 - `schema` 用于后续演进；新增字段保持向后兼容。
@@ -437,7 +439,7 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 
 - CLI：`taskmgr-tui record`，无 TUI，前台运行；Ctrl+C 触发优雅停止。
   可选 `--duration` 作为保险，默认手动停止。
-- TUI：快捷键或设置页动作启停；状态栏显示
+- TUI：默认按 `o` 启停系统录制，进程列表按 `O` 可附加选中进程，录制中任一录制键可停止；状态栏显示
   `● REC 00:01:23 · 84 条`。TUI 退出流程见 §5.8。
 - 写盘失败（磁盘满、无权限）时停止录制、记录日志、
   状态栏提示；不崩溃、不影响采样。
@@ -852,8 +854,12 @@ quit = "q"
 refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+record = "o"
 next_tab = "Tab"
 prev_tab = "Shift+Tab"
+
+[keybindings.processes]
+record = "O"
 
 [keybindings.list]
 filter = "f"

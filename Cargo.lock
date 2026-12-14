@@ -2009,6 +2009,7 @@ dependencies = [
  "rust-i18n",
  "serde",
  "serde_json",
+ "signal-hook",
  "sysinfo",
  "time",
  "toml 1.2.3+spec-1.1.0",
