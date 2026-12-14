@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.0...v0.1.1) - 2026-12-14
+
+### Fixed
+
+- 修正安装脚本中 SHA256 校验文件的下载地址
+
 ## [0.1.0](https://github.com/LeonardoTan19/taskmgr-tui/releases/tag/v0.1.0) - 2026-12-14
 
 ### Added
