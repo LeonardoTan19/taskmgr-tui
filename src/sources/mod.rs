@@ -99,12 +99,16 @@ mod tests {
                 if attempt > 0 {
                     thread::sleep(Duration::from_millis(250));
                 }
-                source
+                let next = source
                     .sample(ProcessDemand::List)
                     .unwrap()
                     .into_iter()
-                    .find(|row| row.key == me.key)?
-                    .cpu_percent
+                    .find(|row| row.key == me.key)?;
+                assert!(std::sync::Arc::ptr_eq(
+                    me.user.as_ref().unwrap(),
+                    next.user.as_ref().unwrap()
+                ));
+                next.cpu_percent
             })
             .expect("cpu is reported after warm-up samples");
         assert!((0.0..=100.0).contains(&cpu));

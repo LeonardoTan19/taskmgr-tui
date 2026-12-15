@@ -2,6 +2,7 @@ use super::{ProcessDemand, ProcessSource, can_target, native};
 use crate::core::{ProcessKey, ProcessMetrics, ProcessRow, SourceError};
 use std::{
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
@@ -10,7 +11,7 @@ use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessStatus, ProcessesToUpda
 pub(super) struct Sampler {
     system: Option<System>,
     details: Option<Details>,
-    users: HashMap<sysinfo::Uid, String>,
+    users: HashMap<sysinfo::Uid, Arc<str>>,
     users_updated: Option<Instant>,
     previous: HashSet<(ProcessKey, Option<u64>)>,
 }
@@ -32,7 +33,7 @@ impl ProcessSource for Sampler {
             self.users.clear();
             if let Ok(users) = sysinfo::Users::new_with_refreshed_list() {
                 for user in users.iter().filter(|u| !u.name().is_empty()) {
-                    self.users.insert(user.id().clone(), user.name().to_owned());
+                    self.users.insert(user.id().clone(), Arc::from(user.name()));
                 }
             }
             self.users_updated = Some(Instant::now());
@@ -113,10 +114,12 @@ impl ProcessSource for Sampler {
                 can_terminate: can_target(key.pid),
                 name,
                 user: p.effective_user_id().or_else(|| p.user_id()).map(|id| {
-                    self.users
-                        .get(id)
-                        .cloned()
-                        .unwrap_or_else(|| id.to_string())
+                    if let Some(name) = self.users.get(id) {
+                        return name.clone();
+                    }
+                    let name: Arc<str> = id.to_string().into();
+                    self.users.insert(id.clone(), name.clone());
+                    name
                 }),
                 cpu_percent,
                 metrics,

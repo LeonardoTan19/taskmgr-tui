@@ -20,7 +20,7 @@ pub struct ProcessRow {
     pub can_terminate: bool,
     pub exited: bool,
     pub name: String,
-    pub user: Option<String>,
+    pub user: Option<std::sync::Arc<str>>,
     pub cpu_percent: Option<f32>,
     pub metrics: Option<Box<ProcessMetrics>>,
     pub memory_bytes: u64,
