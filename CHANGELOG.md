@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.4...v0.1.5) - 2026-12-15
+
+### Added
+
+- 仅在只读模式下显示只读徽标
+- 表头聚焦时状态栏提示按列正序/逆序排序
+- 进程页状态栏显示选中进程摘要并简化详情提示
+
+### Fixed
+
+- *(test)* 自检测试轮询等待 CPU 读数，修复 Windows 偶发失败
+
+### Other
+
+- 加强录制字段、快捷键作用域和页面状态的回归断言
+- *(test)* 删除无断言测试并精简页签切换测试
+- *(ui)* 拆分页签并统一状态栏与列表组件
+
 ## [0.1.4](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.3...v0.1.4) - 2026-12-14
 
 ### Added
