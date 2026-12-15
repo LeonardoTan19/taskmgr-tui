@@ -1,0 +1,48 @@
+use super::*;
+use crate::common::clean_name;
+use crate::ui::theme::palette;
+pub(super) fn metric(
+    d: &DomainView<Vec<crate::core::GpuInfo>>,
+    item: Option<&Item>,
+    window: Window,
+) -> Metric {
+    let id = match item {
+        Some(Item::Device(id)) => Some(id.as_str()),
+        _ => None,
+    };
+
+    let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
+        return empty("GPU", d);
+    };
+    let usage = |r: &[crate::core::GpuInfo]| {
+        r.iter()
+            .filter(|v| id.is_none_or(|i| v.id == i))
+            .filter_map(|v| v.usage)
+            .filter(|x| x.is_finite())
+            .reduce(f32::max)
+    };
+    let detail = if let Some(v) = rows
+        .iter()
+        .find(|v| Some(v.id.as_str()) == id)
+        .or_else(|| (rows.len() == 1).then(|| &rows[0]))
+    {
+        msg!(
+            "perf.vram",
+            device = clean_name(&v.name),
+            id = clean_name(&v.id),
+            usage = pct(v.usage),
+            used = v.memory_used.map(bytes).unwrap_or_else(|| "—".into()),
+            total = v.memory_total.map(bytes).unwrap_or_else(|| "—".into())
+        )
+    } else {
+        msg!("perf.gpus", count = rows.len(), usage = pct(usage(rows)))
+    };
+    Metric {
+        detail,
+        status: health(d),
+        series: vec![series(window, d, "GPU", palette().accent, |r| {
+            usage(r).map(f64::from)
+        })],
+        unit: Unit::Percent,
+    }
+}

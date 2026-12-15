@@ -6,7 +6,7 @@ use super::ProcessPage;
 use crate::{
     collect::{SampleState, Snapshot},
     core::{ProcessKey, ProcessRow, ProcessTarget, SourceError},
-    ui::{PageAction, PageCtx},
+    ui::{Page, PageAction, PageCtx},
 };
 
 fn row(pid: u32, instance: u64) -> ProcessRow {

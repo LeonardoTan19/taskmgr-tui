@@ -1,4 +1,6 @@
+use super::view::{draw_bars, draw_metric};
 use super::*;
+use crate::ui::theme::palette;
 use crate::{
     collect::Snapshot,
     core::{DiskInfo, SourceError, SystemInfo},
@@ -258,7 +260,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
 
     let metric = Metric {
         detail: "磁盘".into(),
-        status: (String::new(), Color::Gray),
+        status: String::new(),
         series: series.into(),
         unit: Unit::Rate,
     };

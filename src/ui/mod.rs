@@ -6,5 +6,7 @@ pub use pages::{
     performance::PerformanceAction,
     processes::ProcessAction,
 };
+mod layout;
 mod text;
 pub mod theme;
+mod widgets;

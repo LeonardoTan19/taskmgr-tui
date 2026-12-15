@@ -41,7 +41,7 @@ pub struct View {
     pub tree: bool,
     pub sort: Sort,
     pub reversed: bool,
-    pub filter: String,
+    pub filter: crate::ui::widgets::filter::Filter,
     pub descendants: bool,
     pub collapsed: HashSet<Identity>,
 }
@@ -59,7 +59,7 @@ impl View {
         )
     }
     pub fn flatten(&self, rows: &[ProcessRow], tree: &ProcessTree) -> Vec<Visible> {
-        let filter = self.filter.to_lowercase();
+        let filter = self.filter.query.to_lowercase();
         let matches: Vec<_> = rows
             .iter()
             .map(|r| {

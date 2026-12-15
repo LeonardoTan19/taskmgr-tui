@@ -1,7 +1,10 @@
-use super::super::{Tab, chrome};
-use crate::common::{clean_name, local_time};
+use crate::common::{bytes, clean_name, local_time};
 use crate::config::keys::Binding as B;
 use crate::i18n::tr;
+use crate::ui::{
+    Tab, layout,
+    widgets::{chrome, status_bar},
+};
 
 use crate::ui::theme::palette;
 use ratatui::{
@@ -16,11 +19,7 @@ use ratatui::{
 };
 
 use super::{ProcessPage, tree::Sort};
-use crate::{
-    collect::{SampleState, Snapshot},
-    core::ProcessRow,
-    ui::PageCtx,
-};
+use crate::{collect::SampleState, core::ProcessRow, ui::PageCtx};
 
 const MUTED: Color = Color::Indexed(250);
 
@@ -37,14 +36,8 @@ impl ProcessPage {
         } else {
             0
         };
-        let [title, table, detail, status, keys] = Layout::vertical([
-            Length(1),
-            Fill(1),
-            Length(detail_height),
-            Length(1),
-            Length(1),
-        ])
-        .areas(area);
+        let [title, body, status, keys] = layout::regions(area);
+        let [table, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
             .processes
@@ -138,72 +131,52 @@ impl ProcessPage {
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
-        if let Some(input) = &self.editing {
+        if let Some(input) = &self.view.filter.draft {
             chrome::editor(frame, status, keys, input);
             return;
         }
-        let (status_text, color) = match ctx.message {
-            None if self.header.is_some() => {
-                let column = Sort::COLUMNS[self.header.unwrap_or(0)];
+        status_bar::draw(frame, status, ctx.message, || {
+            if let Some(text) = status_bar::health(&ctx.snapshot.processes) {
+                return text;
+            }
+            if let Some(index) = self.header {
+                let column = Sort::COLUMNS[index];
                 let reversed = self.view.sort == column && !self.view.reversed;
                 let order = if column.descending(reversed) {
                     "sort.descending"
                 } else {
                     "sort.ascending"
                 };
-                (
-                    msg!(
-                        "process.sort_hint",
-                        column = column.name(),
-                        order = tr(order)
-                    ),
-                    MUTED,
-                )
+                return msg!(
+                    "process.sort_hint",
+                    column = column.name(),
+                    order = tr(order)
+                );
             }
-            None if !self.view.tree
-                && !self.view.filter.is_empty()
-                && ctx.snapshot.processes.state == SampleState::Ready =>
-            {
-                (
-                    msg!(
-                        "filter.active",
-                        clear = B::Clear.label(),
-                        filter = self.view.filter
-                    ),
-                    palette().accent,
-                )
-            }
-            None if !self.view.filter.is_empty()
-                && ctx.snapshot.processes.state == SampleState::Ready =>
-            {
-                (
-                    msg!(
-                        "filter.descendants",
-                        clear = B::Clear.label(),
-                        key = B::Descendants.label(),
-                        state = if self.view.descendants {
-                            tr("process.on")
-                        } else {
-                            tr("process.off")
-                        },
-                        filter = self.view.filter
-                    ),
-                    palette().accent,
-                )
-            }
-            Some(message) => (message.to_owned(), Color::Yellow),
-            None if ctx.snapshot.processes.state == SampleState::Ready && !rows.is_empty() => {
-                match self.selected(ctx.snapshot) {
-                    None => (msg!("process.select", keys = B::Up.pair(B::Down)), MUTED),
-                    Some(row) => (process_status(row), MUTED),
+            if !self.view.filter.query.is_empty() {
+                if !self.view.tree {
+                    return status_bar::filter(&self.view.filter.query, self.visible.is_empty());
                 }
+                return msg!(
+                    "filter.descendants",
+                    clear = B::Clear.label(),
+                    key = B::Descendants.label(),
+                    state = if self.view.descendants {
+                        tr("process.on")
+                    } else {
+                        tr("process.off")
+                    },
+                    filter = self.view.filter.query
+                );
             }
-            None => health(ctx.snapshot),
-        };
-        frame.render_widget(
-            Paragraph::new(status_text).bg(palette().panel).fg(color),
-            status,
-        );
+            if rows.is_empty() {
+                return tr("process.empty").into();
+            }
+            self.selected(ctx.snapshot).map_or_else(
+                || msg!("process.select", keys = B::Up.pair(B::Down)),
+                process_status,
+            )
+        });
         if let Some(crate::ui::Dialog::Process(target, count)) = ctx.confirm {
             if count.is_some() && area.width < 36 {
                 frame.render_widget(tr("dialog.resize"), keys);
@@ -241,7 +214,7 @@ impl ProcessPage {
                     ),
                     (
                         B::Fold.label(),
-                        if self.view.tree && self.view.filter.is_empty() {
+                        if self.view.tree && self.view.filter.query.is_empty() {
                             tr("key.toggle")
                         } else {
                             ""
@@ -265,23 +238,6 @@ impl ProcessPage {
     }
 }
 
-fn health(snapshot: &Snapshot) -> (String, Color) {
-    let error = match snapshot.processes.state {
-        SampleState::Pending => return (tr("health.first").into(), MUTED),
-        SampleState::Ready => return (String::new(), MUTED),
-        SampleState::Failed(error) => error.to_string(),
-        SampleState::Stopped => tr("health.stopped").into(),
-    };
-    let age = snapshot
-        .processes
-        .sampled_instant
-        .map(|t| msg!("health.age", seconds = t.elapsed().as_secs()));
-    (
-        format!(" {error}{}", age.unwrap_or_default()),
-        Color::LightRed,
-    )
-}
-
 fn process_status(row: &ProcessRow) -> String {
     msg!(
         "process.status",
@@ -290,7 +246,7 @@ fn process_status(row: &ProcessRow) -> String {
         cpu = row
             .cpu_percent
             .map_or_else(|| "—".into(), |v| format!("{v:.1}%")),
-        memory = memory(row.memory_bytes)
+        memory = bytes(row.memory_bytes)
     )
 }
 
@@ -335,7 +291,7 @@ fn draw_table<'a>(
             cells.push(Line::from(cpu).right_aligned());
         }
         if page.last_column >= 3 {
-            cells.push(Line::from(memory(row.memory_bytes)).right_aligned());
+            cells.push(Line::from(bytes(row.memory_bytes)).right_aligned());
         }
         if page.last_column >= 4 {
             cells.push(Line::from(clean_name(row.user.as_deref().unwrap_or("—"))));
@@ -357,17 +313,6 @@ fn draw_table<'a>(
         area,
         &mut TableState::default().with_selected(selected),
     );
-}
-
-fn memory(bytes: u64) -> String {
-    let mut value = bytes as f64;
-    for unit in ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
-        if value < 1024. {
-            return format!("{value:.1} {unit}");
-        }
-        value /= 1024.;
-    }
-    unreachable!("all u64 byte counts fit into EiB")
 }
 
 fn confirm(frame: &mut Frame<'_>, target: &ProcessRow, termination: &str, count: Option<usize>) {

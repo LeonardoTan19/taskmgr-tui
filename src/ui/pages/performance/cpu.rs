@@ -1,0 +1,24 @@
+use super::*;
+use crate::ui::theme::palette;
+pub(super) fn metric(
+    d: &DomainView<crate::core::SystemInfo>,
+    item: Option<&Item>,
+    window: Window,
+) -> Metric {
+    let (name, i) = match item {
+        Some(Item::Core(i)) => (msg!("perf.logical", i = i), Some(*i)),
+        _ => (tr("perf.cpu").into(), None),
+    };
+    let value = |v: &crate::core::SystemInfo| match i {
+        Some(i) => v.cores.get(i).copied().flatten(),
+        None => v.cpu_percent,
+    };
+    Metric {
+        detail: format!("{name}  {}", pct(d.data.as_deref().and_then(value))),
+        status: health(d),
+        series: vec![series(window, d, "CPU", palette().accent, |v| {
+            value(v).map(f64::from)
+        })],
+        unit: Unit::Percent,
+    }
+}

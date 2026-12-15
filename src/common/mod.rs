@@ -31,3 +31,14 @@ pub fn clean_name(name: &str) -> Cow<'_, str> {
         Cow::Borrowed(name)
     }
 }
+
+pub fn bytes(bytes: u64) -> String {
+    let mut value = bytes as f64;
+    for unit in ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if value < 1024. {
+            return format!("{value:.1} {unit}");
+        }
+        value /= 1024.;
+    }
+    unreachable!("all u64 byte counts fit into EiB")
+}

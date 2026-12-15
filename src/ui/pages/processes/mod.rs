@@ -10,6 +10,13 @@ mod tests;
 use crate::ui::{Page, PageAction, PageCtx, PageIntent};
 
 impl Page for ProcessPage {
+    fn editing(&self) -> bool {
+        self.view.filter.draft.is_some()
+    }
+    fn confirm_visible(&self) -> bool {
+        self.confirm_visible
+    }
+
     fn on_snapshot(&mut self, ctx: &PageCtx<'_>) {
         self.on_snapshot(ctx.snapshot);
     }

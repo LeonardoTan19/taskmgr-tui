@@ -1,7 +1,7 @@
 # taskmgr-tui 架构设计
 
-> 文档版本：v1.1.5
-> 最后更新：2026-12-14
+> 文档版本：v1.2.0
+> 最后更新：2026-12-15
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
 
@@ -232,7 +232,8 @@ sysinfo 覆盖情况：
 - Linux 登录会话：utmp；Windows：WTS 会话枚举。
 
 里程碑 4 使用三个独立采样线程，分别发布只保留最新值的 `DomainView<Vec<Entry>>`。
-三个页签复用 `ui/pages/listings.rs`，各自保留选择和滚动位置。
+服务、启动项和登录会话分别在 `pages/services/`、`pages/startup/`、`pages/users/` 定义数据源、列和可用操作。
+三个页签分别实现 `Page`，各自持有列表状态。过滤、导航、表格和确认框由 `ui/widgets/` 提供，页签可独立替换其中任一部分。
 `Entry.change` 保存可执行的目标与方向。会话、过渡中的服务和未知开关状态不提供写动作。
 命令线程在十秒期限内核对服务状态或启动项版本，写入后查询实际状态。服务调用超时后系统仍可能继续处理请求。
 Linux XDG 写操作使用用户级覆盖文件和同目录原子替换。Windows 保留 Run 和 Startup 原件，
@@ -509,13 +510,15 @@ pub enum Focus {
   非法颜色回退默认值并记录 warning。
 - `widgets/`：跨页签复用的无业务组件：
   - `data_table`：通用表格。
+  - `entry_list`：条目列表的过滤缓存、选择和默认视图。
+  - `filter`、`selection`：过滤输入与行导航，供进程页和条目列表复用。
   - `sparkline`：历史曲线。
   - `gauge`：百分比仪表。
   - `tab_bar`：页签栏。
   - `popup`：无按钮的容器/定位组件。
   - `dialog`：带按钮与焦点的确认框。
   - `input`：文本输入框。
-  - `status_bar`：状态栏。
+  - `status_bar`：各页均使用黄字、终端默认背景。过滤编辑时独占状态行，其他时候依次显示临时消息、采样异常或页面摘要。失败和停止时附上最近成功采样的时间差。
   - `legend`：图表图例。
 - `pages/`：每个页签一个目录，统一结构：
   - `mod.rs`：页签身份、入口。
@@ -900,7 +903,7 @@ filter = "f"
 2. `config/keys/chord.rs` 将配置字符串与终端事件规范化为相同的键码和修饰键。保留 `Ctrl+C` 退出。普通字符区分大小写，规范化 `BackTab` 与 `Shift+Tab`。
 3. 先应用旧版平铺单字符覆盖，再应用分组字符串或非空数组。数组首项用于提示，所有项均参与路由。按焦点交集检查最终映射，允许合法交换。冲突覆盖恢复默认值，继续检查直至没有新增冲突。
 4. `Page::focus` 报告页面焦点。`app/keymap.rs` 先处理紧急退出、文本输入和确认弹窗，然后按焦点查找动作。仅导航和输入允许重复按键，释放事件忽略。重载成功后换用整套新绑定。
-5. `ui/pages/chrome.rs` 按实际显示宽度排布主键和操作说明。可配置键位由动作注册表提供，翻译资源仅保存操作说明。固定的文本编辑和确认键独立处理。
+5. `ui/widgets/chrome.rs` 按实际显示宽度排布主键和操作说明。可配置键位由动作注册表提供，翻译资源仅保存操作说明。固定的文本编辑和确认键独立处理。
 
 ## 10. 错误处理
 
@@ -971,8 +974,8 @@ taskmgr-tui/
 │   ├── record/     { mod, recorder, format, headless }
 │   ├── ui/
 │   │   ├── { mod, theme, layout }
-│   │   ├── widgets/ { data_table, sparkline, gauge, tab_bar, dialog,
-│   │   │             popup, input, status_bar, legend }
+│   │   ├── widgets/ { chrome, data_table, sparkline, gauge, tab_bar, dialog,
+│   │   │             popup, input, status_bar, legend, entry_list, filter, selection }
 │   │   └── pages/
 │   │       ├── { mod, page }
 │   │       ├── processes/   { mod, state, view, sort, filter, tree, detail }
@@ -1134,6 +1137,7 @@ taskmgr-tui/
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.2.0 | 2026-12-15 | 各页签独立实现 `Page`，由枚举统一分发。性能页按指标拆分，列表页按需复用过滤、导航、表格和确认框组件，统一状态栏样式与消息优先级。 |
 | v1.1.5 | 2026-12-14 | 记录里程碑 5.1 的分组键位、焦点路由和兼容规则 |
 | v1.1.4 | 2026-12-14 | 记录里程碑 5 的重载范围、语言与键位、采样健康和写权限版本 |
 | v1.1.3 | 2026-12-14 | 补充里程碑 4 的独立列表采样、平台开关与结果核验 |

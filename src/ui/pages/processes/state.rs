@@ -31,7 +31,6 @@ pub struct ProcessPage {
     pub(super) header: Option<usize>,
     pub(super) last_column: usize,
     pub(super) visible: Vec<Visible>,
-    pub(in crate::ui) editing: Option<String>,
     pub(super) detail: bool,
     tree: ProcessTree,
     rows: Option<Weak<Vec<ProcessRow>>>,
@@ -127,7 +126,7 @@ impl ProcessPage {
         };
         if let PageAction::Filter(edit) = action {
             self.header = None;
-            if edit.update(&mut self.editing, &mut self.view.filter) {
+            if self.view.filter.update(edit) {
                 self.rebuild(&rows, true);
             }
             return;
@@ -186,7 +185,7 @@ impl ProcessPage {
                 Fold => {
                     let Some(id) = self.selection else { return };
                     if !self.view.tree
-                        || !self.view.filter.is_empty()
+                        || !self.view.filter.query.is_empty()
                         || self.tree.children[self.visible[self.cursor].index].is_empty()
                     {
                         return;
@@ -200,7 +199,7 @@ impl ProcessPage {
                     return;
                 }
                 Clear => {
-                    self.view.filter.clear();
+                    self.view.filter.query.clear();
                     self.detail = false;
                 }
                 Kill | KillTree => return,
@@ -208,27 +207,20 @@ impl ProcessPage {
             self.rebuild(&rows, false);
             return;
         }
-        let last = self.visible.len().saturating_sub(1);
-        let page = self.height.max(1);
-        self.cursor = match action {
-            PageAction::Processes(_) => unreachable!(),
-            PageAction::Filter(_) | PageAction::Toggle | PageAction::Performance(_) => return,
-            PageAction::Home => 0,
-            PageAction::End => last,
-            _ if self.selection.is_none() => self.cursor,
-            PageAction::Up => self.cursor.saturating_sub(1),
-            PageAction::Down => self.cursor.saturating_add(1).min(last),
-            PageAction::PageUp => self.cursor.saturating_sub(page),
-            PageAction::PageDown => self.cursor.saturating_add(page).min(last),
+        let Some(index) = crate::ui::widgets::selection::navigate(
+            action,
+            self.cursor,
+            self.selection.is_some(),
+            self.visible.len(),
+            self.height,
+        ) else {
+            return;
         };
+        self.cursor = index;
         self.selection = self
             .visible
             .get(self.cursor)
             .map(|v| identity(&rows[v.index]));
-    }
-
-    pub fn confirm_visible(&self) -> bool {
-        self.confirm_visible
     }
 
     pub(super) fn viewport(&mut self, len: usize, height: usize) -> (usize, Option<usize>) {

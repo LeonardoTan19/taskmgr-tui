@@ -1,4 +1,4 @@
-use super::clean;
+use crate::common::clean_name;
 use crate::i18n::tr;
 use crate::{collect::Snapshot, ui::PageAction};
 use std::collections::HashSet;
@@ -98,14 +98,14 @@ impl PerformancePage {
             tr("perf.disk"),
             disks
                 .iter()
-                .map(|v| (Item::Device(v.id.clone()), clean(&v.name))),
+                .map(|v| (Item::Device(v.id.clone()), clean_name(&v.name).into_owned())),
         );
         let nets = s.networks.data.as_deref().map_or(&[][..], Vec::as_slice);
         self.group(
             Network,
             tr("perf.network"),
             nets.iter()
-                .map(|v| (Item::Device(v.id.clone()), clean(&v.name))),
+                .map(|v| (Item::Device(v.id.clone()), clean_name(&v.name).into_owned())),
         );
         let gpus = s.gpus.data.as_deref().map_or(&[][..], Vec::as_slice);
         self.group(
@@ -114,7 +114,7 @@ impl PerformancePage {
             gpus.iter().enumerate().map(|(i, v)| {
                 (
                     Item::Device(v.id.clone()),
-                    format!("{i} · {}", clean(&v.name)),
+                    format!("{i} · {}", clean_name(&v.name)),
                 )
             }),
         );

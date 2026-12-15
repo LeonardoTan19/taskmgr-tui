@@ -1,7 +1,7 @@
 use super::performance::PerformanceAction;
 use super::processes::ProcessAction;
 use crate::{
-    collect::Snapshot,
+    collect::{SampleState, Snapshot},
     core::{Change, ProcessRow},
 };
 
@@ -25,6 +25,18 @@ pub enum PageIntent {
     Notice(&'static str),
 }
 
+impl PageIntent {
+    pub(super) fn change(state: SampleState, target: Option<&Change>) -> Self {
+        if state != SampleState::Ready {
+            return Self::Notice(crate::i18n::tr("listing.wait"));
+        }
+        match target {
+            Some(change) => Self::Change(change.clone()),
+            None => Self::Notice(crate::i18n::tr("listing.locked")),
+        }
+    }
+}
+
 pub enum Dialog<'a> {
     Process(&'a ProcessRow, Option<usize>),
     Change(&'a Change),
@@ -39,6 +51,19 @@ pub struct PageCtx<'a> {
 }
 
 pub trait Page {
+    fn editing(&self) -> bool {
+        false
+    }
+    fn confirm_visible(&self) -> bool {
+        false
+    }
+    fn render(&mut self, enter: bool, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
+        if enter {
+            self.on_enter(ctx);
+        }
+        self.on_snapshot(ctx);
+        self.draw(frame, ctx);
+    }
     fn on_enter(&mut self, _ctx: &PageCtx<'_>) {}
     fn on_snapshot(&mut self, _ctx: &PageCtx<'_>) {}
     fn focus(&self) -> crate::config::keys::Focus;
@@ -54,35 +79,4 @@ pub enum FilterAction {
     Apply,
     Cancel,
     Clear,
-}
-
-impl FilterAction {
-    pub fn update(self, editing: &mut Option<String>, filter: &mut String) -> bool {
-        match self {
-            Self::Begin => *editing = Some(filter.clone()),
-            Self::Input(c) => {
-                if let Some(s) = editing {
-                    s.push(c)
-                }
-            }
-            Self::Erase => {
-                if let Some(s) = editing {
-                    s.pop();
-                }
-            }
-            Self::Cancel => *editing = None,
-            Self::Apply => {
-                if let Some(s) = editing.take() {
-                    *filter = s;
-                    return true;
-                }
-            }
-            Self::Clear if filter.is_empty() => return false,
-            Self::Clear => {
-                filter.clear();
-                return true;
-            }
-        }
-        false
-    }
 }

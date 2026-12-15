@@ -1,6 +1,6 @@
-use super::Tab;
 use crate::config::keys::Binding as B;
 use crate::i18n::tr;
+use crate::ui::Tab;
 use crate::ui::theme::palette;
 use ratatui::{
     Frame,
