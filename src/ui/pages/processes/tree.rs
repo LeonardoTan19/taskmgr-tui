@@ -58,7 +58,11 @@ impl View {
             }
         )
     }
-    pub fn flatten(&self, rows: &[ProcessRow], tree: &ProcessTree) -> Vec<Visible> {
+    pub fn flatten(
+        &self,
+        rows: &[ProcessRow],
+        tree: &std::cell::OnceCell<ProcessTree>,
+    ) -> Vec<Visible> {
         let filter = self.filter.query.to_lowercase();
         let matches: Vec<_> = rows
             .iter()
@@ -109,6 +113,7 @@ impl View {
                 })
                 .collect();
         }
+        let tree = tree.get_or_init(|| ProcessTree::new(rows));
         let mut keep = matches.clone();
         if !filter.is_empty() {
             for &root in &tree.roots {

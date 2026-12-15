@@ -8,7 +8,7 @@ use crate::{
 
 use super::keymap::Action;
 
-/// The displayed snapshot stays alive until its replacement is drawn. A pending
+/// Input uses the last drawn snapshot before the next frame update. A pending
 /// action additionally keeps its own row across an arbitrary number of frames.
 #[derive(Default)]
 pub(super) struct State {

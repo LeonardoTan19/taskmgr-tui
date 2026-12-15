@@ -40,7 +40,9 @@ impl<T> Default for DomainView<T> {
 }
 impl<T> DomainView<T> {
     fn changed(&self, old: &Self) -> bool {
-        self.state != old.state || !same_data(&self.data, &old.data)
+        self.interval != old.interval
+            || self.state != old.state
+            || !same_data(&self.data, &old.data)
     }
 
     // Return the evicted point for destruction outside the write lock.
@@ -125,43 +127,73 @@ impl Store {
         self.0.read().unwrap().clone()
     }
 
-    /// Test for changes and take a coherent frame in one read lock. Idle
-    /// ticks do not clone histories, nor do frames for the process tab.
-    pub(super) fn frame_if_changed(
+    /// Update only changed domains under one read lock. The UI clears the
+    /// frame when switching tabs or changing the requested history window.
+    pub(super) fn update_frame(
         &self,
-        previous: Option<&Snapshot>,
+        frame: &mut Snapshot,
         domain: Domain,
-    ) -> Option<Snapshot> {
-        let view = self.0.read().unwrap_or_else(|e| e.into_inner());
-        if domain == Domain::Performance {
-            if previous.is_some_and(|old| {
-                !view.system.changed(&old.system)
-                    && !view.disks.changed(&old.disks)
-                    && !view.networks.changed(&old.networks)
-                    && !view.gpus.changed(&old.gpus)
-            }) {
-                return None;
+        window: Duration,
+    ) -> bool {
+        fn sync<T>(
+            source: &DomainView<T>,
+            dest: &mut DomainView<T>,
+            since: Option<Instant>,
+        ) -> bool {
+            if !source.changed(dest) {
+                return false;
             }
-            return Some(view.clone());
-        }
-        macro_rules! latest {
-            ($field:ident) => {
-                if previous.is_some_and(|old| !view.$field.changed(&old.$field)) {
-                    None
+            if !same_data(&source.data, &dest.data) {
+                dest.data.clone_from(&source.data);
+                dest.sampled_at = source.sampled_at;
+                dest.sampled_instant = source.sampled_instant;
+                let start = source
+                    .history
+                    .partition_point(|(time, _)| since.is_some_and(|t| *time < t));
+                // Both queues are chronological. Keep the overlap even when
+                // the producer has evicted points or the UI missed samples.
+                if let Some((first, _)) = source.history.get(start) {
+                    while dest.history.front().is_some_and(|(t, _)| t < first) {
+                        dest.history.pop_front();
+                    }
+                    let next = dest.history.back().map_or(start, |(last, _)| {
+                        source.history.partition_point(|(t, _)| t <= last)
+                    });
+                    dest.history.extend(source.history.range(next..).cloned());
                 } else {
-                    Some(Snapshot {
-                        $field: view.$field.clone(),
-                        ..Snapshot::default()
-                    })
+                    dest.history.clear();
                 }
-            };
+            }
+            dest.interval = source.interval;
+            dest.state = source.state;
+            true
+        }
+        let view = self.0.read().unwrap_or_else(|e| e.into_inner());
+        let since = Instant::now().checked_sub(window);
+        // Release potentially large old process and entry lists outside the lock.
+        macro_rules! latest {
+            ($field:ident) => {{
+                if !view.$field.changed(&frame.$field) {
+                    return false;
+                }
+                let next = view.$field.clone();
+                drop(view);
+                frame.$field = next;
+                true
+            }};
         }
         match domain {
+            // Evaluate every update even when the first one changed.
+            Domain::Performance => {
+                sync(&view.system, &mut frame.system, since)
+                    | sync(&view.disks, &mut frame.disks, since)
+                    | sync(&view.networks, &mut frame.networks, since)
+                    | sync(&view.gpus, &mut frame.gpus, since)
+            }
             Domain::Processes => latest!(processes),
             Domain::Services => latest!(services),
             Domain::Startup => latest!(startup),
             Domain::Sessions => latest!(sessions),
-            Domain::Performance => unreachable!(),
         }
     }
 
@@ -212,29 +244,22 @@ mod tests {
         let recording = store.view();
         assert!(recording.system.history.is_empty());
         assert!(recording.system.data.is_some());
-        let process = store.frame_if_changed(None, Domain::Processes).unwrap();
+        let mut process = Snapshot::default();
+        let mut perf = Snapshot::default();
+        let window = Duration::from_secs(60);
+        assert!(!store.update_frame(&mut process, Domain::Processes, window));
         assert!(process.system.history.is_empty());
-        let perf = store.frame_if_changed(None, Domain::Performance).unwrap();
+        assert!(store.update_frame(&mut perf, Domain::Performance, window));
         assert!(Arc::ptr_eq(
             perf.system.data.as_ref().unwrap(),
             &perf.system.history[0].1
         ));
-        assert!(
-            store
-                .frame_if_changed(Some(&perf), Domain::Performance)
-                .is_none()
-        );
+        assert!(!store.update_frame(&mut perf, Domain::Performance, window));
         store.publish_domain(|s| &mut s.system, Err(SourceError::Io), 1);
-        assert!(
-            store
-                .frame_if_changed(Some(&process), Domain::Processes)
-                .is_none()
-        );
-        let failed = store
-            .frame_if_changed(Some(&perf), Domain::Performance)
-            .unwrap();
-        assert_eq!(failed.system.state, SampleState::Failed(SourceError::Io));
-        assert_eq!(failed.system.history.len(), 1);
+        assert!(!store.update_frame(&mut process, Domain::Processes, window));
+        assert!(store.update_frame(&mut perf, Domain::Performance, window));
+        assert_eq!(perf.system.state, SampleState::Failed(SourceError::Io));
+        assert_eq!(perf.system.history.len(), 1);
     }
 
     #[test]
@@ -271,5 +296,52 @@ mod tests {
         assert_eq!(recovered.state, SampleState::Ready);
         assert!(!Arc::ptr_eq(data, recovered.data.as_ref().unwrap()));
         assert_eq!(first.state, SampleState::Ready);
+    }
+
+    #[test]
+    fn performance_frame_limits_history_and_catches_up_after_eviction() {
+        let store = Store::default();
+        let mut frame = Snapshot::default();
+        let window = Duration::from_secs(60);
+        let publish = |n| {
+            store.publish_domain(
+                |s| &mut s.system,
+                Ok(SystemInfo {
+                    memory_used: n,
+                    ..Default::default()
+                }),
+                3,
+            )
+        };
+        publish(1);
+        store.update(
+            |s| &mut s.system,
+            |v| v.history[0].0 -= Duration::from_secs(90),
+        );
+        publish(2);
+        store.publish_domain(|s| &mut s.processes, Ok(vec![]), 0);
+        assert!(store.update_frame(&mut frame, Domain::Performance, window));
+        assert!(frame.processes.data.is_none());
+        assert_eq!(frame.system.history.len(), 1);
+        let retained = frame.system.history[0].1.clone();
+        store.publish_domain(|s| &mut s.disks, Ok(vec![]), 3);
+        publish(3);
+        assert!(store.update_frame(&mut frame, Domain::Performance, window));
+        assert!(Arc::ptr_eq(&retained, &frame.system.history[0].1));
+        assert_eq!(frame.system.history.len(), 2);
+        assert_eq!(frame.disks.history.len(), 1);
+        for i in 4..=8 {
+            publish(i);
+        }
+        assert!(store.update_frame(&mut frame, Domain::Performance, window));
+        assert_eq!(
+            frame
+                .system
+                .history
+                .iter()
+                .map(|(_, s)| s.memory_used)
+                .collect::<Vec<_>>(),
+            [6, 7, 8]
+        );
     }
 }
