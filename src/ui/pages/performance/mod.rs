@@ -25,7 +25,7 @@ struct Metric {
 }
 enum Unit {
     Percent,
-    Bytes,
+    Bytes(f64),
     Rate,
 }
 struct Series {

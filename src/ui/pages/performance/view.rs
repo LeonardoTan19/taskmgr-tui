@@ -105,6 +105,7 @@ pub(super) fn draw_metric(frame: &mut Frame<'_>, area: Rect, metric: &Metric, wi
     frame.render_widget(block, chart);
     let max = match metric.unit {
         Unit::Percent => 100.,
+        Unit::Bytes(capacity) if capacity > 0. => capacity,
         _ => {
             metric
                 .series
@@ -117,7 +118,7 @@ pub(super) fn draw_metric(frame: &mut Frame<'_>, area: Rect, metric: &Metric, wi
     };
     let top = match metric.unit {
         Unit::Percent => "100%".into(),
-        Unit::Bytes => bytes(max as u64),
+        Unit::Bytes(_) => bytes(max as u64),
         Unit::Rate => rate(Some(max as u64)),
     };
     let [body, time] = Layout::vertical([Fill(1), Length(1)]).areas(inner);
