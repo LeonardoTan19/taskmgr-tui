@@ -13,13 +13,7 @@ use ratatui::{
 pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info: String) {
     let mut line = Line::default();
     let width = area.width as usize;
-    let badge = if readonly {
-        tr("tab.read")
-    } else if matches!(active, Tab::Sessions | Tab::Performance) {
-        tr("tab.view")
-    } else {
-        tr("tab.write")
-    };
+    let badge = readonly.then_some(tr("tab.read"));
     let labels = Tab::ORDER.map(|tab| match tab {
         Tab::Processes => (tr("tab.processes"), tr("tab.proc")),
         Tab::Performance => (tr("tab.performance"), tr("tab.perf")),
@@ -27,7 +21,7 @@ pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info
         Tab::Startup => (tr("tab.startup"), tr("tab.boot")),
         Tab::Sessions => (tr("tab.sessions"), tr("tab.login")),
     });
-    let badge_width = Span::raw(badge).width();
+    let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     let needed = labels
         .iter()
         .map(|(full, _)| Span::raw(*full).width() + 1)
@@ -58,16 +52,9 @@ pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info
         free
     };
     line.push_span(" ".repeat(padding));
-    line.push_span(
-        Span::raw(badge)
-            .black()
-            .bg(if readonly {
-                Color::Yellow
-            } else {
-                palette().accent
-            })
-            .bold(),
-    );
+    if let Some(badge) = badge {
+        line.push_span(Span::raw(badge).black().bg(Color::Yellow).bold());
+    }
     frame.render_widget(Paragraph::new(line).bg(palette().panel), area);
 }
 

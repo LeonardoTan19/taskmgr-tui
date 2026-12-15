@@ -165,8 +165,6 @@
 "tab.sessions" = "Sessions"
 "tab.startup" = "Startup"
 "tab.svc" = "S"
-"tab.view" = " View "
-"tab.write" = " RW "
 "key.record" = "Record"
 "key.record_process" = "Record PID"
 "record.start" = "Recording"
