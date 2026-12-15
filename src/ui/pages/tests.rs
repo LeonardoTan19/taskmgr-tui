@@ -47,7 +47,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
     };
     use ratatui::{Terminal, backend::TestBackend, style::Color};
     use std::time::Instant;
-    fn set_state<T>(domain: &mut crate::collect::DomainView<T>, state: SampleState) {
+    fn set_state<T, H>(domain: &mut crate::collect::DomainView<T, H>, state: SampleState) {
         domain.state = state;
         domain.sampled_instant = Some(Instant::now());
     }

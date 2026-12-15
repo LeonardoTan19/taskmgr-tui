@@ -215,14 +215,15 @@ impl Sampler {
     }
 
     fn spawn_domain<
-        T: SampleSize + 'static,
+        T: SampleSize + super::history::Project<H> + 'static,
+        H: 'static,
         F: FnMut(Duration) -> Result<T, SourceError> + 'static,
     >(
         store: &Arc<Store>,
         name: &'static str,
         interval: Duration,
         capacity: usize,
-        domain: fn(&mut Snapshot) -> &mut DomainView<T>,
+        domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
         first: Option<SyncSender<Snapshot>>,
         factory: fn() -> F,
     ) -> io::Result<Worker> {
@@ -240,6 +241,7 @@ impl Sampler {
                 let outcome = catch_unwind(|| {
                     let mut first = first;
                     let mut sample = factory();
+                    let mut ids = Arc::default();
                     let mut last_failure = None;
                     let mut last_slow = None;
                     loop {
@@ -275,7 +277,7 @@ impl Sampler {
                             );
                             last_slow = Some(started);
                         }
-                        publisher.publish_domain(domain, result, capacity);
+                        publisher.publish_domain(domain, result, capacity, &mut ids);
                         // Capture the exact first publication even if the CLI is delayed.
                         if let Some(tx) = first.take() {
                             let view = publisher.view();

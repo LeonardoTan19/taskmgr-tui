@@ -35,7 +35,7 @@ struct Series {
     values: Vec<(Instant, f64)>,
 }
 
-fn health<T>(domain: &DomainView<T>) -> String {
+fn health<T, H>(domain: &DomainView<T, H>) -> String {
     if let Some(text) = status_bar::health(domain) {
         return text;
     }
@@ -58,12 +58,12 @@ struct Window {
     now: Instant,
     span: Duration,
 }
-fn series<T>(
+fn series<T, H>(
     window: Window,
-    d: &DomainView<T>,
+    d: &DomainView<T, H>,
     name: &'static str,
     color: Color,
-    value: impl Fn(&T) -> Option<f64>,
+    value: impl Fn(&H) -> Option<f64>,
 ) -> Series {
     Series {
         name,
@@ -101,7 +101,7 @@ fn metric(s: &crate::collect::Snapshot, row: &Row, window: Window) -> Metric {
         Category::Gpu => gpu::metric(&s.gpus, row.item.as_ref(), window),
     }
 }
-fn empty<T>(name: &str, d: &DomainView<Vec<T>>) -> Metric {
+fn empty<T, H>(name: &str, d: &DomainView<Vec<T>, H>) -> Metric {
     Metric {
         detail: if matches!(d.state, SampleState::Ready) {
             msg!("perf.missing", name = name)

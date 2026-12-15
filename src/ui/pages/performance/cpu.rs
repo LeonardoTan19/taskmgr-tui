@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::theme::palette;
 pub(super) fn metric(
-    d: &DomainView<crate::core::SystemInfo>,
+    d: &DomainView<crate::core::SystemInfo, crate::collect::history::SystemPoint>,
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
@@ -17,7 +17,11 @@ pub(super) fn metric(
         detail: format!("{name}  {}", pct(d.data.as_deref().and_then(value))),
         status: health(d),
         series: vec![series(window, d, "CPU", palette().accent, |v| {
-            value(v).map(f64::from)
+            match i {
+                Some(i) => v.cores.get(i).copied().flatten(),
+                None => v.cpu_percent,
+            }
+            .map(f64::from)
         })],
         unit: Unit::Percent,
     }

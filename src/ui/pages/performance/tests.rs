@@ -1,5 +1,6 @@
 use super::view::{draw_bars, draw_metric};
 use super::*;
+use crate::collect::history::Project;
 use crate::ui::theme::palette;
 use crate::{
     collect::Snapshot,
@@ -70,7 +71,14 @@ fn selected_series_uses_real_times_and_omits_missing_values() {
         ..Default::default()
     });
     s.system.data = Some(b.clone());
-    s.system.history = vec![(now - Duration::from_secs(7), a), (now, b)].into();
+    s.system.history = vec![
+        (
+            now - Duration::from_secs(7),
+            Arc::new(a.project(&mut Arc::default())),
+        ),
+        (now, Arc::new(b.project(&mut Arc::default()))),
+    ]
+    .into();
     let mut page = PerformancePage::default();
     page.update(&s);
     let cpu = metric(&s, &page.rows[0]);
@@ -179,7 +187,7 @@ fn device_selection_follows_id_and_falls_back_to_group_on_removal() {
     };
     let disks = Arc::new(vec![disk("a", 11), disk("b", 22)]);
     s.disks.data = Some(disks.clone());
-    s.disks.history = vec![(Instant::now(), disks)].into();
+    s.disks.history = vec![(Instant::now(), Arc::new(disks.project(&mut Arc::default())))].into();
     let mut page = PerformancePage::default();
     page.update(&s);
     page.handle(PageAction::PageDown);
@@ -213,7 +221,12 @@ fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
         ..Default::default()
     });
     s.system.history = [11, 10, 5]
-        .map(|age| (now - Duration::from_secs(age), sample.clone()))
+        .map(|age| {
+            (
+                now - Duration::from_secs(age),
+                Arc::new(sample.project(&mut Arc::default())),
+            )
+        })
         .into();
     let window = Window {
         now,
