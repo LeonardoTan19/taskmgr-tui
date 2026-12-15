@@ -14,12 +14,11 @@ fn continuous(elapsed: Duration, interval: Duration) -> bool {
 }
 
 fn timed<T, U>(
-    interval: Duration,
     mut sample: impl FnMut() -> Result<T, SourceError>,
     mut convert: impl FnMut(T, Option<Duration>) -> U,
-) -> impl FnMut() -> Result<U, SourceError> {
+) -> impl FnMut(Duration) -> Result<U, SourceError> {
     let mut previous = None;
-    move || {
+    move |interval| {
         let last = previous.take();
         let value = sample()?;
         let now = Instant::now();
@@ -35,10 +34,9 @@ fn percent(value: Option<f32>) -> Option<f32> {
     value.filter(|v| v.is_finite()).map(|v| v.clamp(0., 100.))
 }
 
-pub(super) fn system(interval: Duration) -> impl FnMut() -> Result<SystemInfo, SourceError> {
+pub(super) fn system() -> impl FnMut(Duration) -> Result<SystemInfo, SourceError> {
     let mut source = sources::system_source();
     timed(
-        interval,
         move || source.sample(),
         |mut data, elapsed| {
             data.cpu_percent = elapsed.and_then(|_| percent(data.cpu_percent));
@@ -50,11 +48,10 @@ pub(super) fn system(interval: Duration) -> impl FnMut() -> Result<SystemInfo, S
     )
 }
 
-pub(super) fn gpus(interval: Duration) -> impl FnMut() -> Result<Vec<GpuInfo>, SourceError> {
+pub(super) fn gpus() -> impl FnMut(Duration) -> Result<Vec<GpuInfo>, SourceError> {
     let mut known = HashSet::new();
     let mut source = sources::gpu_source();
     timed(
-        interval,
         move || source.sample(),
         move |mut devices, elapsed| {
             for gpu in &mut devices {
@@ -92,11 +89,10 @@ fn rates(
     })
 }
 
-pub(super) fn disks(interval: Duration) -> impl FnMut() -> Result<Vec<DiskInfo>, SourceError> {
+pub(super) fn disks() -> impl FnMut(Duration) -> Result<Vec<DiskInfo>, SourceError> {
     let mut source = sources::disk_source();
     let mut previous = HashMap::new();
     timed(
-        interval,
         move || source.sample(),
         move |disks, elapsed| {
             let mut next = HashMap::with_capacity(disks.len());
@@ -122,13 +118,10 @@ pub(super) fn disks(interval: Duration) -> impl FnMut() -> Result<Vec<DiskInfo>,
     )
 }
 
-pub(super) fn networks(
-    interval: Duration,
-) -> impl FnMut() -> Result<Vec<NetworkInfo>, SourceError> {
+pub(super) fn networks() -> impl FnMut(Duration) -> Result<Vec<NetworkInfo>, SourceError> {
     let mut source = sources::network_source();
     let mut previous = HashMap::new();
     timed(
-        interval,
         move || source.sample(),
         move |networks, elapsed| {
             let mut next = HashMap::with_capacity(networks.len());

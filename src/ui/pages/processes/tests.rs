@@ -281,3 +281,22 @@ fn user_column_sorts_filters_and_survives_in_narrow_details() {
         "{narrow}"
     );
 }
+
+#[test]
+fn flat_view_builds_tree_only_for_subtree_actions_and_invalidates_on_change() {
+    let mut page = ProcessPage::default();
+    let mut child = row(3, 1);
+    child.parent = Some(2);
+    let mut snapshot = snapshot(vec![row(2, 1), child]);
+    page.on_snapshot(&snapshot);
+    assert_eq!(page.targets(&snapshot, false).unwrap().len(), 1);
+    assert!(!page.has_tree());
+    assert_eq!(page.targets(&snapshot, true).unwrap().len(), 2);
+    assert!(page.has_tree());
+    Arc::make_mut(snapshot.processes.data.as_mut().unwrap())[1].parent = None;
+    page.on_snapshot(&snapshot);
+    assert!(!page.has_tree());
+    page.handle(PageAction::Processes(super::ProcessAction::Tree));
+    assert!(page.has_tree());
+    assert_eq!(page.targets(&snapshot, true).unwrap().len(), 1);
+}

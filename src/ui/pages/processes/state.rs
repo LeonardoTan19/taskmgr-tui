@@ -1,5 +1,6 @@
 use super::tree::{Sort, View, Visible};
 use crate::core::process_tree::ProcessTree;
+use std::cell::OnceCell;
 use std::sync::{Arc, Weak};
 
 use crate::{
@@ -32,7 +33,7 @@ pub struct ProcessPage {
     pub(super) last_column: usize,
     pub(super) visible: Vec<Visible>,
     pub(super) detail: bool,
-    tree: ProcessTree,
+    tree: OnceCell<ProcessTree>,
     rows: Option<Weak<Vec<ProcessRow>>>,
     selection: Option<(ProcessKey, Option<ProcessTarget>)>,
     cursor: usize,
@@ -56,7 +57,7 @@ impl ProcessPage {
             return;
         }
         let initial = self.rows.replace(weak).is_none();
-        self.tree = ProcessTree::new(rows);
+        self.tree.take();
         let mut retained = std::collections::HashSet::new();
         for row in rows.iter() {
             if self.view.collapsed.contains(&identity(row)) {
@@ -101,6 +102,7 @@ impl ProcessPage {
         let rows = snapshot.processes.data.as_ref()?;
         // Reverse preorder puts descendants before their parents.
         self.tree
+            .get_or_init(|| ProcessTree::new(rows))
             .subtree(self.visible[self.cursor].index)
             .into_iter()
             .rev()
@@ -186,7 +188,9 @@ impl ProcessPage {
                     let Some(id) = self.selection else { return };
                     if !self.view.tree
                         || !self.view.filter.query.is_empty()
-                        || self.tree.children[self.visible[self.cursor].index].is_empty()
+                        || self.tree.get_or_init(|| ProcessTree::new(&rows)).children
+                            [self.visible[self.cursor].index]
+                            .is_empty()
                     {
                         return;
                     }
@@ -238,5 +242,10 @@ impl ProcessPage {
             self.offset,
             self.selection.map(|_| self.cursor - self.offset),
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_tree(&self) -> bool {
+        self.tree.get().is_some()
     }
 }

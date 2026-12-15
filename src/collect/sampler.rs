@@ -22,17 +22,41 @@ use crate::{
 
 const MIN_INTERVAL: Duration = Duration::from_millis(250);
 
+fn schedule(mut intervals: [Duration; 8], active: Domain, recording: bool) -> [Duration; 8] {
+    use Domain::*;
+    let domains = [
+        Performance,
+        Processes,
+        Performance,
+        Performance,
+        Performance,
+        Services,
+        Startup,
+        Sessions,
+    ];
+    for (interval, domain) in intervals.iter_mut().zip(domains) {
+        let recorded = recording && matches!(domain, Performance | Processes);
+        if domain != active && !recorded {
+            *interval = interval.saturating_mul(2);
+        }
+    }
+    intervals
+}
+
 struct Worker {
     wake: SyncSender<()>,
     thread: JoinHandle<()>,
     settings: Arc<std::sync::Mutex<(Duration, usize)>>,
 }
 impl Worker {
-    fn configure(&self, interval: Duration, capacity: usize) {
+    fn configure(&self, interval: Duration, capacity: usize, refresh: bool) {
         let mut current = self.settings.lock().unwrap();
         let next = (interval.max(MIN_INTERVAL), capacity);
-        if *current != next {
-            *current = next;
+        // A longer period can be picked up at the old deadline without
+        // triggering an extra sample on the page we just left.
+        let wake = refresh || next.0 < current.0 || next.1 != current.1;
+        *current = next;
+        if wake {
             let _ = self.wake.try_send(());
         }
     }
@@ -63,6 +87,7 @@ impl Sampler {
     }
 
     pub fn start(intervals: [Duration; 8], points: usize) -> io::Result<Self> {
+        let intervals = schedule(intervals, Domain::default(), false);
         let mut sampler = Self::performance(intervals, points.max(1))?;
         let store = &sampler.store;
         sampler.workers.extend([
@@ -79,7 +104,7 @@ impl Sampler {
                     0,
                     |s| &mut s.services,
                     None,
-                    |_| || Native.services(),
+                    || |_| Native.services(),
                 )?,
             ),
             (
@@ -91,7 +116,7 @@ impl Sampler {
                     0,
                     |s| &mut s.startup,
                     None,
-                    |_| || Native.startup(),
+                    || |_| Native.startup(),
                 )?,
             ),
             (
@@ -103,7 +128,7 @@ impl Sampler {
                     0,
                     |s| &mut s.sessions,
                     None,
-                    |_| || Native.sessions(),
+                    || |_| Native.sessions(),
                 )?,
             ),
         ]);
@@ -136,9 +161,9 @@ impl Sampler {
             0,
             |s| &mut s.processes,
             first,
-            |_| {
+            || {
                 let mut source = process_source();
-                move || source.sample()
+                move |_| source.sample()
             },
         )
     }
@@ -189,14 +214,17 @@ impl Sampler {
         Ok(Self { store, workers })
     }
 
-    fn spawn_domain<T: SampleSize + 'static, F: FnMut() -> Result<T, SourceError> + 'static>(
+    fn spawn_domain<
+        T: SampleSize + 'static,
+        F: FnMut(Duration) -> Result<T, SourceError> + 'static,
+    >(
         store: &Arc<Store>,
         name: &'static str,
         interval: Duration,
         capacity: usize,
         domain: fn(&mut Snapshot) -> &mut DomainView<T>,
         first: Option<SyncSender<Snapshot>>,
-        factory: fn(Duration) -> F,
+        factory: fn() -> F,
     ) -> io::Result<Worker> {
         let interval = interval.max(MIN_INTERVAL);
         let publisher = store.clone();
@@ -211,23 +239,18 @@ impl Sampler {
                 // the GPU source itself need not implement Send.
                 let outcome = catch_unwind(|| {
                     let mut first = first;
-                    let mut interval = interval;
-                    let mut sample = factory(interval);
+                    let mut sample = factory();
                     let mut last_failure = None;
                     let mut last_slow = None;
                     loop {
-                        let (next, capacity) = *control.lock().unwrap();
-                        if interval != next {
-                            interval = next;
-                            sample = factory(interval);
-                        }
+                        let (interval, capacity) = *control.lock().unwrap();
                         publisher.update(domain, |v| {
                             v.interval = interval;
                             let extra = v.history.len().saturating_sub(capacity);
                             v.history.drain(..extra);
                         });
                         let started = Instant::now();
-                        let result = sample();
+                        let result = sample(interval);
                         let elapsed = started.elapsed();
                         if let Err(error) = &result {
                             if last_failure.is_none_or(|(e, t): (_, Instant)| {
@@ -258,7 +281,7 @@ impl Sampler {
                             let view = publisher.view();
                             let _ = tx.try_send(view);
                         }
-                        if !wait_for_next(&rx, started, interval) {
+                        if !wait_for_next(&rx, started, || control.lock().unwrap().0) {
                             break;
                         }
                     }
@@ -275,12 +298,8 @@ impl Sampler {
         })
     }
 
-    pub fn frame_if_changed(
-        &self,
-        previous: Option<&Snapshot>,
-        domain: Domain,
-    ) -> Option<Snapshot> {
-        self.store.frame_if_changed(previous, domain)
+    pub fn update_frame(&self, frame: &mut Snapshot, domain: Domain, window: Duration) -> bool {
+        self.store.update_frame(frame, domain, window)
     }
 
     pub fn refresh(&self, domain: Domain) {
@@ -290,7 +309,14 @@ impl Sampler {
         }
     }
 
-    pub fn configure(&self, intervals: [Duration; 8], points: usize) {
+    pub fn configure(
+        &self,
+        intervals: [Duration; 8],
+        points: usize,
+        active: Domain,
+        recording: bool,
+        switched: bool,
+    ) {
         let [
             system,
             processes,
@@ -300,7 +326,7 @@ impl Sampler {
             services,
             startup,
             sessions,
-        ] = intervals;
+        ] = schedule(intervals, active, recording);
         for ((domain, worker), interval) in self.workers.iter().zip([
             system, disks, networks, gpus, processes, services, startup, sessions,
         ]) {
@@ -311,6 +337,7 @@ impl Sampler {
                 } else {
                     0
                 },
+                switched && *domain == active,
             );
         }
     }
@@ -340,12 +367,22 @@ impl Sampler {
 }
 
 /// A manual refresh can shorten the current cycle, but never below MIN_INTERVAL.
-fn wait_for_next(requests: &Receiver<()>, started: Instant, mut interval: Duration) -> bool {
+fn wait_for_next(
+    requests: &Receiver<()>,
+    started: Instant,
+    interval: impl Fn() -> Duration,
+) -> bool {
+    let mut refresh = false;
     loop {
-        let remaining = interval.saturating_sub(started.elapsed());
+        let period = if refresh { MIN_INTERVAL } else { interval() };
+        let remaining = period.saturating_sub(started.elapsed());
         match requests.recv_timeout(remaining) {
-            Ok(()) => interval = MIN_INTERVAL,
-            Err(RecvTimeoutError::Timeout) => return true,
+            Ok(()) => refresh = true,
+            Err(RecvTimeoutError::Timeout) => {
+                if refresh || started.elapsed() >= interval() {
+                    return true;
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => return false,
         }
     }
@@ -374,7 +411,7 @@ mod tests {
             0,
             |s| &mut s.processes,
             None,
-            |_| || PanickingSource.sample(),
+            || |_| PanickingSource.sample(),
         )
         .unwrap();
         worker.thread.join().unwrap();
@@ -389,13 +426,30 @@ mod tests {
     fn refresh_shortens_wait_and_disconnect_stops_worker() {
         let (tx, rx) = sync_channel(1);
         tx.send(()).unwrap();
-        assert!(wait_for_next(
-            &rx,
-            Instant::now() - MIN_INTERVAL,
+        assert!(wait_for_next(&rx, Instant::now() - MIN_INTERVAL, || {
             Duration::from_secs(1)
-        ));
+        }));
         drop(tx);
-        assert!(!wait_for_next(&rx, Instant::now(), Duration::from_secs(1)));
+        assert!(!wait_for_next(&rx, Instant::now(), || Duration::from_secs(
+            1
+        )));
+    }
+
+    #[test]
+    fn extending_interval_defers_the_old_deadline() {
+        let (tx, rx) = sync_channel(1);
+        let sender = std::cell::RefCell::new(Some(tx));
+        let first = std::cell::Cell::new(true);
+        let due = wait_for_next(&rx, Instant::now() - MIN_INTERVAL, || {
+            if first.replace(false) {
+                MIN_INTERVAL
+            } else {
+                // Simulate a longer period followed by shutdown at the old deadline.
+                sender.borrow_mut().take();
+                Duration::from_secs(60)
+            }
+        });
+        assert!(!due);
     }
 
     #[test]
@@ -408,7 +462,7 @@ mod tests {
             10,
             |s| &mut s.disks,
             None,
-            |_| || Ok(Vec::new()),
+            || |_| Ok(Vec::new()),
         )
         .unwrap();
         let wait = |count, interval| {
@@ -425,9 +479,26 @@ mod tests {
         wait(1, Duration::from_secs(60));
         worker.wake.send(()).unwrap();
         wait(2, Duration::from_secs(60));
-        worker.configure(Duration::from_secs(5), 1);
+        worker.configure(Duration::from_secs(5), 1, false);
         wait(1, Duration::from_secs(5));
         drop(worker.wake);
         worker.thread.join().unwrap();
+    }
+
+    #[test]
+    fn inactive_domains_double_their_own_intervals_except_during_recording() {
+        let intervals = [1, 3, 7, 2, 4, 9, 60, 30].map(Duration::from_secs);
+        for (active, recording, expected) in [
+            (Domain::Processes, false, [2, 3, 14, 4, 8, 18, 120, 60]),
+            (Domain::Performance, false, [1, 6, 7, 2, 4, 18, 120, 60]),
+            (Domain::Services, false, [2, 6, 14, 4, 8, 9, 120, 60]),
+            (Domain::Startup, true, [1, 3, 7, 2, 4, 18, 60, 60]),
+            (Domain::Sessions, true, [1, 3, 7, 2, 4, 18, 120, 30]),
+        ] {
+            assert_eq!(
+                schedule(intervals, active, recording),
+                expected.map(Duration::from_secs)
+            );
+        }
     }
 }

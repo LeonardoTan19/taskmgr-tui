@@ -77,6 +77,9 @@ fn run_loop(
     let mut dirty = true;
     let mut displayed_recording = None;
     let mut displayed_age = None;
+    let mut active = state.pages.active;
+    let mut recording = false;
+    let mut reloaded = false;
     loop {
         let now = Instant::now();
         if notice.as_ref().is_some_and(|(_, end)| *end <= now) {
@@ -119,8 +122,25 @@ fn run_loop(
         } else {
             None
         };
-        let previous = (!dirty && age == displayed_age).then_some(&state.displayed);
-        if let Some(snapshot) = sampler.frame_if_changed(previous, state.pages.active) {
+        let switched = active != state.pages.active;
+        if switched || recording != progress.is_some() || reloaded {
+            active = state.pages.active;
+            recording = progress.is_some();
+            sampler.configure(
+                settings.intervals,
+                settings.history_points,
+                active,
+                recording,
+                switched,
+            );
+            if switched || reloaded {
+                state.displayed = Default::default();
+                dirty = true;
+            }
+            reloaded = false;
+        }
+        let changed = sampler.update_frame(&mut state.displayed, active, settings.history_window);
+        if changed || dirty || age != displayed_age {
             displayed_recording = progress;
             let status = progress.map(|(seconds, count)| {
                 let elapsed = format!(
@@ -142,7 +162,7 @@ fn run_loop(
                 text
             });
             let ctx = PageCtx {
-                snapshot: &snapshot,
+                snapshot: &state.displayed,
                 readonly: executor.is_readonly(),
                 message: status
                     .as_deref()
@@ -155,7 +175,6 @@ fn run_loop(
                 }),
             };
             terminal.draw(|frame| state.pages.draw(frame, &ctx))?;
-            state.displayed = snapshot;
             displayed_age = age;
             dirty = false;
         }
@@ -197,7 +216,7 @@ fn run_loop(
                     next.apply_cli(cli);
                     executor.set_readonly(next.readonly);
                     state.pending = None;
-                    sampler.configure(next.intervals, next.history_points);
+                    reloaded = true;
                     apply_ui(&mut state, &next);
                     let restart = settings.log_dir != next.log_dir
                         || settings.retain_days != next.retain_days;
