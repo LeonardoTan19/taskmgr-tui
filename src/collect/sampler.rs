@@ -2,7 +2,7 @@ use std::{
     io,
     panic::catch_unwind,
     sync::{
-        Arc,
+        Arc, Mutex, Weak,
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     thread::{self, JoinHandle},
@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     common::join_until,
-    sources::{ProcessSource, process_source},
+    sources::{ProcessDemand, ProcessSource, process_source},
 };
 
 use super::{DomainView, SampleState, Snapshot, diff, store::Store};
@@ -76,12 +76,34 @@ impl SampleSize for crate::core::SystemInfo {
     }
 }
 
+// The recording owns this request. Dropping it restores list-only sampling
+// even when the writer exits with an error.
+pub struct Tracking {
+    pid: u32,
+    instance: u64,
+    first: Mutex<Option<SyncSender<Option<String>>>>,
+}
+type Requests = Arc<Mutex<Weak<Tracking>>>;
+
 pub struct Sampler {
+    requests: Requests,
     store: Arc<Store>,
     workers: Vec<(Domain, Worker)>,
 }
 
 impl Sampler {
+    pub fn track(&self, pid: u32, instance: u64) -> (Arc<Tracking>, Receiver<Option<String>>) {
+        let (tx, rx) = sync_channel(1);
+        let tracking = Arc::new(Tracking {
+            pid,
+            instance,
+            first: Mutex::new(Some(tx)),
+        });
+        *self.requests.lock().unwrap() = Arc::downgrade(&tracking);
+        self.refresh(Domain::Processes);
+        (tracking, rx)
+    }
+
     pub fn store(&self) -> Arc<Store> {
         self.store.clone()
     }
@@ -93,7 +115,13 @@ impl Sampler {
         sampler.workers.extend([
             (
                 Domain::Processes,
-                Self::processes(store, intervals[1], None)?,
+                Self::processes(
+                    store,
+                    intervals[1],
+                    None,
+                    sampler.requests.clone(),
+                    ProcessDemand::List,
+                )?,
             ),
             (
                 Domain::Services,
@@ -138,12 +166,22 @@ impl Sampler {
     pub fn headless(
         intervals: [Duration; 8],
         first: Option<SyncSender<Snapshot>>,
+        pid: Option<u32>,
     ) -> io::Result<Self> {
         let mut sampler = Self::performance(intervals, 0)?;
         if first.is_some() {
             sampler.workers.push((
                 Domain::Processes,
-                Self::processes(&sampler.store, intervals[1], first)?,
+                Self::processes(
+                    &sampler.store,
+                    intervals[1],
+                    first,
+                    sampler.requests.clone(),
+                    pid.map_or(ProcessDemand::Discover, |pid| ProcessDemand::Details {
+                        pid,
+                        instance: None,
+                    }),
+                )?,
             ));
         }
         Ok(sampler)
@@ -153,6 +191,8 @@ impl Sampler {
         store: &Arc<Store>,
         interval: Duration,
         first: Option<SyncSender<Snapshot>>,
+        requests: Requests,
+        mut initial: ProcessDemand,
     ) -> io::Result<Worker> {
         Self::spawn_domain(
             store,
@@ -161,9 +201,34 @@ impl Sampler {
             0,
             |s| &mut s.processes,
             first,
-            || {
+            move || {
                 let mut source = process_source();
-                move |_| source.sample()
+                move |_| {
+                    let request = requests.lock().unwrap().upgrade();
+                    let demand = request.as_ref().map_or_else(
+                        || std::mem::take(&mut initial),
+                        |r| ProcessDemand::Details {
+                            pid: r.pid,
+                            instance: Some(r.instance),
+                        },
+                    );
+                    let result = source.sample(demand);
+                    if let Some(r) = request
+                        && let Some(tx) = r.first.lock().unwrap().take()
+                    {
+                        let exe = result
+                            .as_ref()
+                            .ok()
+                            .and_then(|rows| {
+                                rows.iter().find(|row| {
+                                    row.key.pid == r.pid && row.instance == Some(r.instance)
+                                })
+                            })
+                            .and_then(|row| row.metrics.as_ref()?.exe.clone());
+                        let _ = tx.try_send(exe);
+                    }
+                    result
+                }
             },
         )
     }
@@ -211,7 +276,11 @@ impl Sampler {
         .into_iter()
         .map(|w| (Domain::Performance, w))
         .collect();
-        Ok(Self { store, workers })
+        Ok(Self {
+            store,
+            workers,
+            requests: Default::default(),
+        })
     }
 
     fn spawn_domain<
@@ -225,7 +294,7 @@ impl Sampler {
         capacity: usize,
         domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
         first: Option<SyncSender<Snapshot>>,
-        factory: fn() -> F,
+        factory: impl FnOnce() -> F + Send + std::panic::UnwindSafe + 'static,
     ) -> io::Result<Worker> {
         let interval = interval.max(MIN_INTERVAL);
         let publisher = store.clone();
@@ -398,7 +467,7 @@ mod tests {
     struct PanickingSource;
 
     impl ProcessSource for PanickingSource {
-        fn sample(&mut self) -> Result<Vec<ProcessRow>, SourceError> {
+        fn sample(&mut self, _: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError> {
             panic!("simulated sampler fault");
         }
     }
@@ -413,7 +482,7 @@ mod tests {
             0,
             |s| &mut s.processes,
             None,
-            || |_| PanickingSource.sample(),
+            || |_| PanickingSource.sample(ProcessDemand::List),
         )
         .unwrap();
         worker.thread.join().unwrap();

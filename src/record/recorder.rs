@@ -1,5 +1,8 @@
 use super::format::{self, Session, Target};
-use crate::{collect::Store, config::Settings};
+use crate::{
+    collect::{Sampler, Store},
+    config::Settings,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -135,9 +138,9 @@ pub struct Recorder {
 }
 impl Recorder {
     pub fn start(
-        store: Arc<Store>,
+        sampler: &Sampler,
         settings: &Settings,
-        target: Option<Target>,
+        mut target: Option<Target>,
         output: Option<PathBuf>,
         interval: Duration,
         duration: Option<Duration>,
@@ -149,18 +152,32 @@ impl Recorder {
         let start = Instant::now();
         let mut writer = Writer {
             file,
-            store,
+            store: sampler.store(),
             interval,
             duration,
             start,
             samples: samples.clone(),
         };
+        let tracking = target.as_ref().map(|t| sampler.track(t.pid, t.instance));
         let dest = path.clone();
         let worker = thread::Builder::new()
             .name("recorder".into())
             .spawn(move || {
                 tracing::info!(path=?dest,?interval,"recording started");
+                // Only the writer waits for the first targeted refresh. A slow
+                // or inaccessible process may leave the optional path absent.
+                if let (Some(t), Some((_, first))) = (&mut target, &tracking)
+                    && t.needs_exe()
+                {
+                    t.fill_exe(
+                        first
+                            .recv_timeout(interval.min(Duration::from_millis(500)))
+                            .ok()
+                            .flatten(),
+                    );
+                }
                 let result = writer.run(target, rx);
+                drop(tracking);
                 let samples = writer.samples.load(Ordering::Relaxed);
                 match &result {
                     Ok(()) => tracing::info!(path=?dest,samples,"recording stopped"),

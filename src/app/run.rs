@@ -295,7 +295,7 @@ impl State {
             None
         };
         match crate::record::Recorder::start(
-            sampler.store(),
+            sampler,
             settings,
             target,
             None,

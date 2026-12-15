@@ -80,3 +80,56 @@ fn headless_records_jsonl_without_a_terminal_or_overwriting_files() {
     assert_eq!(h["sampling_intervals_ms"]["system"], 3000);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn recording_by_pid_populates_target_metrics_after_warmup() {
+    // A Windows process created in the current second cannot yet be bound.
+    std::thread::sleep(std::time::Duration::from_millis(if cfg!(windows) {
+        1100
+    } else {
+        100
+    }));
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("taskmgr-record-pid-{pid}"));
+    fs::create_dir(&dir).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_taskmgr-tui"))
+        .current_dir(&dir)
+        .args([
+            "record",
+            "--log-level",
+            "off",
+            "--process",
+            &pid.to_string(),
+            "--interval",
+            "250ms",
+            "--duration",
+            "1250ms",
+            "--output",
+            "pid.jsonl",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = fs::read_to_string(dir.join("pid.jsonl")).unwrap();
+    let mut lines = text
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let header = lines.next().unwrap();
+    assert_eq!(header["target"]["pid"], pid);
+    assert!(header["target"].get("exe").is_some());
+    let samples: Vec<_> = lines.filter(|v| v["kind"] == "sample").collect();
+    assert!(
+        samples
+            .iter()
+            .any(|v| v["process"]["virtual_memory"].is_u64())
+    );
+    for v in samples {
+        let row = &v["process"];
+        assert_eq!(row["pid"], pid);
+        assert!(row.get("instance").is_none());
+        for key in ["exe", "read_bps", "write_bps"] {
+            assert!(row.get(key).is_some());
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

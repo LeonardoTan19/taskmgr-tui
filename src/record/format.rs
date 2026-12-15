@@ -39,13 +39,13 @@ fn identity(row: &ProcessRow) -> Value {
         "pid": row.key.pid,
         "start_time": row.key.start_time.saturating_mul(1000),
         "name": row.name,
-        "exe": row.metrics.exe,
+        "exe": row.metrics.as_ref().and_then(|m|m.exe.as_deref()),
     })
 }
 
 pub struct Target {
-    pid: u32,
-    instance: u64,
+    pub(super) pid: u32,
+    pub(super) instance: u64,
     identity: Value,
     last: Value,
     time: Option<SystemTime>,
@@ -55,12 +55,18 @@ impl Target {
     pub fn bind(row: &ProcessRow) -> Option<Self> {
         Some(Self {
             pid: row.key.pid,
-            instance: row.metrics.instance?,
+            instance: row.instance?,
             identity: identity(row),
             last: Value::Null,
             time: None,
             exited: false,
         })
+    }
+    pub(super) fn needs_exe(&self) -> bool {
+        self.identity["exe"].is_null()
+    }
+    pub(super) fn fill_exe(&mut self, exe: Option<String>) {
+        self.identity["exe"] = json!(exe);
     }
     fn update(&mut self, v: &DomainView<Vec<ProcessRow>>) -> Value {
         let mut state = v.state;
@@ -69,20 +75,22 @@ impl Target {
             self.time = v.sampled_at;
         } else if let Some(rows) = v.data.as_ref() {
             match rows.iter().find(|r| r.key.pid == self.pid) {
-                Some(r) if !r.metrics.exited && r.metrics.instance.is_none() => {
+                Some(r) if !r.exited && r.instance.is_none() => {
                     if state == SampleState::Ready {
                         state = SampleState::Failed(SourceError::Unavailable);
                     }
                 }
-                Some(r) if r.metrics.instance == Some(self.instance) => {
+                Some(r) if r.instance == Some(self.instance) => {
                     if self.time != v.sampled_at {
                         self.time = v.sampled_at;
                         self.last = identity(r);
                         self.last["cpu"] = json!(r.cpu_percent);
                         self.last["memory"] = json!(r.memory_bytes);
-                        self.last["virtual_memory"] = json!(r.metrics.virtual_memory);
-                        self.last["read_bps"] = json!(r.metrics.read_bps);
-                        self.last["write_bps"] = json!(r.metrics.write_bps);
+                        self.last["virtual_memory"] =
+                            json!(r.metrics.as_ref().map(|m| m.virtual_memory));
+                        self.last["read_bps"] = json!(r.metrics.as_ref().and_then(|m| m.read_bps));
+                        self.last["write_bps"] =
+                            json!(r.metrics.as_ref().and_then(|m| m.write_bps));
                     }
                 }
                 _ if state == SampleState::Ready => {
@@ -212,15 +220,14 @@ mod tests {
                 start_time: 1789999900,
             },
             name: "game".into(),
-            target: None,
+            can_terminate: false,
+            exited: false,
             user: None,
             parent: None,
             memory_bytes: 100,
             cpu_percent: Some(23.0),
-            metrics: ProcessMetrics {
-                instance,
-                ..Default::default()
-            },
+            instance,
+            metrics: Some(Box::new(ProcessMetrics::default())),
         }
     }
     #[test]

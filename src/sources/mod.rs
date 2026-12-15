@@ -10,8 +10,19 @@ mod native;
 #[path = "sysinfo/process.rs"]
 mod process;
 
+#[derive(Clone, Copy, Default)]
+pub enum ProcessDemand {
+    #[default]
+    List,
+    Discover,
+    Details {
+        pid: u32,
+        instance: Option<u64>,
+    },
+}
+
 pub trait ProcessSource {
-    fn sample(&mut self) -> Result<Vec<ProcessRow>, SourceError>;
+    fn sample(&mut self, demand: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError>;
 }
 
 pub trait ProcessControl {
@@ -73,14 +84,14 @@ mod tests {
     #[test]
     fn self_is_visible_but_never_a_target() {
         let mut source = process_source();
-        let rows = source.sample().unwrap();
+        let rows = source.sample(ProcessDemand::List).unwrap();
         assert!(rows.windows(2).all(|w| w[0].key.pid < w[1].key.pid));
         assert!(rows.iter().all(|row| row.cpu_percent.is_none()));
         let me = rows
             .iter()
             .find(|row| row.key.pid == std::process::id())
             .unwrap();
-        assert!(me.target.is_none());
+        assert!(me.target().is_none());
         assert!(me.user.as_ref().is_some_and(|user| !user.is_empty()));
         thread::sleep(Duration::from_millis(250));
         let cpu = (0..5)
@@ -89,7 +100,7 @@ mod tests {
                     thread::sleep(Duration::from_millis(250));
                 }
                 source
-                    .sample()
+                    .sample(ProcessDemand::List)
                     .unwrap()
                     .into_iter()
                     .find(|row| row.key == me.key)?
@@ -100,6 +111,50 @@ mod tests {
         assert!(!can_target(me.key.pid));
         assert!(!can_target(0));
         assert!(!can_target(1));
+    }
+
+    #[test]
+    fn extended_metrics_follow_the_verified_instance_only() {
+        let mut source = process_source();
+        let pid = std::process::id();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let instance = loop {
+            let rows = source.sample(ProcessDemand::List).unwrap();
+            assert!(rows.iter().all(|row| row.metrics.is_none()));
+            if let Some(id) = rows
+                .iter()
+                .find(|r| r.key.pid == pid)
+                .and_then(|r| r.instance)
+            {
+                break id;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(100));
+        };
+        let demand = ProcessDemand::Details {
+            pid,
+            instance: Some(instance),
+        };
+        let rows = source.sample(demand).unwrap();
+        let mut extended = rows.iter().filter(|r| r.metrics.is_some());
+        let row = extended.next().unwrap();
+        assert!(extended.next().is_none());
+        assert_eq!(row.key.pid, pid);
+        assert!(row.target().is_none());
+        assert_eq!(row.metrics.as_ref().unwrap().read_bps, None);
+        let stale = ProcessDemand::Details {
+            pid,
+            instance: Some(instance ^ 1),
+        };
+        for mode in [stale, ProcessDemand::List] {
+            assert!(
+                source
+                    .sample(mode)
+                    .unwrap()
+                    .iter()
+                    .all(|r| r.metrics.is_none())
+            );
+        }
     }
 
     #[test]
@@ -130,11 +185,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut source = process_source();
         let target = loop {
-            let rows = source.sample().unwrap();
+            let rows = source.sample(ProcessDemand::List).unwrap();
             if let Some(target) = rows
                 .iter()
                 .find(|r| r.key.pid == pid)
-                .and_then(|r| r.target)
+                .and_then(|r| r.target())
             {
                 break target;
             }

@@ -16,11 +16,13 @@ pub struct ProcessTarget {
 pub struct ProcessRow {
     pub parent: Option<u32>,
     pub key: ProcessKey,
-    pub target: Option<ProcessTarget>,
+    pub instance: Option<u64>,
+    pub can_terminate: bool,
+    pub exited: bool,
     pub name: String,
     pub user: Option<String>,
     pub cpu_percent: Option<f32>,
-    pub metrics: ProcessMetrics,
+    pub metrics: Option<Box<ProcessMetrics>>,
     pub memory_bytes: u64,
 }
 
@@ -33,11 +35,20 @@ pub enum Termination {
 
 #[derive(Clone, Debug, Default)]
 pub struct ProcessMetrics {
-    // Recording also supports protected rows that cannot be terminated.
-    pub instance: Option<u64>,
-    pub exited: bool,
     pub exe: Option<String>,
     pub virtual_memory: u64,
     pub read_bps: Option<u64>,
     pub write_bps: Option<u64>,
+}
+
+impl ProcessRow {
+    pub fn target(&self) -> Option<ProcessTarget> {
+        if self.exited || !self.can_terminate {
+            return None;
+        }
+        Some(ProcessTarget {
+            key: self.key,
+            instance: self.instance?,
+        })
+    }
 }
