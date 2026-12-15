@@ -124,6 +124,18 @@ fn stale_data_keeps_metrics_and_error() {
 }
 
 #[test]
+fn status_bar_summarizes_the_selected_process() {
+    let mut page = ProcessPage::default();
+    let mut selected = row(2, 1);
+    selected.cpu_percent = Some(12.5);
+    let data = snapshot(vec![selected]);
+    let text = draw(&mut page, &data, 120, 12, None);
+    for needle in ["进程-2", "PID 2", "CPU 12.5%", "内存 2.0 MiB"] {
+        assert!(text.contains(needle), "missing {needle} in {text}");
+    }
+}
+
+#[test]
 fn sibling_sort_filter_detail_and_reused_fold() {
     use super::ProcessAction::*;
     let mut page = ProcessPage::default();
@@ -244,13 +256,4 @@ fn user_column_sorts_filters_and_survives_in_narrow_details() {
         narrow.contains("用户 Alice") && narrow.contains("仅供查看"),
         "{narrow}"
     );
-    assert!(!narrow.contains("可请求结束"));
-    let writable = draw(
-        &mut page,
-        &data,
-        80,
-        20,
-        data.processes.data.as_ref().unwrap().get(1),
-    );
-    assert!(writable.contains("可请求结束"), "{writable}");
 }

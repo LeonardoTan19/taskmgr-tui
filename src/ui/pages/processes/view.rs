@@ -11,7 +11,7 @@ use ratatui::{
         Layout, Rect,
     },
     style::{Color, Style, Stylize},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, Clear, Paragraph, Row, Table, TableState},
 };
 
@@ -99,7 +99,7 @@ impl ProcessPage {
         if detail_height > 0
             && let Some(r) = self.selected(ctx.snapshot)
         {
-            let lines = vec![
+            let mut lines = vec![
                 Line::from(format!(
                     " PID {}  {} {}  {}",
                     r.key.pid,
@@ -117,14 +117,14 @@ impl ProcessPage {
                     bytes = r.memory_bytes,
                     cpu = r
                         .cpu_percent
-                        .map_or_else(|| "—".into(), |v| format!("{v:.2}%")),
-                    action = if !ctx.readonly && r.target.is_some() {
-                        tr("process.can_request_exit")
-                    } else {
-                        tr("process.view")
-                    }
+                        .map_or_else(|| "—".into(), |v| format!("{v:.2}%"))
                 )),
             ];
+            if ctx.readonly || r.target.is_none() {
+                lines[2].push_span(
+                    Span::from(format!("  {}", tr("process.view"))).fg(palette().secondary),
+                );
+            }
             frame.render_widget(Paragraph::new(lines).fg(palette().accent), detail);
         }
         if self.visible.is_empty() {
@@ -179,10 +179,7 @@ impl ProcessPage {
             None if ctx.snapshot.processes.state == SampleState::Ready && !rows.is_empty() => {
                 match self.selected(ctx.snapshot) {
                     None => (msg!("process.select", keys = B::Up.pair(B::Down)), MUTED),
-                    Some(row) if !ctx.readonly && row.target.is_none() => {
-                        (tr("process.locked").into(), MUTED)
-                    }
-                    Some(_) => health(ctx.snapshot),
+                    Some(row) => (process_status(row), MUTED),
                 }
             }
             None => health(ctx.snapshot),
@@ -255,15 +252,7 @@ impl ProcessPage {
 fn health(snapshot: &Snapshot) -> (String, Color) {
     let error = match snapshot.processes.state {
         SampleState::Pending => return (tr("health.first").into(), MUTED),
-        SampleState::Ready => {
-            return (
-                msg!(
-                    "health.interval",
-                    interval = format!("{:?}", snapshot.processes.interval)
-                ),
-                MUTED,
-            );
-        }
+        SampleState::Ready => return (String::new(), MUTED),
         SampleState::Failed(error) => error.to_string(),
         SampleState::Stopped => tr("health.stopped").into(),
     };
@@ -274,6 +263,18 @@ fn health(snapshot: &Snapshot) -> (String, Color) {
     (
         format!(" {error}{}", age.unwrap_or_default()),
         Color::LightRed,
+    )
+}
+
+fn process_status(row: &ProcessRow) -> String {
+    msg!(
+        "process.status",
+        name = clean_name(&row.name),
+        pid = row.key.pid,
+        cpu = row
+            .cpu_percent
+            .map_or_else(|| "—".into(), |v| format!("{v:.1}%")),
+        memory = memory(row.memory_bytes)
     )
 }
 
