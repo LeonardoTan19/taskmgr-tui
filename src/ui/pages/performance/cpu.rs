@@ -16,12 +16,9 @@ pub(super) fn metric(
     Metric {
         detail: format!("{name}  {}", pct(d.data.as_deref().and_then(value))),
         status: health(d),
-        series: vec![series(window, d, "CPU", palette().accent, |v| {
-            match i {
-                Some(i) => v.cores.get(i).copied().flatten(),
-                None => v.cpu_percent,
-            }
-            .map(f64::from)
+        series: vec![series(window, d, "CPU", palette().accent, |v| match i {
+            Some(i) => v.cores.get(i)?.get(),
+            None => v.cpu_percent.get(),
         })],
         unit: Unit::Percent,
     }
