@@ -2,6 +2,7 @@ pub mod page;
 pub(super) mod performance;
 pub(super) mod processes;
 mod services;
+mod settings;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ pub struct Pages {
     services: services::ServicesPage,
     startup: startup::StartupPage,
     users: users::UsersPage,
+    settings: Option<settings::SettingsPage>,
     pub active: Tab,
     entered: Option<Tab>,
 }
@@ -34,6 +36,28 @@ macro_rules! dispatch {
 }
 
 impl Pages {
+    // Settings overlays the current page without changing the sampled domain.
+    pub fn open_settings(&mut self, path: Option<&std::path::Path>) -> Result<(), &'static str> {
+        let editor = crate::config::editor::Editor::open(path)?;
+        self.settings = Some(settings::SettingsPage::new(editor));
+        Ok(())
+    }
+    pub fn settings_open(&self) -> bool {
+        self.settings.is_some()
+    }
+    /// Returns true when a saved change needs to be reloaded.
+    pub fn handle_settings(&mut self, key: crossterm::event::KeyEvent) -> bool {
+        let Some(page) = self.settings.as_mut() else {
+            return false;
+        };
+        match page.handle(key) {
+            settings::Outcome::Close => self.settings = None,
+            settings::Outcome::Saved => return true,
+            settings::Outcome::Stay => {}
+        }
+        false
+    }
+
     pub fn set_history_window(&mut self, window: std::time::Duration) {
         self.performance.window = Some(window);
     }
@@ -50,6 +74,10 @@ impl Pages {
         dispatch!(self mut, handle, action, ctx)
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
+        if let Some(page) = self.settings.as_mut() {
+            page.draw(frame, ctx.message);
+            return;
+        }
         let enter = self.entered.replace(self.active) != Some(self.active);
         dispatch!(self mut, render, enter, frame, ctx)
     }

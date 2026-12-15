@@ -32,6 +32,8 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Services,
         Focus::Startup,
         Focus::Sessions,
+        Focus::Settings,
+        Focus::SettingsOption,
     ];
     for &(binding, path, _) in REGISTRY {
         let (group, name) = path.split_once('.').unwrap();
@@ -43,10 +45,20 @@ fn every_default_alias_resolves_in_its_own_context() {
         assert!(!aliases.is_empty(), "{path}");
         for focus in focuses {
             let active = match binding {
-                Quit | Refresh | Reload | Language | Record | NextTab | PrevTab | Down | Home
-                | End => true,
-                Up | PageUp | PageDown => focus != Focus::Header,
-                Filter | Clear => focus != Focus::Performance,
+                Quit | Refresh | Reload | Language | Settings | Record | NextTab | PrevTab => true,
+                Down | Home | End => focus != Focus::SettingsOption,
+                Up => !matches!(focus, Focus::Header | Focus::SettingsOption),
+                PageUp | PageDown => !matches!(
+                    focus,
+                    Focus::Header | Focus::Settings | Focus::SettingsOption
+                ),
+                PrevCategory | NextCategory | EditSetting | BackSetting | AddShortcut
+                | ResetShortcut => focus == Focus::Settings,
+                PrevOption | NextOption => focus == Focus::SettingsOption,
+                Filter | Clear => !matches!(
+                    focus,
+                    Focus::Performance | Focus::Settings | Focus::SettingsOption
+                ),
                 Header => matches!(focus, Focus::Processes | Focus::Header),
                 RecordProcess | Tree | Descendants | Kill | KillTree | Detail | Fold | FoldAll => {
                     focus == Focus::Processes
@@ -197,5 +209,32 @@ fn normalizes_terminal_variants_and_rejects_malformed_keys() {
         "Foo+Up",
     ] {
         assert!(Chord::parse(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn settings_bindings_conflict_with_shared_navigation_but_can_reuse_process_keys() {
+    for candidate in ["Up", "Tab", "Delete"] {
+        let invalid = install(&format!("[settings]\nadd = '{candidate}'"));
+        assert!(invalid.contains(&"settings.add"), "{candidate}");
+    }
+    assert!(install("[settings]\nadd = ['F7','x']\nreset = 'F8'").is_empty());
+    assert_eq!(lookup("x", Focus::Settings), Some(Binding::AddShortcut));
+    assert_eq!(lookup("x", Focus::Processes), Some(Binding::Kill));
+    assert_eq!(lookup("F8", Focus::Settings), Some(Binding::ResetShortcut));
+}
+
+#[test]
+fn settings_options_share_navigation_keys_but_reserve_save_and_cancel() {
+    let keys = Keys::parse(None, &mut vec![]);
+    let owner = |key| keys.conflict("settings", "next_option", Chord::parse(key).unwrap());
+    assert_eq!(owner("Right"), None);
+    assert_eq!(owner("Left"), Some("settings.prev_option"));
+    assert_eq!(owner("q"), Some("global.quit"));
+    for key in ["Enter", "Esc"] {
+        assert_eq!(
+            install(&format!("[settings]\nnext_option='{key}'")),
+            ["settings.next_option"]
+        );
     }
 }

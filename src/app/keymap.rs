@@ -10,6 +10,8 @@ pub enum Action {
     Quit,
     Record { process: bool },
     Language,
+    Settings,
+    SettingsKey(KeyEvent),
     Reload,
     Refresh,
     SwitchTab,
@@ -26,6 +28,9 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
     let chord = Chord::event(key);
     if chord.emergency() {
         return Some(Action::Quit);
+    }
+    if pages.settings_open() {
+        return Some(Action::SettingsKey(key));
     }
     if pages.editing() {
         if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
@@ -69,6 +74,7 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         Refresh => Action::Refresh,
         Reload => Action::Reload,
         Language => Action::Language,
+        Settings => Action::Settings,
         NextTab => Action::SwitchTab,
         PrevTab => Action::PreviousTab,
         Up => Action::Navigate(PageAction::Up),
@@ -97,6 +103,8 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         Right => Action::Navigate(Performance(PerformanceAction::Right)),
         Toggle => Action::Navigate(Performance(PerformanceAction::Toggle)),
         Service | Startup => Action::Navigate(PageAction::Toggle),
+        PrevCategory | NextCategory | EditSetting | BackSetting | PrevOption | NextOption
+        | AddShortcut | ResetShortcut => return None,
     })
 }
 

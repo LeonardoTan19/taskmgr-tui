@@ -35,6 +35,7 @@ record = "o"
 refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+settings = "F3"
 next_tab = "Tab"
 prev_tab = "Shift+Tab"
 
@@ -72,3 +73,13 @@ toggle = "Space"
 
 [keybindings.startup]
 toggle = "Space"
+
+[keybindings.settings]
+prev_category = "Left"
+next_category = "Right"
+edit = "Enter"
+back = "Esc"
+prev_option = "Left"
+next_option = ["Right", "Space"]
+add = "Insert"
+reset = "Delete"

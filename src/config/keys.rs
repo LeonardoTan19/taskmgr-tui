@@ -13,13 +13,24 @@ pub enum Focus {
     Services = 8,
     Startup = 16,
     Sessions = 32,
+    Settings = 64,
+    SettingsOption = 128,
 }
 
 const ROWS: u8 = Focus::Processes as u8;
 const HEADER: u8 = Focus::Header as u8;
 const PERF: u8 = Focus::Performance as u8;
-const ALL: u8 =
-    ROWS | HEADER | PERF | Focus::Services as u8 | Focus::Startup as u8 | Focus::Sessions as u8;
+const SETTINGS: u8 = Focus::Settings as u8;
+const OPTION: u8 = Focus::SettingsOption as u8;
+const ALL: u8 = SETTINGS
+    | ROWS
+    | HEADER
+    | PERF
+    | Focus::Services as u8
+    | Focus::Startup as u8
+    | Focus::Sessions as u8;
+
+const GLOBAL: u8 = ALL | OPTION;
 
 // Each action is active in one or more mutually exclusive UI contexts.
 macro_rules! registry {
@@ -30,22 +41,23 @@ macro_rules! registry {
     }
 }
 registry! {
-    Quit => "global.quit", ALL;
-    Refresh => "global.refresh", ALL;
-    Reload => "global.reload", ALL;
-    Language => "global.language", ALL;
-    Record => "global.record", ALL;
+    Quit => "global.quit", GLOBAL;
+    Refresh => "global.refresh", GLOBAL;
+    Reload => "global.reload", GLOBAL;
+    Language => "global.language", GLOBAL;
+    Settings => "global.settings", GLOBAL;
+    Record => "global.record", GLOBAL;
     RecordProcess => "processes.record", ROWS;
-    NextTab => "global.next_tab", ALL;
-    PrevTab => "global.prev_tab", ALL;
+    NextTab => "global.next_tab", GLOBAL;
+    PrevTab => "global.prev_tab", GLOBAL;
     Up => "list.up", ALL & !HEADER;
     Down => "list.down", ALL;
-    PageUp => "list.page_up", ALL & !HEADER;
-    PageDown => "list.page_down", ALL & !HEADER;
+    PageUp => "list.page_up", ALL & !(HEADER | SETTINGS);
+    PageDown => "list.page_down", ALL & !(HEADER | SETTINGS);
     Home => "list.home", ALL;
     End => "list.end", ALL;
-    Filter => "list.filter", ALL & !PERF;
-    Clear => "list.clear", ALL & !PERF;
+    Filter => "list.filter", ALL & !(PERF | SETTINGS);
+    Clear => "list.clear", ALL & !(PERF | SETTINGS);
     Tree => "processes.tree", ROWS;
     Header => "processes.header", ROWS | HEADER;
     Descendants => "processes.descendants", ROWS;
@@ -62,6 +74,14 @@ registry! {
     Toggle => "performance.toggle", PERF;
     Service => "services.toggle", Focus::Services as u8;
     Startup => "startup.toggle", Focus::Startup as u8;
+    PrevCategory => "settings.prev_category", SETTINGS;
+    NextCategory => "settings.next_category", SETTINGS;
+    EditSetting => "settings.edit", SETTINGS;
+    BackSetting => "settings.back", SETTINGS;
+    PrevOption => "settings.prev_option", OPTION;
+    NextOption => "settings.next_option", OPTION;
+    AddShortcut => "settings.add", SETTINGS;
+    ResetShortcut => "settings.reset", SETTINGS;
 }
 
 #[derive(Clone, Debug)]
@@ -119,14 +139,16 @@ impl Keys {
                 continue;
             }
             for (name, value) in fields {
-                let Some(&(id, path, _)) = REGISTRY
+                let Some(&(id, path, mask)) = REGISTRY
                     .iter()
                     .find(|(_, path, _)| path.split_once('.') == Some((group, name)))
                 else {
                     invalid.push("keybindings");
                     continue;
                 };
-                if let Some(chords) = parse_value(value) {
+                if let Some(chords) = parse_value(value)
+                    && !(mask == OPTION && chords.iter().any(|c| c.reserved_in_option()))
+                {
                     keys.0.insert(id, chords);
                 } else {
                     invalid.push(path);
@@ -162,6 +184,21 @@ impl Keys {
             }
         }
         keys
+    }
+
+    // Settings navigation and option editing intentionally reuse shortcuts.
+    // Other groups retain the same-group capture check.
+    pub fn conflict(&self, group: &str, name: &str, chord: Chord) -> Option<&'static str> {
+        let &(id, _, mask) = REGISTRY
+            .iter()
+            .find(|(_, path, _)| path.split_once('.') == Some((group, name)))?;
+        REGISTRY.iter().find_map(|&(other, path, other_mask)| {
+            let same_group = group != "settings" && path.split_once('.')?.0 == group;
+            (other != id
+                && (same_group || mask & other_mask != 0)
+                && self.0[&other].contains(&chord))
+            .then_some(path)
+        })
     }
 
     pub fn install(&self) {

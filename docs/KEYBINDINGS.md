@@ -45,10 +45,19 @@
 | `q` / `Ctrl+C` | 退出 | `Ctrl+C` 在过滤编辑、确认弹窗中同样立即退出；弹窗内 `q` 会被忽略 |
 | `Tab` / `Shift+Tab` | 下一页 / 上一页 | 确认弹窗打开时不会切页；过滤编辑中无效 |
 | `r` / `F5` | 刷新当前页 | 立即重新采样当前页，后台页仍按各自周期采样 |
+| `F3` | 设置 | 左右或 Tab / Shift+Tab 切换分类，上下选择，Enter 编辑，左右切换选项或直接编辑文本，Enter 保存并重载，Esc 取消或返回 |
 | `R` | 重载配置 | 重新读取配置文件并应用键位、主题、语言、采样间隔等；同时取消待确认操作。文件损坏或无效时保留原配置并提示；日志目录与保留天数在重启后生效 |
 | `L` | 切换界面语言 | 在中文和英文间即时切换，不写入配置文件，重启后仍由配置与环境决定 |
 | `o` | 开始 / 停止录制 | 启动或停止系统性能录制并保存结果；已有录制进行时再按即停止 |
 | `O` | 录制选中进程 | 仅在进程列表焦点可用，见[进程页](#进程页)；录制进行中按 `o` 或 `O` 均停止当前录制 |
+
+浏览设置时也可用 `global.prev_tab` 和 `global.next_tab` 切换分类，用列表的上下键、首行键和末行键移动。浏览和选项编辑可以复用按键，默认左右键在浏览时切换分类，在编辑时切换选项。编辑选项或文本时固定用 `Enter` 保存、`Esc` 取消，文本输入时用 `Backspace` 删除字符。
+
+设置页的「快捷键」下按 `[keybindings.*]` 子表列出全局、列表、进程、性能、服务、启动项和设置。
+各组在同一列表中以居中的方括号标题分隔。上下键选择动作并跳过标题。按 `Enter` 进入等待状态，再按下目标键或组合键（如 `Ctrl+r`），通过检查后立即保存。替换或追加按键时，先按 `Esc` 进入确认状态。此时按 `Enter` 绑定 `Esc`，再按一次 `Esc` 则取消录入。确认期间只接受这两个按键，`Ctrl+C` 仍会退出程序。
+设置页会检查全局、同组及作用范围重叠的快捷键，包括备用键。遇到冲突会显示占用该键的动作并继续等待。不同页面的独立动作可复用按键。
+有多个绑定时只替换主键，保留其余备用键。若选择已有备用键作为主键，会自动去重。在未等待按键时，按 `Ins` 可追加备用键，按 `Del` 可移除当前动作的自定义配置并恢复全部默认键。这两项可在「快捷键」的「设置」分组中改键。等待期间以浅灰色显示原按键，添加和恢复默认的快捷键本身也作为候选键接受冲突检查。要单独删除某个备用键，可编辑 TOML 数组。
+每次保存会检查整套键位。交换两个已占用的键时，可先使用一个空闲键过渡，或在文件中同时修改后按 `R` 重载。
 
 ## 列表通用按键
 
@@ -236,6 +245,7 @@
 | `performance` | 性能页焦点 |
 | `services` | 服务页焦点 |
 | `startup` | 启动项页焦点 |
+| `settings` | 设置页浏览和选项编辑。添加与恢复默认仅在浏览快捷键列表时生效 |
 
 登录会话页没有独立分组，只使用 `global` 和 `list`。
 
@@ -248,6 +258,7 @@ record = "o"
 refresh = ["r", "F5"]
 reload = "R"
 language = "L"
+settings = "F3"
 next_tab = "Tab"
 prev_tab = "Shift+Tab"
 
@@ -285,6 +296,16 @@ toggle = "Space"
 
 [keybindings.startup]
 toggle = "Space"
+
+[keybindings.settings]
+prev_category = "Left"
+next_category = "Right"
+edit = "Enter"
+back = "Esc"
+prev_option = "Left"
+next_option = ["Right", "Space"]
+add = "Insert"
+reset = "Delete"
 ```
 
 字段含义与对照：
@@ -294,6 +315,7 @@ toggle = "Space"
 | `global.quit` | 退出 | `q` |
 | `global.refresh` | 刷新当前页 | `r`、`F5` |
 | `global.reload` | 重载配置 | `R` |
+| `global.settings` | 打开设置页 | `F3` |
 | `global.language` | 切换界面语言 | `L` |
 | `global.record` | 开始/停止系统录制 | `o` |
 | `global.next_tab` / `global.prev_tab` | 下一页 / 上一页 | `Tab` / `Shift+Tab` |
@@ -314,6 +336,12 @@ toggle = "Space"
 | `performance.toggle` | 性能页展开/折叠分类 | `Space`、`Enter` |
 | `services.toggle` | 启动/停止服务 | `Space` |
 | `startup.toggle` | 启用/禁用启动项 | `Space` |
+| `settings.prev_category` / `settings.next_category` | 切换分类 | `Left` / `Right` |
+| `settings.edit` | 开始编辑或捕获按键 | `Enter` |
+| `settings.back` | 返回监控页 | `Esc` |
+| `settings.prev_option` / `settings.next_option` | 切换选项 | `Left` / `Right`、`Space` |
+| `settings.add` | 添加备用按键 | `Insert` |
+| `settings.reset` | 恢复当前动作的默认按键 | `Delete` |
 
 ### 按键字符串写法
 

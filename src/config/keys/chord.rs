@@ -78,10 +78,24 @@ impl Chord {
         let chord = Self::event(KeyEvent::new(code, mods));
         (!chord.emergency()).then_some(chord)
     }
+    pub(super) fn reserved_in_option(self) -> bool {
+        matches!(self.0, KeyCode::Enter | KeyCode::Esc) && self.1.is_empty()
+    }
+
     pub fn emergency(self) -> bool {
         self.1.contains(Mods::CONTROL) && self.0 == KeyCode::Char('c')
     }
+    // Only persist keys the config parser can reproduce exactly.
+    pub fn config_name(self) -> Option<String> {
+        let name = self.format(false);
+        (Self::parse(&name) == Some(self)).then_some(name)
+    }
+
     pub fn label(self) -> String {
+        self.format(true)
+    }
+
+    fn format(self, compact: bool) -> String {
         use KeyCode::*;
         let mut s = String::new();
         for (flag, name) in [
@@ -96,12 +110,14 @@ impl Chord {
         match self.0 {
             Char(' ') => s.push_str("Space"),
             Char(c) => s.push(c),
-            Up => s.push('↑'),
-            Down => s.push('↓'),
-            Left => s.push('←'),
-            Right => s.push('→'),
-            PageUp => s.push_str("PgUp"),
-            PageDown => s.push_str("PgDn"),
+            Insert if compact => s.push_str("Ins"),
+            Delete if compact => s.push_str("Del"),
+            Up if compact => s.push('↑'),
+            Down if compact => s.push('↓'),
+            Left if compact => s.push('←'),
+            Right if compact => s.push('→'),
+            PageUp if compact => s.push_str("PgUp"),
+            PageDown if compact => s.push_str("PgDn"),
             F(n) => s.push_str(&format!("F{n}")),
             code => s.push_str(&format!("{code:?}")),
         }

@@ -207,6 +207,13 @@ fn run_loop(
                 });
                 tr("config.language").to_owned()
             }
+            Effect::Settings => match state.pages.open_settings(path) {
+                Ok(()) => {
+                    notice = None;
+                    continue;
+                }
+                Err(reason) => tr(reason).to_owned(),
+            },
             Effect::Reload => match settings.reload(path) {
                 Err(reason) => {
                     tracing::warn!(reason, "configuration reload rejected");
@@ -227,7 +234,11 @@ fn run_loop(
                     }
                     settings = next;
                     let invalid = settings.invalid.join(", ");
-                    let mut result = vec![tr("config.ok")];
+                    let mut result = vec![tr(if state.pages.settings_open() {
+                        "settings.saved"
+                    } else {
+                        "config.ok"
+                    })];
                     if !settings.invalid.is_empty() {
                         result.extend([tr("config.invalid"), invalid.as_str()])
                     }

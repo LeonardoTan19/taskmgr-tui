@@ -1,0 +1,55 @@
+mod state;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use crate::config::editor::{CaptureMode, Editor};
+use ratatui::widgets::ListState;
+
+struct Category {
+    name: String,
+    // Only editable fields participate in navigation.
+    rows: Vec<(usize, usize)>,
+}
+
+pub(super) struct SettingsPage {
+    editor: Editor,
+    menu: Vec<Category>,
+    category: usize,
+    categories: ListState,
+    row: usize,
+    list: ListState,
+    draft: Option<Draft>,
+    error: Option<String>,
+}
+
+enum Draft {
+    Text(String),
+    Choice(String),
+    Capture(CaptureMode),
+    ConfirmEsc(CaptureMode),
+}
+
+pub(super) enum Outcome {
+    Stay,
+    Close,
+    Saved,
+}
+
+fn label(path: &str, fallback: &str) -> String {
+    crate::_rust_i18n_try_translate(crate::i18n::locale(), format!("settings.fields.{path}"))
+        .map(|s| s.into_owned())
+        .unwrap_or_else(|| crate::common::clean_name(fallback).into_owned())
+}
+
+fn field_label(path: &str) -> String {
+    let Some((section, key)) = path.rsplit_once('.') else {
+        return path.to_owned();
+    };
+    let group = section.strip_prefix("keybindings.").unwrap_or(section);
+    format!(
+        "{} › {}",
+        label(section, if group.is_empty() { "TOML" } else { group }),
+        label(path, key)
+    )
+}

@@ -1,6 +1,11 @@
+pub mod editor;
 pub mod keys;
 use std::{fs, io, path::Path, time::Duration};
 use toml::{Table, Value};
+
+const LANGUAGES: &[&str] = &["auto", "zh-CN", "en-US"];
+const THEMES: &[&str] = &["default", "amber", "violet"];
+const LEVELS: &[&str] = &["off", "error", "warn", "info", "debug", "trace"];
 
 #[derive(Debug)]
 pub struct Settings {
@@ -105,22 +110,19 @@ impl Settings {
             .unwrap()
             .to_owned();
         let level = get("logging", "level", |v| {
-            matches!(
-                v.as_str(),
-                Some("off" | "error" | "warn" | "info" | "debug" | "trace")
-            )
+            v.as_str().is_some_and(|s| LEVELS.contains(&s))
         })
         .as_str()
         .unwrap()
         .to_owned();
         let theme = get("ui", "theme", |v| {
-            matches!(v.as_str(), Some("default" | "amber" | "violet"))
+            v.as_str().is_some_and(|s| THEMES.contains(&s))
         })
         .as_str()
         .unwrap()
         .to_owned();
         let language = get("ui", "language", |v| {
-            matches!(v.as_str(), Some("auto" | "en-US" | "zh-CN"))
+            v.as_str().is_some_and(|s| LANGUAGES.contains(&s))
         })
         .as_str()
         .unwrap()

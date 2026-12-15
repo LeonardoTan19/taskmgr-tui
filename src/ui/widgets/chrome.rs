@@ -64,6 +64,7 @@ pub fn hints(frame: &mut Frame<'_>, area: Rect, actions: &[Hint], navigation: bo
     let mut line = Line::default();
     let common = [
         (B::NextTab.label(), tr("key.tabs")),
+        (B::Settings.label(), tr("settings.title")),
         (B::Up.pair(B::Down), tr("key.select")),
         (B::Refresh.label(), tr("key.refresh")),
         (B::Quit.label(), tr("key.quit")),
@@ -75,7 +76,7 @@ pub fn hints(frame: &mut Frame<'_>, area: Rect, actions: &[Hint], navigation: bo
     let common = if width >= 96 {
         &common[..]
     } else {
-        &common[..5]
+        &common[..6]
     };
     let size =
         |(key, label): &Hint| Span::raw(key.as_str()).width() + Span::raw(*label).width() + 2;

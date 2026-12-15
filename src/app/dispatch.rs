@@ -69,6 +69,7 @@ pub(super) enum Effect {
     Quit,
     Reload,
     Language,
+    Settings,
     Refresh,
     Notice(&'static str),
     Submit(Request),
@@ -87,6 +88,14 @@ impl State {
             Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
             Action::Language => Effect::Language,
+            Action::Settings => Effect::Settings,
+            Action::SettingsKey(key) => {
+                if self.pages.handle_settings(key) {
+                    Effect::Reload
+                } else {
+                    Effect::Redraw
+                }
+            }
             Action::Quit => Effect::Quit,
             Action::Refresh => Effect::Refresh,
             Action::SwitchTab | Action::PreviousTab => {
@@ -224,6 +233,29 @@ mod tests {
     fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
         crate::app::keymap::map(code.into(), state.pending.is_some(), &state.pages)
     }
+    #[test]
+    fn settings_preserve_monitoring_tab_and_capture_navigation() {
+        use crossterm::event::KeyCode::*;
+        let mut state = State::default();
+        state.pages.active = crate::ui::Tab::Services;
+        let path =
+            std::env::temp_dir().join(format!("taskmgr-overlay-{}.toml", std::process::id()));
+        let action = lookup(&state, F(3)).unwrap();
+        assert_eq!(state.dispatch(action, false), Effect::Settings);
+        state.pages.open_settings(Some(&path)).unwrap();
+        for code in [Tab, Enter, Char('q'), Esc] {
+            let action = lookup(&state, code).unwrap();
+            assert_eq!(state.dispatch(action, false), Effect::Redraw);
+            assert!(state.pages.settings_open());
+            assert_eq!(state.pages.active, crate::ui::Tab::Services);
+        }
+        let back = lookup(&state, Esc).unwrap();
+        assert_eq!(state.dispatch(back, false), Effect::Redraw);
+        assert!(!state.pages.settings_open());
+        assert_eq!(state.pages.active, crate::ui::Tab::Services);
+        assert_eq!(lookup(&state, Tab), Some(Action::SwitchTab));
+    }
+
     fn kill(state: &State) -> Action {
         lookup(state, crossterm::event::KeyCode::Char('x')).unwrap()
     }
