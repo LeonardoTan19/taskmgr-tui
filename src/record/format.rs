@@ -244,8 +244,14 @@ mod tests {
         assert_eq!(a["process"], b["process"]);
         let c = sample(3, SampleState::Ready, Some(1));
         assert_eq!(c["process_meta"]["source_t"], 3000);
-        assert!(sample(4, SampleState::Ready, Some(2))["process"].is_null());
-        assert!(sample(5, SampleState::Ready, Some(1))["process"].is_null());
+        assert_eq!(
+            sample(4, SampleState::Ready, Some(2)).get("process"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            sample(5, SampleState::Ready, Some(1)).get("process"),
+            Some(&Value::Null)
+        );
     }
     #[test]
     fn empty_failed_and_pending_domains_and_interval_reload() {
@@ -299,8 +305,12 @@ mod tests {
             header["sampling_intervals_ms"],
             json!({"networks":2000,"process":1000})
         );
-        assert_eq!(a["networks"]["source_t"], b["networks"]["source_t"]);
-        assert!(a["process"].is_object() && b["process"].is_null());
+        let source_t = a["networks"]["source_t"]
+            .as_u64()
+            .expect("first network timestamp");
+        assert_eq!(b["networks"]["source_t"].as_u64(), Some(source_t));
+        assert!(a["process"].is_object());
+        assert_eq!(b.get("process"), Some(&Value::Null));
         assert_eq!(end["dropped"], 0);
     }
 }

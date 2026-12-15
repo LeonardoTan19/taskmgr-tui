@@ -47,8 +47,10 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
     };
     use ratatui::{Terminal, backend::TestBackend, style::Color};
     use std::time::Instant;
-    let mut snapshot = Snapshot::default();
-    let now = Instant::now();
+    fn set_state<T>(domain: &mut crate::collect::DomainView<T>, state: SampleState) {
+        domain.state = state;
+        domain.sampled_instant = Some(Instant::now());
+    }
     let mut pages = Pages::default();
     let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
     for (locale, reason, age) in [
@@ -57,19 +59,16 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
     ] {
         crate::i18n::select(locale);
         for state in [SampleState::Ready, SampleState::Failed(SourceError::Denied)] {
-            snapshot.processes.state = state;
-            snapshot.system.state = state;
-            snapshot.processes.sampled_instant = Some(now);
-            snapshot.system.sampled_instant = Some(now);
-            for domain in [
-                &mut snapshot.services,
-                &mut snapshot.startup,
-                &mut snapshot.sessions,
-            ] {
-                domain.state = state;
-                domain.sampled_instant = Some(now);
-            }
             for tab in Tab::ORDER {
+                // Leave every other domain pending so a wrong source is observable.
+                let mut snapshot = Snapshot::default();
+                match tab {
+                    Tab::Processes => set_state(&mut snapshot.processes, state),
+                    Tab::Performance => set_state(&mut snapshot.system, state),
+                    Tab::Services => set_state(&mut snapshot.services, state),
+                    Tab::Startup => set_state(&mut snapshot.startup, state),
+                    Tab::Sessions => set_state(&mut snapshot.sessions, state),
+                }
                 pages.active = tab;
                 for message in [None, Some("done\nnow")] {
                     let ctx = PageCtx {

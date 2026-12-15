@@ -296,6 +296,24 @@ mod tests {
     }
 
     #[test]
+    fn switching_tabs_preserves_a_noninitial_process_selection() {
+        use crossterm::event::KeyCode::{BackTab, Down, Tab as Next};
+        let mut state = State::default();
+        let snapshot = family(2);
+        draw(&mut state, snapshot.clone(), 80);
+        press(&mut state, Down);
+        let selected_pid = |s: &State| s.pages.processes.selected(&s.displayed).unwrap().key.pid;
+        assert_eq!(selected_pid(&state), 101);
+        press(&mut state, Next);
+        draw(&mut state, snapshot.clone(), 80);
+        assert_eq!(state.pages.active, Tab::Performance);
+        press(&mut state, BackTab);
+        draw(&mut state, snapshot, 80);
+        assert_eq!(state.pages.active, Tab::Processes);
+        assert_eq!(selected_pid(&state), 101);
+    }
+
+    #[test]
     fn confirmation_blocks_tab_switching() {
         let mut state = State::default();
         draw(&mut state, frame(1), 80);

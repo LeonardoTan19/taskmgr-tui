@@ -41,7 +41,11 @@ fn render(page: &mut PerformancePage, s: &Snapshot, width: u16, height: u16) -> 
 fn handles_empty_failed_and_tiny_views() {
     let mut s = Snapshot::default();
     let mut page = PerformancePage::default();
-    assert!(render(&mut page, &s, 100, 24).contains("CPU"));
+    let empty = render(&mut page, &s, 100, 24);
+    assert!(
+        empty.lines().nth(2).unwrap().contains("CPU · 整机  —"),
+        "{empty}"
+    );
     page.handle(PageAction::End);
     s.gpus.state = SampleState::Failed(SourceError::Unsupported);
     assert!(render(&mut page, &s, 100, 24).contains("不支持"));
@@ -84,6 +88,7 @@ fn disk_rates_and_swap_fit_summary() {
     let mut s = Snapshot::default();
     s.system.data = Some(Arc::new(SystemInfo {
         swap_used: 1024,
+        swap_total: 4096,
         ..Default::default()
     }));
     s.disks.data = Some(Arc::new(vec![DiskInfo {
@@ -93,9 +98,21 @@ fn disk_rates_and_swap_fit_summary() {
     }]));
     let mut page = PerformancePage::default();
     page.selected = 1;
-    assert!(render(&mut page, &s, 100, 24).contains("交换区"));
+    let memory = render(&mut page, &s, 100, 24);
+    assert!(
+        memory
+            .lines()
+            .nth(4)
+            .unwrap()
+            .contains("交换区 1.0 KiB / 4.0 KiB"),
+        "{memory}"
+    );
     page.selected = 2;
-    assert!(render(&mut page, &s, 100, 24).contains("2.0 KiB/s"));
+    let disk = render(&mut page, &s, 100, 24);
+    assert!(
+        disk.lines().nth(4).unwrap().contains("读取 2.0 KiB/s"),
+        "{disk}"
+    );
 }
 
 #[test]

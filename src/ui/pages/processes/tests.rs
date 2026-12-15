@@ -69,10 +69,12 @@ fn tracks_instances_across_reorders_but_clears_on_pid_reuse() {
     let first = snapshot(vec![row(2, 1), row(3, 2)]);
     page.on_snapshot(&first);
     page.handle(PageAction::Down);
-    let next = snapshot(vec![row(3, 2), row(2, 1)]);
+    assert_eq!(page.selected(&first).unwrap().key.pid, 3);
+    // PID sorting moves the selected row from the second position to the first.
+    let next = snapshot(vec![row(3, 2), row(4, 3)]);
     page.on_snapshot(&next);
     assert_eq!(page.selected(&next).unwrap().key.pid, 3);
-    let recycled = snapshot(vec![row(3, 4), row(2, 1)]);
+    let recycled = snapshot(vec![row(3, 4), row(4, 3)]);
     page.on_snapshot(&recycled);
     assert!(page.selected(&recycled).is_none());
     page.handle(PageAction::Down);
@@ -128,11 +130,15 @@ fn status_bar_summarizes_the_selected_process() {
     let mut page = ProcessPage::default();
     let mut selected = row(2, 1);
     selected.cpu_percent = Some(12.5);
-    let data = snapshot(vec![selected]);
+    let data = snapshot(vec![row(1, 9), selected]);
+    page.on_snapshot(&data);
+    page.handle(PageAction::Down);
     let text = draw(&mut page, &data, 120, 12, None);
-    for needle in ["进程-2", "PID 2", "CPU 12.5%", "内存 2.0 MiB"] {
-        assert!(text.contains(needle), "missing {needle} in {text}");
-    }
+    let status = text.lines().nth(10).unwrap();
+    assert!(
+        status.contains("进程-2  PID 2  CPU 12.5%  内存 2.0 MiB"),
+        "{status}"
+    );
 }
 
 #[test]

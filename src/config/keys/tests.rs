@@ -23,20 +23,46 @@ fn every_default_alias_resolves_in_its_own_context() {
         .map(|v| v.as_table().unwrap().len())
         .sum();
     assert_eq!(count, REGISTRY.len());
-    for &(binding, path, mask) in REGISTRY {
-        for focus in [
-            Focus::Processes,
-            Focus::Header,
-            Focus::Performance,
-            Focus::Services,
-            Focus::Startup,
-            Focus::Sessions,
-        ] {
-            if focus as u8 & mask == 0 {
-                continue;
-            }
-            for key in &DEFAULTS.0[&binding] {
-                assert_eq!(resolve(*key, focus), Some(binding), "{path} {focus:?}");
+    // Expected scopes must not depend on the registry masks used by resolve().
+    use Binding::*;
+    let focuses = [
+        Focus::Processes,
+        Focus::Header,
+        Focus::Performance,
+        Focus::Services,
+        Focus::Startup,
+        Focus::Sessions,
+    ];
+    for &(binding, path, _) in REGISTRY {
+        let (group, name) = path.split_once('.').unwrap();
+        let value = &config["keybindings"][group][name];
+        let aliases = value
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(value));
+        assert!(!aliases.is_empty(), "{path}");
+        for focus in focuses {
+            let active = match binding {
+                Quit | Refresh | Reload | Language | Record | NextTab | PrevTab | Down | Home
+                | End => true,
+                Up | PageUp | PageDown => focus != Focus::Header,
+                Filter | Clear => focus != Focus::Performance,
+                Header => matches!(focus, Focus::Processes | Focus::Header),
+                RecordProcess | Tree | Descendants | Kill | KillTree | Detail | Fold => {
+                    focus == Focus::Processes
+                }
+                ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
+                Left | Right | Toggle => focus == Focus::Performance,
+                Service => focus == Focus::Services,
+                Startup => focus == Focus::Startup,
+            };
+            for alias in aliases {
+                let key = alias.as_str().unwrap();
+                assert_eq!(
+                    lookup(key, focus) == Some(binding),
+                    active,
+                    "{path} {key} {focus:?}"
+                );
             }
         }
     }
