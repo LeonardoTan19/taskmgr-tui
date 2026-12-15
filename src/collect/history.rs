@@ -13,10 +13,29 @@ impl Project<()> for Vec<Entry> {
     fn project(&self, _: &mut Arc<[String]>) {}
 }
 
+/// Hundredths of a percent. Missing readings must not turn into zeroes.
+#[derive(Clone, Copy, Debug)]
+#[repr(transparent)]
+pub struct Percent(u16);
+
+impl Percent {
+    fn encode(value: Option<f32>) -> Self {
+        Self(
+            value
+                .filter(|v| v.is_finite())
+                .map_or(u16::MAX, |v| (v.clamp(0., 100.) * 100.).round() as u16),
+        )
+    }
+
+    pub fn get(self) -> Option<f64> {
+        (self.0 != u16::MAX).then(|| f64::from(self.0) / 100.)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SystemPoint {
-    pub cpu_percent: Option<f32>,
-    pub cores: Box<[Option<f32>]>,
+    pub cpu_percent: Percent,
+    pub cores: Box<[Percent]>,
     pub memory_used: u64,
     pub swap_used: u64,
 }
@@ -24,8 +43,8 @@ pub struct SystemPoint {
 impl Project<SystemPoint> for SystemInfo {
     fn project(&self, _: &mut Arc<[String]>) -> SystemPoint {
         SystemPoint {
-            cpu_percent: self.cpu_percent,
-            cores: self.cores.as_slice().into(),
+            cpu_percent: Percent::encode(self.cpu_percent),
+            cores: self.cores.iter().copied().map(Percent::encode).collect(),
             memory_used: self.memory_used,
             swap_used: self.swap_used,
         }
@@ -39,7 +58,7 @@ pub struct Devices<V> {
 }
 
 pub type Rates = Devices<[Option<u64>; 2]>;
-pub type Usage = Devices<Option<f32>>;
+pub type Usage = Devices<Percent>;
 
 impl<V> Devices<V> {
     pub fn selected(&self, id: Option<&str>) -> impl Iterator<Item = &V> {
@@ -76,7 +95,7 @@ impl Project<Rates> for Vec<NetworkInfo> {
 }
 impl Project<Usage> for Vec<GpuInfo> {
     fn project(&self, ids: &mut Arc<[String]>) -> Usage {
-        Devices::sample(self, ids, |v| &v.id, |v| v.usage)
+        Devices::sample(self, ids, |v| &v.id, |v| Percent::encode(v.usage))
     }
 }
 
@@ -101,4 +120,30 @@ fn id_table_is_shared_until_device_order_changes() {
     rows.clear();
     assert_eq!(rows.project(&mut ids).selected(None).count(), 0);
     assert_eq!(c.selected(Some("b")).next().unwrap()[0], Some(2));
+}
+
+#[test]
+fn only_history_rounds_and_missing_is_distinct_from_zero() {
+    assert_eq!(std::mem::size_of::<Percent>(), 2);
+    let source = SystemInfo {
+        cpu_percent: Some(12.3456),
+        cores: vec![None, Some(f32::NAN), Some(0.), Some(100.)],
+        ..Default::default()
+    };
+    let point = source.project(&mut Arc::default());
+    assert_eq!(source.cpu_percent, Some(12.3456));
+    assert_eq!(point.cpu_percent.get(), Some(12.35));
+    assert_eq!(
+        point.cores.iter().map(|p| p.get()).collect::<Vec<_>>(),
+        [None, None, Some(0.), Some(100.)]
+    );
+    let gpu = vec![GpuInfo {
+        usage: Some(54.321),
+        ..Default::default()
+    }];
+    assert_eq!(
+        gpu.project(&mut Arc::default()).values[0].get(),
+        Some(54.32)
+    );
+    assert_eq!(gpu[0].usage, Some(54.321));
 }
