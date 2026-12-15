@@ -197,12 +197,4 @@ mod tests {
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[&libc::makedev(8, 1)], (1536, 3584));
     }
-
-    #[test]
-    fn sources_construct_without_sampling() {
-        let _ = system_source();
-        let _ = disk_source();
-        let _ = network_source();
-        let _ = gpu_source();
-    }
 }

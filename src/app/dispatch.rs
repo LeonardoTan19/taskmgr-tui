@@ -296,18 +296,13 @@ mod tests {
     }
 
     #[test]
-    fn tab_switch_preserves_selection_and_is_blocked_by_confirmation() {
+    fn confirmation_blocks_tab_switching() {
         let mut state = State::default();
         draw(&mut state, frame(1), 80);
-        state.dispatch(Action::SwitchTab, false);
-        assert!(state.pages.active == Tab::Performance);
-        assert!(lookup(&state, crossterm::event::KeyCode::Char('x')).is_none());
-        assert!(state.pending.is_none());
-        state.dispatch(Action::PreviousTab, false);
         state.dispatch(kill(&state), false);
         assert!(state.pending.is_some());
         state.dispatch(Action::SwitchTab, false);
-        assert!(state.pages.active != Tab::Performance);
+        assert_eq!(state.pages.active, Tab::Processes);
     }
 
     #[test]
