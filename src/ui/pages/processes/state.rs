@@ -19,6 +19,7 @@ pub enum ProcessAction {
     Right,
     Sort,
     Fold,
+    FoldAll,
     Detail,
     Descendants,
     Clear,
@@ -196,6 +197,21 @@ impl ProcessPage {
                     }
                     if !self.view.collapsed.remove(&id) {
                         self.view.collapsed.insert(id);
+                    }
+                }
+                FoldAll => {
+                    if !self.view.tree || !self.view.filter.query.is_empty() {
+                        return;
+                    }
+                    if self.view.collapsed.is_empty() {
+                        let tree = self.tree.get_or_init(|| ProcessTree::new(&rows));
+                        for (i, children) in tree.children.iter().enumerate() {
+                            if !children.is_empty() {
+                                self.view.collapsed.insert(identity(&rows[i]));
+                            }
+                        }
+                    } else {
+                        self.view.collapsed.clear();
                     }
                 }
                 Detail => {

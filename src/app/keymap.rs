@@ -89,6 +89,7 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         KillTree => Action::Navigate(Processes(ProcessAction::KillTree)),
         Detail => Action::Navigate(Processes(ProcessAction::Detail)),
         Fold => Action::Navigate(Processes(ProcessAction::Fold)),
+        FoldAll => Action::Navigate(Processes(ProcessAction::FoldAll)),
         ColumnLeft => Action::Navigate(Processes(ProcessAction::Left)),
         ColumnRight => Action::Navigate(Processes(ProcessAction::Right)),
         Sort => Action::Navigate(Processes(ProcessAction::Sort)),
@@ -120,6 +121,30 @@ mod tests {
         let mut emergency = key('c');
         emergency.modifiers = KeyModifiers::CONTROL;
         assert_eq!(map(emergency, true), Some(Action::Quit));
+    }
+
+    #[test]
+    fn ctrl_arrows_page_lists_on_press_and_repeat() {
+        for (code, action) in [
+            (KeyCode::Up, PageAction::PageUp),
+            (KeyCode::Down, PageAction::PageDown),
+        ] {
+            for kind in [KeyEventKind::Press, KeyEventKind::Repeat] {
+                let key = KeyEvent::new_with_kind(code, KeyModifiers::CONTROL, kind);
+                assert_eq!(map(key, false), Some(Action::Navigate(action)));
+            }
+        }
+    }
+
+    #[test]
+    fn ctrl_space_toggles_all_folds() {
+        let key = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL);
+        assert_eq!(
+            map(key, false),
+            Some(Action::Navigate(PageAction::Processes(
+                ProcessAction::FoldAll
+            )))
+        );
     }
 
     #[test]

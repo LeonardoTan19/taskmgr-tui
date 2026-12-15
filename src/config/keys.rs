@@ -53,6 +53,7 @@ registry! {
     KillTree => "processes.kill_tree", ROWS;
     Detail => "processes.detail", ROWS;
     Fold => "processes.fold", ROWS;
+    FoldAll => "processes.fold_all", ROWS;
     ColumnLeft => "processes.left", HEADER;
     ColumnRight => "processes.right", HEADER;
     Sort => "processes.sort", HEADER;

@@ -48,7 +48,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 Up | PageUp | PageDown => focus != Focus::Header,
                 Filter | Clear => focus != Focus::Performance,
                 Header => matches!(focus, Focus::Processes | Focus::Header),
-                RecordProcess | Tree | Descendants | Kill | KillTree | Detail | Fold => {
+                RecordProcess | Tree | Descendants | Kill | KillTree | Detail | Fold | FoldAll => {
                     focus == Focus::Processes
                 }
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
@@ -66,6 +66,22 @@ fn every_default_alias_resolves_in_its_own_context() {
             }
         }
     }
+}
+
+#[test]
+fn ctrl_arrows_page_every_list() {
+    for focus in [
+        Focus::Processes,
+        Focus::Performance,
+        Focus::Services,
+        Focus::Startup,
+        Focus::Sessions,
+    ] {
+        assert_eq!(lookup("Ctrl+Up", focus), Some(Binding::PageUp));
+        assert_eq!(lookup("Ctrl+Down", focus), Some(Binding::PageDown));
+    }
+    assert_eq!(lookup("Ctrl+Up", Focus::Header), None);
+    assert_eq!(lookup("Ctrl+Down", Focus::Header), None);
 }
 
 #[test]

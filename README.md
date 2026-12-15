@@ -17,7 +17,7 @@
     <a href="https://github.com/LeonardoTan19/taskmgr-tui"><strong>浏览仓库 »</strong></a>
     <br />
     <br />
-    <a href="docs/ARCHITECTURE.md">架构文档</a> · <a href="CHANGELOG.md">更新记录</a>
+    <a href="docs/ARCHITECTURE.md">架构文档</a> · <a href="docs/KEYBINDINGS.md">按键手册</a> · <a href="CHANGELOG.md">更新记录</a>
   </p>
 </div>
 
@@ -44,7 +44,6 @@
         <li><a href="#配置">配置</a></li>
       </ul>
     </li>
-    <li><a href="#目录结构">目录结构</a></li>
     <li><a href="#许可证">许可证</a></li>
   </ol>
 </details>
@@ -141,20 +140,7 @@ taskmgr-tui --config config.toml  # 指定配置文件
 
 ### 键盘操作
 
-| 按键 | 操作 |
-|---|---|
-| `Tab` / `Shift+Tab` | 切换到下一页或上一页 |
-| `↑` / `↓` 或 `k` / `j` | 移动选中行 |
-| `f`、`Enter`、`Esc` | 输入过滤词、应用、取消或清除过滤 |
-| `s` → `←` / `→` → `Space` | 聚焦进程表头，选择排序列，排序或反转顺序 |
-| `t`、`Space`、`Enter` | 切换进程树、折叠或展开分支、查看进程详情 |
-| `x` / `X` | 结束选中进程或整个进程树 |
-| `Space` | 在服务页启停服务，在启动项页启用或禁用启动项 |
-| `r` / `F5` | 刷新当前页 |
-| `R`、`L` | 重载配置、切换中英文 |
-| `q` / `Ctrl+C` | 退出，弹窗内也可用 `Ctrl+C` |
-
-结束进程可能导致未保存的工作丢失。确认框中按 `y` 执行，按 `n` 或 `Esc` 取消。
+各页面按键功能与 `[keybindings]` 配置方式详见[按键手册](docs/KEYBINDINGS.md)。
 
 ### 性能录制
 
@@ -194,37 +180,6 @@ filter = "/"
 启动时配置文件损坏或安全项无效会进入只读模式，重载失败则保留原配置。`--readonly` 始终优先。
 
 更多选项见[默认配置与快捷键](src/config/default.toml)和[配置说明](docs/ARCHITECTURE.md#9-配置)。
-
-<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
-
-## 目录结构
-
-```text
-taskmgr-tui/
-├── Cargo.toml
-├── README.md
-├── docs/
-├── src/
-│   ├── main.rs        # 入口：初始化与模式选择
-│   ├── cli.rs         # 命令行参数
-│   ├── app/           # 全局状态、主循环、页签注册、键位、动作分发
-│   ├── config/        # 配置加载与默认值
-│   ├── core/          # 领域模型、进程树算法、全局动作，无 IO
-│   ├── sources/       # 数据源：sysinfo 适配与平台原生实现
-│   ├── collect/       # 分域采样、快照、历史
-│   ├── commands/      # 写命令队列、执行器、只读策略与结果
-│   ├── record/        # 性能录制（JSONL）与 headless 入口
-│   ├── ui/            # 布局、组件、各页签绘制
-│   ├── events/        # 输入、定时、命令结果合并
-│   ├── terminal/      # raw mode、备用屏幕、恢复、panic hook
-│   ├── i18n.rs        # 语言选择与运行时切换
-│   ├── logging.rs     # 文件日志与级别重载
-│   ├── locales/       # 翻译资源
-│   └── common/        # 单位、格式化、时间、错误
-└── tests/
-```
-
-各模块的职责见[架构文档](docs/ARCHITECTURE.md)。
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 

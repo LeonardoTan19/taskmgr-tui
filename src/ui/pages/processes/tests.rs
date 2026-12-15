@@ -196,6 +196,33 @@ fn sibling_sort_filter_detail_and_reused_fold() {
 }
 
 #[test]
+fn fold_all_toggles_every_branch_in_tree_view() {
+    use super::ProcessAction::*;
+    let mut page = ProcessPage::default();
+    let mut child = row(20, 2);
+    child.parent = Some(10);
+    let mut leaf = row(40, 4);
+    leaf.parent = Some(20);
+    let data = snapshot(vec![row(10, 1), child, leaf]);
+    draw(&mut page, &data, 80, 12, None);
+    page.handle(PageAction::Processes(Tree));
+    assert_eq!(page.visible.len(), 3);
+    page.handle(PageAction::Processes(FoldAll));
+    assert_eq!(page.visible.len(), 1);
+    page.handle(PageAction::Processes(FoldAll));
+    assert_eq!(page.visible.len(), 3);
+    // Expanding one parent shows its direct children only while deeper branches stay folded.
+    page.handle(PageAction::Processes(FoldAll));
+    assert_eq!(page.visible.len(), 1);
+    page.handle(PageAction::Processes(Fold));
+    assert_eq!(page.visible.len(), 2);
+    // Flat lists have no branches to fold.
+    page.handle(PageAction::Processes(Tree));
+    page.handle(PageAction::Processes(FoldAll));
+    assert_eq!(page.visible.len(), 3);
+}
+
+#[test]
 fn header_focus_sort_direction_and_visible_columns() {
     use super::ProcessAction::{Right, Sort};
     let mut a = row(2, 1);
