@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.5...v0.1.6) - 2026-12-15
+
+### Other
+
+- 在进程行与用户缓存间共享用户名和 UID 字符串
+- 精简进程行并仅为录制目标采集扩展指标
+- 以百分之一为单位压缩 CPU 和 GPU 历史使用率
+- 分离性能历史和实时快照，按设备顺序共享 ID 表
+- 精简 README，恢复按键速查表和简明配置示例
+- 后台采样间隔加倍，按需构建进程树并增量更新性能历史
+
 ## [0.1.5](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.4...v0.1.5) - 2026-12-15
 
 ### Added
