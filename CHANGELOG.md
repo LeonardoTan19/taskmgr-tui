@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.6...v0.1.7) - 2026-12-15
+
+### Added
+
+- 完善列表翻页与进程树折叠快捷键并新增按键手册
+- 性能页内存图表纵轴按内存容量固定上限
+
+### Other
+
+- 修复内存图表代码格式
+- 移除旧版平铺按键配置兼容
+
 ## [0.1.6](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.5...v0.1.6) - 2026-12-15
 
 ### Other
