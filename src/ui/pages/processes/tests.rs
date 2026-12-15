@@ -329,3 +329,18 @@ fn flat_view_builds_tree_only_for_subtree_actions_and_invalidates_on_change() {
     assert!(page.has_tree());
     assert_eq!(page.targets(&snapshot, true).unwrap().len(), 1);
 }
+
+#[test]
+fn filters_case_insensitive_names_and_partial_pids() {
+    let mut rows = [row(1234, 1), row(5678, 2)];
+    rows[0].name = "TaskWorker".into();
+    rows[1].name = "进程-Éditeur".into();
+    let mut view = super::tree::View::default();
+    let tree = std::cell::OnceCell::new();
+    for (query, index) in [("kWorK", 0), ("程-éD", 1), ("234", 0)] {
+        view.filter.query = query.into();
+        let visible = view.flatten(&rows, &tree);
+        assert_eq!(visible.len(), 1, "{query}");
+        assert_eq!(visible[0].index, index, "{query}");
+    }
+}

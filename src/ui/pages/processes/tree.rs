@@ -64,17 +64,22 @@ impl View {
         tree: &std::cell::OnceCell<ProcessTree>,
     ) -> Vec<Visible> {
         let filter = self.filter.query.to_lowercase();
-        let matches: Vec<_> = rows
-            .iter()
-            .map(|r| {
-                filter.is_empty()
-                    || r.name.to_lowercase().contains(&filter)
-                    || r.key.pid.to_string().contains(&filter)
-                    || r.user
-                        .as_ref()
-                        .is_some_and(|user| user.to_lowercase().contains(&filter))
-            })
-            .collect();
+        let numeric = filter.bytes().all(|b| b.is_ascii_digit());
+        let contains = |text: &str| {
+            if text.is_ascii() {
+                text.as_bytes()
+                    .windows(filter.len())
+                    .any(|part| part.eq_ignore_ascii_case(filter.as_bytes()))
+            } else {
+                text.to_lowercase().contains(&filter)
+            }
+        };
+        let matches_row = |r: &ProcessRow| {
+            filter.is_empty()
+                || contains(&r.name)
+                || (numeric && r.key.pid.to_string().contains(&filter))
+                || r.user.as_deref().is_some_and(contains)
+        };
         let compare = |&i: &usize, &j: &usize| {
             let (a, b) = (&rows[i], &rows[j]);
             if self.sort == Sort::Cpu && a.cpu_percent.is_some() != b.cpu_percent.is_some() {
@@ -101,7 +106,7 @@ impl View {
             .then_with(|| a.key.pid.cmp(&b.key.pid))
         };
         if !self.tree {
-            let mut indices: Vec<_> = (0..rows.len()).filter(|&i| matches[i]).collect();
+            let mut indices: Vec<_> = (0..rows.len()).filter(|&i| matches_row(&rows[i])).collect();
             indices.sort_unstable_by(compare);
             return indices
                 .into_iter()
@@ -114,6 +119,7 @@ impl View {
                 .collect();
         }
         let tree = tree.get_or_init(|| ProcessTree::new(rows));
+        let matches: Vec<_> = rows.iter().map(matches_row).collect();
         let mut keep = matches.clone();
         if !filter.is_empty() {
             for &root in &tree.roots {

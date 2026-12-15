@@ -135,12 +135,7 @@ impl Store {
 
     /// Update only changed domains under one read lock. The UI clears the
     /// frame when switching tabs or changing the requested history window.
-    pub(super) fn update_frame(
-        &self,
-        frame: &mut Snapshot,
-        domain: Domain,
-        window: Duration,
-    ) -> bool {
+    pub fn update_frame(&self, frame: &mut Snapshot, domain: Domain, window: Duration) -> bool {
         fn sync<T, H>(
             source: &DomainView<T, H>,
             dest: &mut DomainView<T, H>,
@@ -158,13 +153,17 @@ impl Store {
                     .partition_point(|(time, _)| since.is_some_and(|t| *time < t));
                 // Both queues are chronological. Keep the overlap even when
                 // the producer has evicted points or the UI missed samples.
-                if let Some((first, _)) = source.history.get(start) {
-                    while dest.history.front().is_some_and(|(t, _)| t < first) {
+                if let Some((_, first)) = source.history.get(start) {
+                    // A clock tick may cover multiple publications. Each point
+                    // has a unique Arc and only the front can be evicted.
+                    while dest
+                        .history
+                        .front()
+                        .is_some_and(|(_, p)| !Arc::ptr_eq(p, first))
+                    {
                         dest.history.pop_front();
                     }
-                    let next = dest.history.back().map_or(start, |(last, _)| {
-                        source.history.partition_point(|(t, _)| t <= last)
-                    });
+                    let next = start + dest.history.len();
                     dest.history.extend(source.history.range(next..).cloned());
                 } else {
                     dest.history.clear();
@@ -212,7 +211,7 @@ impl Store {
         update(domain(&mut frame))
     }
 
-    pub(super) fn publish_domain<T: Project<H>, H>(
+    pub fn publish_domain<T: Project<H>, H>(
         &self,
         domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
         result: Result<T, SourceError>,
@@ -367,5 +366,40 @@ mod tests {
                 .collect::<Vec<_>>(),
             [6, 7, 8]
         );
+    }
+
+    #[test]
+    fn same_timestamp_preserves_distinct_samples_across_eviction() {
+        let store = Store::default();
+        let mut frame = Snapshot::default();
+        let time = Instant::now();
+        for n in 1..=4 {
+            store.publish_domain(
+                |s| &mut s.system,
+                Ok(SystemInfo {
+                    memory_used: n,
+                    ..Default::default()
+                }),
+                2,
+                &mut Arc::default(),
+            );
+            store.update(
+                |s| &mut s.system,
+                |v| {
+                    v.sampled_instant = Some(time);
+                    v.history.back_mut().unwrap().0 = time;
+                },
+            );
+            assert!(store.update_frame(&mut frame, Domain::Performance, Duration::from_secs(60)));
+            assert_eq!(
+                frame
+                    .system
+                    .history
+                    .iter()
+                    .map(|(_, p)| p.memory_used)
+                    .collect::<Vec<_>>(),
+                (n.saturating_sub(1).max(1)..=n).collect::<Vec<_>>()
+            );
+        }
     }
 }

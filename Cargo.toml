@@ -9,6 +9,13 @@ repository = "https://github.com/LeonardoTan19/taskmgr-tui"
 readme = "README.md"
 publish = false
 
+[lib]
+bench = false
+
+[[bin]]
+name = "taskmgr-tui"
+bench = false
+
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 color-eyre = "0.6.5"
@@ -31,3 +38,18 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 signal-hook = "0.3"
+
+[dev-dependencies]
+criterion = { version = "0.8.2", features = ["html_reports"] }
+
+[[bench]]
+name = "processes"
+harness = false
+
+[[bench]]
+name = "performance"
+harness = false
+
+[[bench]]
+name = "store"
+harness = false

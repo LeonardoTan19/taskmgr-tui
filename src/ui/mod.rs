@@ -3,8 +3,8 @@ mod pages;
 pub use pages::{
     Pages, Tab,
     page::{Dialog, FilterAction, Page, PageAction, PageCtx, PageIntent},
-    performance::PerformanceAction,
-    processes::ProcessAction,
+    performance::{PerformanceAction, chart_points},
+    processes::{ProcessAction, ProcessSort, ProcessView},
 };
 mod layout;
 mod text;

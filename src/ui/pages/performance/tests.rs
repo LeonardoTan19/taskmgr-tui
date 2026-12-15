@@ -92,6 +92,33 @@ fn selected_series_uses_real_times_and_omits_missing_values() {
     assert_eq!(metric(&s, &page.rows[1]).series[0].values.len(), 2);
 }
 #[test]
+fn memory_chart_scales_to_capacity_for_combined_and_individual_views() {
+    let mut s = Snapshot::default();
+    s.system.data = Some(Arc::new(SystemInfo {
+        memory_total: 4096,
+        swap_total: 8192,
+        ..Default::default()
+    }));
+    let mut page = PerformancePage::default();
+    page.selected = 1;
+    page.update(&s);
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    for (row, top) in [(1, "8.0 KiB"), (2, "4.0 KiB"), (3, "8.0 KiB")] {
+        page.selected = row;
+        let screen = render(&mut page, &s, 100, 24);
+        // Skip the summary, which also displays total capacity.
+        assert!(
+            screen
+                .lines()
+                .skip_while(|line| !line.contains("●"))
+                .nth(1)
+                .is_some_and(|line| line.contains(top)),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
 fn disk_rates_and_swap_fit_summary() {
     let mut s = Snapshot::default();
     s.system.data = Some(Arc::new(SystemInfo {
@@ -199,12 +226,21 @@ fn device_selection_follows_id_and_falls_back_to_group_on_removal() {
     page.handle(PageAction::Performance(PerformanceAction::Toggle));
     page.update(&s);
     page.handle(PageAction::Down);
-    s.disks.data = Some(Arc::new(vec![disk("b", 22), disk("a", 11)]));
+    let reordered = Arc::new(vec![disk("b", 33), disk("a", 44)]);
+    s.disks.history.push_back((
+        Instant::now(),
+        Arc::new(reordered.project(&mut Arc::default())),
+    ));
+    s.disks.data = Some(reordered);
     page.update(&s);
     assert_eq!(page.selected, 4);
     assert_eq!(
-        metric(&s, &page.rows[page.selected]).series[0].values[0].1,
-        11.
+        metric(&s, &page.rows[page.selected]).series[0]
+            .values
+            .iter()
+            .map(|(_, value)| *value)
+            .collect::<Vec<_>>(),
+        [44., 11.]
     );
     s.disks.data = Some(Arc::new(vec![disk("b", 22)]));
     page.update(&s);

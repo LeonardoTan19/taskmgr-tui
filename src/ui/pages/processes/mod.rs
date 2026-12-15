@@ -1,6 +1,7 @@
 mod state;
 mod tree;
 mod view;
+pub use tree::{Sort as ProcessSort, View as ProcessView};
 
 pub use state::{ProcessAction, ProcessPage};
 

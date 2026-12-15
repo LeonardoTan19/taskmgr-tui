@@ -68,15 +68,25 @@ fn series<T, H>(
     Series {
         name,
         color,
-        values: d
-            .history
-            .iter()
-            .rev()
-            .take_while(|(t, _)| window.now.saturating_duration_since(*t) <= window.span)
-            .filter_map(|(t, v)| value(v).filter(|x| x.is_finite()).map(|v| (*t, v)))
-            .collect(),
+        values: chart_points(d, window.now, window.span, value),
     }
 }
+
+/// Extract visible samples newest first, skipping missing and non-finite readings.
+pub fn chart_points<T, H>(
+    d: &DomainView<T, H>,
+    now: Instant,
+    span: Duration,
+    value: impl Fn(&H) -> Option<f64>,
+) -> Vec<(Instant, f64)> {
+    d.history
+        .iter()
+        .rev()
+        .take_while(|(t, _)| now.saturating_duration_since(*t) <= span)
+        .filter_map(|(t, v)| value(v).filter(|x| x.is_finite()).map(|v| (*t, v)))
+        .collect()
+}
+
 fn pct(v: Option<f32>) -> String {
     v.filter(|x| x.is_finite())
         .map(|v| format!("{v:.1}%"))
