@@ -1,5 +1,5 @@
-use super::{ProcessSource, can_target, native};
-use crate::core::{ProcessKey, ProcessRow, ProcessTarget, SourceError};
+use super::{ProcessDemand, ProcessSource, can_target, native};
+use crate::core::{ProcessKey, ProcessMetrics, ProcessRow, SourceError};
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -9,14 +9,14 @@ use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessStatus, ProcessesToUpda
 #[derive(Default)]
 pub(super) struct Sampler {
     system: Option<System>,
-    last: Option<Instant>,
+    details: Option<Details>,
     users: HashMap<sysinfo::Uid, String>,
     users_updated: Option<Instant>,
     previous: HashSet<(ProcessKey, Option<u64>)>,
 }
 
 impl ProcessSource for Sampler {
-    fn sample(&mut self) -> Result<Vec<ProcessRow>, SourceError> {
+    fn sample(&mut self, demand: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError> {
         // Retry initialization after transient failures on the sampling thread.
         if self.system.is_none() {
             let mut system = System::new().map_err(|_| SourceError::Unavailable)?;
@@ -38,25 +38,24 @@ impl ProcessSource for Sampler {
             self.users_updated = Some(Instant::now());
         }
         let identities = native::Identities::before_refresh();
-        let count = system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing()
-                .without_tasks()
-                .with_cpu()
-                .with_memory()
-                .with_user(sysinfo::UpdateKind::Always)
-                .with_exe(sysinfo::UpdateKind::Always)
-                .with_disk_usage(),
-        );
+        let mut refresh = ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_cpu()
+            .with_memory()
+            .with_user(sysinfo::UpdateKind::Always);
+        if matches!(demand, ProcessDemand::Discover) {
+            refresh = refresh.with_exe(sysinfo::UpdateKind::Always);
+        }
+        let count = system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
         // A successful local enumeration must include at least this process.
         if count == 0 || system.processes().is_empty() {
             self.previous.clear();
+            self.details = None;
             return Err(SourceError::Unavailable);
         }
 
-        let now = Instant::now();
-        let elapsed = self.last.replace(now).map(|t| now.duration_since(t));
+        // Keep targeted I/O refreshes separate from the full list's CPU baseline.
+        let mut previous_details = self.details.take();
         let mut seen = HashSet::with_capacity(count);
         let mut rows = Vec::with_capacity(count);
         for p in system.processes().values() {
@@ -70,20 +69,35 @@ impl ProcessSource for Sampler {
             } else {
                 identities.instance(key)
             };
-            let target = instance
-                .filter(|_| can_target(key.pid))
-                .map(|instance| ProcessTarget { key, instance });
             let identity = (key, instance);
-            let rate = |bytes: u64| -> Option<u64> {
-                if instance.is_none() || !self.previous.contains(&identity) {
-                    return None;
+            let metrics = match demand {
+                ProcessDemand::Discover => Some(Box::new(ProcessMetrics {
+                    exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
+                    virtual_memory: p.virtual_memory(),
+                    ..Default::default()
+                })),
+                ProcessDemand::Details {
+                    pid,
+                    instance: expected,
+                } if key.pid == pid
+                    && instance.is_some()
+                    && expected.is_none_or(|id| Some(id) == instance) =>
+                {
+                    self.details = previous_details
+                        .take()
+                        .filter(|d| d.pid == pid)
+                        .or_else(|| Details::new(pid));
+                    let extra = self
+                        .details
+                        .as_mut()
+                        .and_then(|d| d.refresh(instance, &identities));
+                    Some(Box::new(ProcessMetrics {
+                        virtual_memory: p.virtual_memory(),
+                        ..extra.unwrap_or_default()
+                    }))
                 }
-                (u128::from(bytes) * 1_000_000_000)
-                    .checked_div(elapsed?.as_nanos())?
-                    .try_into()
-                    .ok()
+                _ => None,
             };
-            let io = p.disk_usage();
             let cpu = p.cpu_usage();
             let cpu_percent =
                 (self.previous.contains(&identity) && !system.cpus().is_empty() && cpu.is_finite())
@@ -94,7 +108,9 @@ impl ProcessSource for Sampler {
             rows.push(ProcessRow {
                 parent: p.parent().map(|pid| pid.as_u32()),
                 key,
-                target,
+                instance,
+                exited,
+                can_terminate: can_target(key.pid),
                 name,
                 user: p.effective_user_id().or_else(|| p.user_id()).map(|id| {
                     self.users
@@ -103,20 +119,81 @@ impl ProcessSource for Sampler {
                         .unwrap_or_else(|| id.to_string())
                 }),
                 cpu_percent,
-                metrics: crate::core::ProcessMetrics {
-                    instance,
-                    exited,
-                    exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
-                    virtual_memory: p.virtual_memory(),
-                    read_bps: rate(io.read_bytes),
-                    write_bps: rate(io.written_bytes),
-                },
+                metrics,
                 memory_bytes: p.memory(),
             });
             seen.insert(identity);
         }
+        // The one-off name search cached every executable in sysinfo.
+        // Don't retain those paths for the lifetime of a headless session.
+        if matches!(demand, ProcessDemand::Discover) {
+            self.system = None;
+            seen.clear();
+        }
         self.previous = seen;
         rows.sort_unstable_by_key(|row| row.key.pid);
         Ok(rows)
+    }
+}
+
+struct Details {
+    pid: u32,
+    system: System,
+    last: Option<(u64, Instant)>,
+}
+
+impl Details {
+    fn new(pid: u32) -> Option<Self> {
+        Some(Self {
+            pid,
+            system: System::new().ok()?,
+            last: None,
+        })
+    }
+
+    fn refresh(
+        &mut self,
+        expected: Option<u64>,
+        identities: &native::Identities,
+    ) -> Option<ProcessMetrics> {
+        let previous = self.last.take();
+        let pid = sysinfo::Pid::from_u32(self.pid);
+        let count = self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing()
+                .without_tasks()
+                .with_exe(sysinfo::UpdateKind::Always)
+                .with_disk_usage(),
+        );
+        if count == 0 {
+            return None;
+        }
+        let p = self.system.process(pid)?;
+        let instance = identities.instance(ProcessKey {
+            pid: self.pid,
+            start_time: p.start_time(),
+        })?;
+        if expected != Some(instance) {
+            return None;
+        }
+        let now = Instant::now();
+        self.last = Some((instance, now));
+        let elapsed = previous
+            .filter(|(id, _)| *id == instance)
+            .map(|(_, t)| now.duration_since(t));
+        let rate = |bytes: u64| -> Option<u64> {
+            (u128::from(bytes) * 1_000_000_000)
+                .checked_div(elapsed?.as_nanos())?
+                .try_into()
+                .ok()
+        };
+        let io = p.disk_usage();
+        Some(ProcessMetrics {
+            exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
+            read_bps: rate(io.read_bytes),
+            write_bps: rate(io.written_bytes),
+            ..Default::default()
+        })
     }
 }

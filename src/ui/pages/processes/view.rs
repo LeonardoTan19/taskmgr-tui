@@ -113,7 +113,7 @@ impl ProcessPage {
                         .map_or_else(|| "—".into(), |v| format!("{v:.2}%"))
                 )),
             ];
-            if ctx.readonly || r.target.is_none() {
+            if ctx.readonly || r.target().is_none() {
                 lines[2].push_span(
                     Span::from(format!("  {}", tr("process.view"))).fg(palette().secondary),
                 );

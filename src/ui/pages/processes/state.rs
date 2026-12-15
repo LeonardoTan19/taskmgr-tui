@@ -9,7 +9,7 @@ use crate::{
     ui::PageAction,
 };
 
-pub(super) type Identity = (ProcessKey, Option<ProcessTarget>);
+pub(super) type Identity = (ProcessKey, Option<u64>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessAction {
@@ -35,7 +35,7 @@ pub struct ProcessPage {
     pub(super) detail: bool,
     tree: OnceCell<ProcessTree>,
     rows: Option<Weak<Vec<ProcessRow>>>,
-    selection: Option<(ProcessKey, Option<ProcessTarget>)>,
+    selection: Option<Identity>,
     cursor: usize,
     offset: usize,
     height: usize,
@@ -43,7 +43,7 @@ pub struct ProcessPage {
 }
 
 pub(super) fn identity(row: &ProcessRow) -> Identity {
-    (row.key, row.target)
+    (row.key, row.instance)
 }
 
 impl ProcessPage {
@@ -97,7 +97,7 @@ impl ProcessPage {
     pub fn targets(&self, snapshot: &Snapshot, tree: bool) -> Option<Vec<ProcessTarget>> {
         let root = self.selected(snapshot)?;
         if !tree {
-            return Some(vec![root.target?]);
+            return Some(vec![root.target()?]);
         }
         let rows = snapshot.processes.data.as_ref()?;
         // Reverse preorder puts descendants before their parents.
@@ -106,7 +106,7 @@ impl ProcessPage {
             .subtree(self.visible[self.cursor].index)
             .into_iter()
             .rev()
-            .map(|i| rows[i].target)
+            .map(|i| rows[i].target())
             .collect()
     }
 

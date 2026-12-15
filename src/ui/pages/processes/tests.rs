@@ -5,7 +5,7 @@ use ratatui::{Terminal, backend::TestBackend};
 use super::ProcessPage;
 use crate::{
     collect::{SampleState, Snapshot},
-    core::{ProcessKey, ProcessRow, ProcessTarget, SourceError},
+    core::{ProcessKey, ProcessRow, SourceError},
     ui::{Page, PageAction, PageCtx},
 };
 
@@ -18,7 +18,9 @@ fn row(pid: u32, instance: u64) -> ProcessRow {
         user: None,
         parent: None,
         key,
-        target: Some(ProcessTarget { key, instance }),
+        can_terminate: true,
+        instance: Some(instance),
+        exited: false,
         name: format!("进程-{pid}"),
         metrics: Default::default(),
         memory_bytes: 1024 * 1024 * 2,
@@ -79,7 +81,7 @@ fn tracks_instances_across_reorders_but_clears_on_pid_reuse() {
     assert!(page.selected(&recycled).is_none());
     page.handle(PageAction::Down);
     assert_eq!(
-        page.selected(&recycled).unwrap().target.unwrap().instance,
+        page.selected(&recycled).unwrap().target().unwrap().instance,
         4
     );
 }

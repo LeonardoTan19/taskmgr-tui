@@ -67,18 +67,18 @@ impl Options {
         let row = rows
             .iter()
             .filter(|r| {
-                !r.metrics.exited
+                !r.exited
                     && (self.process == Some(r.key.pid)
                         || self.process_name.as_ref().is_some_and(|n| {
                             &r.name == n
                                 || r.metrics
-                                    .exe
                                     .as_ref()
+                                    .and_then(|m| m.exe.as_ref())
                                     .and_then(|p| Path::new(p).file_name())
                                     .is_some_and(|f| f == n.as_str())
                         }))
             })
-            .max_by_key(|r| (r.key.start_time, r.metrics.instance))
+            .max_by_key(|r| (r.key.start_time, r.instance))
             .ok_or_else(|| io::Error::other("Process not found"))?;
         Target::bind(row).ok_or_else(|| io::Error::other("Cannot verify process instance"))
     }
@@ -105,7 +105,7 @@ pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
     }
     let process = options.process.is_some() || options.process_name.is_some();
     let (tx, rx) = mpsc::sync_channel(1);
-    let sampler = Sampler::headless(intervals, process.then_some(tx))?;
+    let sampler = Sampler::headless(intervals, process.then_some(tx), options.process)?;
     let result = (|| {
         let target = if process {
             let view = loop {
@@ -126,7 +126,7 @@ pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
             None
         };
         let mut rec = Recorder::start(
-            sampler.store(),
+            &sampler,
             settings,
             target,
             options.output,
@@ -166,15 +166,16 @@ fn newest_exact_match_by_executable_or_name_must_be_verifiable() {
         },
         user: None,
         parent: None,
-        target: None,
+        can_terminate: false,
+        exited: false,
         name: name.into(),
         cpu_percent: None,
         memory_bytes: 0,
-        metrics: ProcessMetrics {
-            instance: Some(pid.into()),
+        instance: Some(pid.into()),
+        metrics: Some(Box::new(ProcessMetrics {
             exe: Some(exe.into()),
             ..Default::default()
-        },
+        })),
     };
     let mut rows = [
         row(1, "game", "other"),
@@ -184,6 +185,6 @@ fn newest_exact_match_by_executable_or_name_must_be_verifiable() {
     let target = options.select(&rows).unwrap();
     let session = super::format::Session::new(&Default::default(), Some(target));
     assert_eq!(session.header(Duration::from_secs(1))["target"]["pid"], 2);
-    rows[1].metrics.instance = None;
+    rows[1].instance = None;
     assert!(options.select(&rows).is_err());
 }

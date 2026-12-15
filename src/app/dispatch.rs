@@ -240,7 +240,9 @@ mod tests {
             cpu_percent: None,
             metrics: Default::default(),
             memory_bytes: 1,
-            target: Some(ProcessTarget { key, instance }),
+            can_terminate: true,
+            instance: Some(instance),
+            exited: false,
         };
         Snapshot {
             processes: crate::collect::DomainView {
@@ -280,7 +282,7 @@ mod tests {
             .processes
             .selected(&state.displayed)
             .unwrap()
-            .target
+            .target()
             .unwrap();
         let next = frame(2);
         assert_eq!(state.dispatch(kill(&state), false), Effect::Redraw);
@@ -349,7 +351,6 @@ mod tests {
             let mut child = rows[0].clone();
             child.key.pid += i;
             child.parent = Some(100);
-            child.target.as_mut().unwrap().key = child.key;
             rows.push(child)
         }
         snapshot
@@ -372,7 +373,7 @@ mod tests {
             .unwrap()
             .iter()
             .rev()
-            .map(|r| r.target.unwrap())
+            .map(|r| r.target().unwrap())
             .collect();
         draw(&mut state, original.clone(), 80);
         for key in ['t', ' '] {
@@ -390,7 +391,8 @@ mod tests {
             Effect::Submit(Request::Processes(expected))
         );
         let mut protected = family(1);
-        std::sync::Arc::make_mut(protected.processes.data.as_mut().unwrap())[1].target = None;
+        std::sync::Arc::make_mut(protected.processes.data.as_mut().unwrap())[1].can_terminate =
+            false;
         draw(&mut state, protected, 80);
         assert!(matches!(press(&mut state, Char('X')), Effect::Notice(_)));
         assert!(state.pending.is_none());
@@ -604,7 +606,8 @@ mod tests {
         ));
         assert!(state.pending.is_none());
         let mut protected = frame(1);
-        std::sync::Arc::make_mut(protected.processes.data.as_mut().unwrap())[0].target = None;
+        std::sync::Arc::make_mut(protected.processes.data.as_mut().unwrap())[0].can_terminate =
+            false;
         draw(&mut state, protected, 80);
         assert!(matches!(
             state.dispatch(kill(&state), false),
