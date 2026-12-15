@@ -42,14 +42,11 @@ pub(super) fn metric(
             }
         })
         .unwrap_or_else(|| tr("perf.no_memory").into());
-    let max = d
-        .data
-        .as_ref()
-        .map_or(0, |v| match item {
-            Some(Item::Ram) => v.memory_total,
-            Some(Item::Swap) => v.swap_total,
-            _ => v.memory_total.max(v.swap_total),
-        }) as f64;
+    let max = d.data.as_ref().map_or(0, |v| match item {
+        Some(Item::Ram) => v.memory_total,
+        Some(Item::Swap) => v.swap_total,
+        _ => v.memory_total.max(v.swap_total),
+    }) as f64;
     Metric {
         detail,
         status: health(d),
