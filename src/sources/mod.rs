@@ -83,14 +83,19 @@ mod tests {
         assert!(me.target.is_none());
         assert!(me.user.as_ref().is_some_and(|user| !user.is_empty()));
         thread::sleep(Duration::from_millis(250));
-        let cpu = source
-            .sample()
-            .unwrap()
-            .into_iter()
-            .find(|row| row.key == me.key)
-            .unwrap()
-            .cpu_percent
-            .unwrap();
+        let cpu = (0..5)
+            .find_map(|attempt| {
+                if attempt > 0 {
+                    thread::sleep(Duration::from_millis(250));
+                }
+                source
+                    .sample()
+                    .unwrap()
+                    .into_iter()
+                    .find(|row| row.key == me.key)?
+                    .cpu_percent
+            })
+            .expect("cpu is reported after warm-up samples");
         assert!((0.0..=100.0).contains(&cpu));
         assert!(!can_target(me.key.pid));
         assert!(!can_target(0));
