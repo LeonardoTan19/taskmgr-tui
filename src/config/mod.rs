@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn bad_fields_and_conflicting_keys_fall_back_independently() {
         let settings = Settings::parse(
-            "[ui]\ntheme=123\nlanguage='en-US'\n[logging]\nretain_days=0\n[keybindings]\nfilter='g'\nquit='p'\nrefresh='p'\nkill='f'",
+            "[ui]\ntheme=123\nlanguage='en-US'\n[logging]\nretain_days=0\n[keybindings.list]\nfilter='g'\n[keybindings.processes]\nkill='f'\n[keybindings.global]\nquit='p'\nrefresh=['p','F5']",
         );
         assert_eq!(settings.theme, "default");
         assert_eq!(settings.language, "en-US");

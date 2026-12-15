@@ -22,44 +22,35 @@ const ALL: u8 =
     ROWS | HEADER | PERF | Focus::Services as u8 | Focus::Startup as u8 | Focus::Sessions as u8;
 
 // Each action is active in one or more mutually exclusive UI contexts.
-// Legacy flat settings replace one slot of the default list, if specified.
 macro_rules! registry {
-    ($($id:ident => $name:literal, $mask:expr $(, legacy = $slot:literal)?;)+) => {
+    ($($id:ident => $name:literal, $mask:expr;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Binding { $($id),+ }
         const REGISTRY: &[(Binding, &str, u8)] = &[$((Binding::$id, $name, $mask)),+];
-        impl Binding {
-            fn legacy_slot(self) -> Option<usize> {
-                match self {
-                    $($(Self::$id => Some($slot),)?)+
-                    _ => None,
-                }
-            }
-        }
     }
 }
 registry! {
-    Quit => "global.quit", ALL, legacy = 0;
-    Refresh => "global.refresh", ALL, legacy = 0;
-    Reload => "global.reload", ALL, legacy = 0;
-    Language => "global.language", ALL, legacy = 0;
+    Quit => "global.quit", ALL;
+    Refresh => "global.refresh", ALL;
+    Reload => "global.reload", ALL;
+    Language => "global.language", ALL;
     Record => "global.record", ALL;
     RecordProcess => "processes.record", ROWS;
     NextTab => "global.next_tab", ALL;
     PrevTab => "global.prev_tab", ALL;
-    Up => "list.up", ALL & !HEADER, legacy = 1;
-    Down => "list.down", ALL, legacy = 1;
+    Up => "list.up", ALL & !HEADER;
+    Down => "list.down", ALL;
     PageUp => "list.page_up", ALL & !HEADER;
     PageDown => "list.page_down", ALL & !HEADER;
     Home => "list.home", ALL;
     End => "list.end", ALL;
-    Filter => "list.filter", ALL & !PERF, legacy = 0;
+    Filter => "list.filter", ALL & !PERF;
     Clear => "list.clear", ALL & !PERF;
-    Tree => "processes.tree", ROWS, legacy = 0;
-    Header => "processes.header", ROWS | HEADER, legacy = 0;
-    Descendants => "processes.descendants", ROWS, legacy = 0;
-    Kill => "processes.kill", ROWS, legacy = 0;
-    KillTree => "processes.kill_tree", ROWS, legacy = 0;
+    Tree => "processes.tree", ROWS;
+    Header => "processes.header", ROWS | HEADER;
+    Descendants => "processes.descendants", ROWS;
+    Kill => "processes.kill", ROWS;
+    KillTree => "processes.kill_tree", ROWS;
     Detail => "processes.detail", ROWS;
     Fold => "processes.fold", ROWS;
     ColumnLeft => "processes.left", HEADER;
@@ -114,31 +105,9 @@ impl Keys {
             invalid.push("keybindings");
             return keys;
         };
-        // Flat options from 0.1 retain their implicit navigation, F5 and Delete aliases.
-        for (name, value) in table {
-            if value.is_table() {
-                continue;
-            }
-            let Some((id, path, index)) = REGISTRY.iter().find_map(|&(id, path, _)| {
-                let index = id.legacy_slot()?;
-                (path.split_once('.')?.1 == name).then_some((id, path, index))
-            }) else {
-                invalid.push("keybindings");
-                continue;
-            };
-            let Some(key) = value
-                .as_str()
-                .filter(|s| s.len() == 1)
-                .and_then(Chord::parse)
-            else {
-                invalid.push(path);
-                continue;
-            };
-            let aliases = keys.0.get_mut(&id).unwrap();
-            aliases[index] = key;
-        }
         for (group, value) in table {
             let Some(fields) = value.as_table() else {
+                invalid.push("keybindings");
                 continue;
             };
             if !REGISTRY

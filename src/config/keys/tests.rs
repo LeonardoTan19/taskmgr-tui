@@ -142,18 +142,8 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
 }
 
 #[test]
-fn legacy_aliases_and_group_precedence() {
-    assert!(install("refresh='v'\nkill='b'\nup='u'\nfilter='g'\n[list]\nfilter='/'").is_empty());
-    for key in ["v", "F5"] {
-        assert_eq!(lookup(key, Focus::Processes), Some(Binding::Refresh))
-    }
-    for key in ["b", "Delete"] {
-        assert_eq!(lookup(key, Focus::Processes), Some(Binding::Kill))
-    }
-    for key in ["u", "Up"] {
-        assert_eq!(lookup(key, Focus::Processes), Some(Binding::Up))
-    }
-    assert_eq!(lookup("g", Focus::Processes), None);
+fn grouped_overrides_drive_hint_labels() {
+    assert!(install("[list]\nfilter='/'").is_empty());
     assert_eq!(Binding::Filter.label(), "/");
     assert!(install("").is_empty());
     assert_eq!(Binding::Filter.label(), "f");
