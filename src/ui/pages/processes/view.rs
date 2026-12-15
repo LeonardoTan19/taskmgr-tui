@@ -143,7 +143,23 @@ impl ProcessPage {
             return;
         }
         let (status_text, color) = match ctx.message {
-            None if self.header.is_some() => health(ctx.snapshot),
+            None if self.header.is_some() => {
+                let column = Sort::COLUMNS[self.header.unwrap_or(0)];
+                let reversed = self.view.sort == column && !self.view.reversed;
+                let order = if column.descending(reversed) {
+                    "sort.descending"
+                } else {
+                    "sort.ascending"
+                };
+                (
+                    msg!(
+                        "process.sort_hint",
+                        column = column.name(),
+                        order = tr(order)
+                    ),
+                    MUTED,
+                )
+            }
             None if !self.view.tree
                 && !self.view.filter.is_empty()
                 && ctx.snapshot.processes.state == SampleState::Ready =>

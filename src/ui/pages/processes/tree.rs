@@ -24,6 +24,9 @@ impl Sort {
             Self::Memory => tr("column.memory"),
         }
     }
+    pub fn descending(self, reversed: bool) -> bool {
+        matches!(self, Self::Cpu | Self::Memory) ^ reversed
+    }
 }
 
 pub struct Visible {
@@ -45,8 +48,15 @@ pub struct View {
 
 impl View {
     pub fn sort_label(&self) -> String {
-        let descending = matches!(self.sort, Sort::Cpu | Sort::Memory) ^ self.reversed;
-        format!("{}{}", self.sort.name(), if descending { "↓" } else { "↑" })
+        format!(
+            "{}{}",
+            self.sort.name(),
+            if self.sort.descending(self.reversed) {
+                "↓"
+            } else {
+                "↑"
+            }
+        )
     }
     pub fn flatten(&self, rows: &[ProcessRow], tree: &ProcessTree) -> Vec<Visible> {
         let filter = self.filter.to_lowercase();

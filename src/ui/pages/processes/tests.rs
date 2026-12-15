@@ -201,7 +201,25 @@ fn header_focus_sort_direction_and_visible_columns() {
     assert!(initial.contains("切换进程树"));
     page.handle(PageAction::Up);
     assert!(page.selected(&data).is_none());
-    assert!(draw(&mut page, &data, 90, 12, None).contains("Space 排序"));
+    let header = draw(&mut page, &data, 90, 12, None);
+    assert!(
+        header
+            .lines()
+            .nth(10)
+            .unwrap_or_default()
+            .contains("按名称正序排序"),
+        "{header}"
+    );
+    page.handle(PageAction::Processes(Sort));
+    let toggled = draw(&mut page, &data, 90, 12, None);
+    assert!(
+        toggled
+            .lines()
+            .nth(10)
+            .unwrap_or_default()
+            .contains("按名称逆序排序"),
+        "{toggled}"
+    );
     let key = |page: &mut ProcessPage, k| page.handle(PageAction::Processes(k));
     key(&mut page, Right);
     key(&mut page, Right);
