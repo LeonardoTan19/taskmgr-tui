@@ -1,4 +1,5 @@
 mod diff;
+pub mod history;
 mod sampler;
 mod store;
 

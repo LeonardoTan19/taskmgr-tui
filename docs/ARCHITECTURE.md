@@ -1,6 +1,6 @@
 # taskmgr-tui 架构设计
 
-> 文档版本：v1.3.0
+> 文档版本：v1.4.0
 > 最后更新：2026-12-15
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
@@ -155,6 +155,9 @@ main ──> app ──> ui ──────────> collect ──> sour
 - PID、PPID 统一为 `u32`，缺失用 `Option`。
 - `ProcessKey { pid, start_time }` 用于列表选中、折叠和跨帧匹配。
   sysinfo 的启动时间精度为秒，同一秒内复用 PID 时这个键可能重复。
+  进程行只保存一份展示键和原生实例标识，单独记录操作资格，按需构造操作目标。
+  同一用户的多行共享不可变用户名。进程录制所需的路径、虚拟内存和 I/O 速率按需采集，
+  按名称绑定时仍匹配可执行文件名。
   写操作使用 `ProcessTarget`，包含展示键和采样时取得的原生实例标识。
   标识在 `core` 中用不透明值表示，仅由 `sources` 构造和核验，原生句柄留在平台层。
   缺少可靠标识时仍可展示进程，但禁用相关写操作并说明原因。
@@ -279,16 +282,10 @@ Linux XDG 写操作使用用户级覆盖文件和同目录原子替换。Windows
 #### Store 与快照
 
 ```rust
-pub struct Store {
-    inner: RwLock<StoreState>,
-}
+pub struct Store(RwLock<Snapshot>);
 
-struct StoreState {
-    snapshot: Snapshot,
-    history: History,
-}
-
-pub struct DomainView<T> {
+pub struct DomainView<T, H = ()> {
+    pub history: VecDeque<(Instant, Arc<H>)>,
     pub data: Option<Arc<T>>,
     pub sampled_at: Option<SystemTime>, // 最近一次成功采样的时间
     pub sampled_instant: Option<Instant>, // 与 sampled_at 同次成功时记录
@@ -299,7 +296,7 @@ pub struct DomainView<T> {
 pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 ```
 
-`Snapshot` 对每个采样域保存一个 `DomainView<T>`。生产者在锁外构造数据与历史点，
+`Snapshot` 对每个采样域保存一个 `DomainView<T, H>`。生产者在锁外构造数据与历史点，
 在同一短写锁内发布该域的数据、时间、状态并追加对应历史点。旧数据的释放移到锁外。
 
 | 采样结果 | 状态 | 数据与两个成功时间 | 历史 |
@@ -324,9 +321,12 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 - `[history].points` 限制每个性能域的样本数，默认 300 点。图表按单调时间对齐，
   显示最近 `[history].window`（默认 60s），历史不足的部分留空。
 
-里程碑 2 中，`collect/store.rs` 将历史与当前值放在同一个 `DomainView` 中，
-由 `VecDeque` 保存带时间戳的不可变数据句柄。进程列表不留历史。
-性能页只为选中项提取图表序列。后续拆分文件时保持同一帧与同一发布进度的约束。
+- 完整快照供当前详情和 JSONL v1 录制使用。仅 TUI 的四个性能域生成历史点，
+  同一批设备共用采样时间。磁盘和网络保留双向速率，GPU 保留使用率。
+  设备 ID 与顺序不变时，各点共享同一份 ID 表。增删或重排后生成新表，旧表随最后一个引用释放。
+- 系统历史只保留整机和各核心 CPU 使用率、内存和交换空间已用字节数。
+  CPU 和 GPU 历史百分比按 0.01% 存为 `u16`，缺失值用 `u16::MAX` 表示。
+  最新值和录制仍使用原始精度。历史容量与显示窗口保持独立。
 
 #### 差分与速率
 
@@ -1134,6 +1134,7 @@ taskmgr-tui/
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.4.0 | 2026-12-15 | 分离历史曲线与完整快照，压缩历史百分比，按录制需求采集进程扩展指标，共享用户名。 |
 | v1.3.0 | 2026-12-15 | 根据页签与录制状态调度采样，按快照延迟构建进程树，性能页按域复用可见窗口内的历史。 |
 | v1.2.0 | 2026-12-15 | 各页签独立实现 `Page`，由枚举统一分发。性能页按指标拆分，列表页按需复用过滤、导航、表格和确认框组件，统一状态栏样式与消息优先级。 |
 | v1.1.5 | 2026-12-14 | 记录里程碑 5.1 的分组键位、焦点路由和兼容规则 |

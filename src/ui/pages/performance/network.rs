@@ -2,7 +2,7 @@ use super::*;
 use crate::common::clean_name;
 use crate::ui::theme::palette;
 pub(super) fn metric(
-    d: &DomainView<Vec<crate::core::NetworkInfo>>,
+    d: &DomainView<Vec<crate::core::NetworkInfo>, crate::collect::history::Rates>,
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
@@ -42,10 +42,10 @@ pub(super) fn metric(
         status: health(d),
         series: vec![
             series(window, d, tr("perf.receive"), palette().accent, |r| {
-                rx(r).map(|v| v as f64)
+                peak(r.selected(id).map(|pair| pair[0])).map(|v| v as f64)
             }),
             series(window, d, tr("perf.send"), palette().secondary, |r| {
-                tx(r).map(|v| v as f64)
+                peak(r.selected(id).map(|pair| pair[1])).map(|v| v as f64)
             }),
         ],
         unit: Unit::Rate,

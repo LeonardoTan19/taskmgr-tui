@@ -2,7 +2,7 @@ use super::*;
 use crate::common::clean_name;
 use crate::ui::theme::palette;
 pub(super) fn metric(
-    d: &DomainView<Vec<crate::core::GpuInfo>>,
+    d: &DomainView<Vec<crate::core::GpuInfo>, crate::collect::history::Usage>,
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
@@ -41,7 +41,11 @@ pub(super) fn metric(
         detail,
         status: health(d),
         series: vec![series(window, d, "GPU", palette().accent, |r| {
-            usage(r).map(f64::from)
+            r.selected(id)
+                .filter_map(|v| *v)
+                .filter(|v| v.is_finite())
+                .reduce(f32::max)
+                .map(f64::from)
         })],
         unit: Unit::Percent,
     }

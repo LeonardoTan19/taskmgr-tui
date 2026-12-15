@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::theme::palette;
 pub(super) fn metric(
-    d: &DomainView<crate::core::SystemInfo>,
+    d: &DomainView<crate::core::SystemInfo, crate::collect::history::SystemPoint>,
     item: Option<&Item>,
     window: Window,
 ) -> Metric {

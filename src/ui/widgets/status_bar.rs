@@ -16,7 +16,7 @@ pub fn draw(
     frame.render_widget(Paragraph::new(clean_name(text.trim_start())).yellow(), area);
 }
 
-pub fn health<T>(domain: &DomainView<T>) -> Option<String> {
+pub fn health<T, H>(domain: &DomainView<T, H>) -> Option<String> {
     let reason = match domain.state {
         SampleState::Ready => return None,
         SampleState::Pending => return Some(tr("listing.loading").into()),

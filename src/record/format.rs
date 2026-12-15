@@ -29,7 +29,7 @@ fn meta(state: SampleState, time: Option<SystemTime>) -> Value {
     });
     obj
 }
-fn domain<T>(v: &DomainView<T>, key: &str, data: impl FnOnce(&T) -> Value) -> Value {
+fn domain<T, H>(v: &DomainView<T, H>, key: &str, data: impl FnOnce(&T) -> Value) -> Value {
     let mut obj = meta(v.state, v.sampled_at);
     obj[key] = v.data.as_deref().map_or(Value::Null, data);
     obj

@@ -2,7 +2,7 @@ use super::*;
 use crate::common::clean_name;
 use crate::ui::theme::palette;
 pub(super) fn metric(
-    d: &DomainView<Vec<crate::core::DiskInfo>>,
+    d: &DomainView<Vec<crate::core::DiskInfo>, crate::collect::history::Rates>,
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
@@ -50,10 +50,10 @@ pub(super) fn metric(
         status: health(d),
         series: vec![
             series(window, d, tr("perf.read"), palette().accent, |r| {
-                read(r).map(|v| v as f64)
+                peak(r.selected(id).map(|pair| pair[0])).map(|v| v as f64)
             }),
             series(window, d, tr("perf.write"), palette().secondary, |r| {
-                write(r).map(|v| v as f64)
+                peak(r.selected(id).map(|pair| pair[1])).map(|v| v as f64)
             }),
         ],
         unit: Unit::Rate,
