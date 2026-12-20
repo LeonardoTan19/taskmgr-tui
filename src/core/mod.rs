@@ -2,7 +2,9 @@ mod metrics;
 pub use metrics::{DiskCounters, DiskInfo, GpuInfo, NetworkCounters, NetworkInfo, SystemInfo};
 mod process;
 
-pub use process::{ProcessKey, ProcessMetrics, ProcessRow, ProcessTarget, Termination};
+pub use process::{
+    Application, ProcessKey, ProcessMetrics, ProcessRow, ProcessTarget, Termination,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceError {

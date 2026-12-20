@@ -22,6 +22,8 @@ pub enum ProcessDemand {
 }
 
 pub trait ProcessSource {
+    #[cfg(windows)]
+    fn applications(&mut self, _enabled: bool) {}
     fn sample(&mut self, demand: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError>;
 }
 

@@ -194,6 +194,8 @@ impl Sampler {
         requests: Requests,
         mut initial: ProcessDemand,
     ) -> io::Result<Worker> {
+        #[cfg(windows)]
+        let subscriptions = store.subscriptions.clone();
         Self::spawn_domain(
             store,
             "processes",
@@ -212,6 +214,8 @@ impl Sampler {
                             instance: Some(r.instance),
                         },
                     );
+                    #[cfg(windows)]
+                    source.applications(subscriptions.applications());
                     let result = source.sample(demand);
                     if let Some(r) = request
                         && let Some(tx) = r.first.lock().unwrap().take()

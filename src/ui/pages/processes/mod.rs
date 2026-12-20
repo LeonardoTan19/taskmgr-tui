@@ -1,3 +1,4 @@
+mod apps;
 mod state;
 mod tree;
 mod view;

@@ -1,4 +1,5 @@
 use super::tree::{Sort, View, Visible};
+use crate::config::ProcessMode;
 use crate::core::process_tree::ProcessTree;
 use std::cell::OnceCell;
 use std::sync::{Arc, Weak};
@@ -27,6 +28,12 @@ pub enum ProcessAction {
     KillTree,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Process(Identity),
+    Group(Identity),
+}
+
 #[derive(Default)]
 pub struct ProcessPage {
     pub(super) view: View,
@@ -36,7 +43,7 @@ pub struct ProcessPage {
     pub(super) detail: bool,
     tree: OnceCell<ProcessTree>,
     rows: Option<Weak<Vec<ProcessRow>>>,
-    selection: Option<Identity>,
+    selection: Option<Selection>,
     cursor: usize,
     offset: usize,
     height: usize,
@@ -47,10 +54,38 @@ pub(super) fn identity(row: &ProcessRow) -> Identity {
     (row.key, row.instance)
 }
 
+impl Visible {
+    fn selection(&self, rows: &[ProcessRow]) -> Selection {
+        let id = identity(&rows[self.index]);
+        if self.group.is_some() {
+            Selection::Group(id)
+        } else {
+            Selection::Process(id)
+        }
+    }
+}
+
 impl ProcessPage {
+    pub fn applications(&self) -> bool {
+        self.view.mode == ProcessMode::Apps
+    }
+
+    pub fn set_mode(&mut self, mode: ProcessMode) {
+        self.view.mode = mode;
+        if let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) {
+            self.rebuild(&rows, false);
+        }
+    }
+
+    pub(super) fn on_group(&self) -> bool {
+        matches!(self.selection, Some(Selection::Group(_)))
+    }
+
     pub fn on_snapshot(&mut self, snapshot: &Snapshot) {
         let Some(rows) = &snapshot.processes.data else {
+            let mode = self.view.mode;
             *self = Self::default();
+            self.view.mode = mode;
             return;
         };
         let weak = Arc::downgrade(rows);
@@ -66,6 +101,10 @@ impl ProcessPage {
             }
         }
         self.view.collapsed = retained;
+        if !self.view.folded_apps.is_empty() {
+            let live: std::collections::HashSet<_> = rows.iter().map(identity).collect();
+            self.view.folded_apps.retain(|id| live.contains(id));
+        }
         self.rebuild(rows, initial);
     }
 
@@ -75,16 +114,13 @@ impl ProcessPage {
         if select_first {
             // Ancestors are shown for context and may be unrelated to the query.
             self.cursor = self.visible.iter().position(|v| v.matched).unwrap_or(0);
-            self.selection = self
-                .visible
-                .get(self.cursor)
-                .map(|v| identity(&rows[v.index]));
+            self.selection = self.visible.get(self.cursor).map(|v| v.selection(rows));
             self.detail &= self.selection.is_some();
         } else if let Some(selected) = self.selection {
             match self
                 .visible
                 .iter()
-                .position(|v| identity(&rows[v.index]) == selected)
+                .position(|v| v.selection(rows) == selected)
             {
                 Some(i) => self.cursor = i,
                 None => {
@@ -120,7 +156,7 @@ impl ProcessPage {
             return None;
         }
         let row = rows.get(self.visible.get(self.cursor)?.index)?;
-        (self.selection == Some(identity(row))).then_some(row)
+        (self.selection == Some(Selection::Process(identity(row)))).then_some(row)
     }
 
     pub fn handle(&mut self, action: PageAction) {
@@ -154,10 +190,7 @@ impl ProcessPage {
                     } else {
                         0
                     };
-                    self.selection = self
-                        .visible
-                        .get(self.cursor)
-                        .map(|v| identity(&rows[v.index]));
+                    self.selection = self.visible.get(self.cursor).map(|v| v.selection(&rows));
                 }
                 _ => {}
             }
@@ -182,12 +215,43 @@ impl ProcessPage {
         if let PageAction::Processes(action) = action {
             use ProcessAction::*;
             match action {
-                Tree => self.view.tree = !self.view.tree,
+                Tree => {
+                    self.view.mode = match self.view.mode {
+                        ProcessMode::List => ProcessMode::Tree,
+                        ProcessMode::Tree if cfg!(windows) => ProcessMode::Apps,
+                        _ => ProcessMode::List,
+                    }
+                }
                 Header | Sort | Left | Right => return,
                 Descendants => self.view.descendants = !self.view.descendants,
+                Fold | FoldAll if self.applications() => {
+                    if !self.view.filter.query.is_empty() {
+                        return;
+                    }
+                    let folded = &mut self.view.folded_apps;
+                    if action == Fold {
+                        let Some(Selection::Group(id)) = self.selection else {
+                            return;
+                        };
+                        if !folded.remove(&id) {
+                            folded.insert(id);
+                        }
+                    } else if folded.is_empty() {
+                        folded.extend(
+                            self.visible
+                                .iter()
+                                .filter(|v| v.group.is_some())
+                                .map(|v| identity(&rows[v.index])),
+                        );
+                    } else {
+                        folded.clear();
+                    }
+                }
                 Fold => {
-                    let Some(id) = self.selection else { return };
-                    if !self.view.tree
+                    let Some(Selection::Process(id)) = self.selection else {
+                        return;
+                    };
+                    if self.view.mode != ProcessMode::Tree
                         || !self.view.filter.query.is_empty()
                         || self.tree.get_or_init(|| ProcessTree::new(&rows)).children
                             [self.visible[self.cursor].index]
@@ -200,7 +264,7 @@ impl ProcessPage {
                     }
                 }
                 FoldAll => {
-                    if !self.view.tree || !self.view.filter.query.is_empty() {
+                    if self.view.mode != ProcessMode::Tree || !self.view.filter.query.is_empty() {
                         return;
                     }
                     if self.view.collapsed.is_empty() {
@@ -215,7 +279,7 @@ impl ProcessPage {
                     }
                 }
                 Detail => {
-                    self.detail = !self.detail && self.selection.is_some();
+                    self.detail = !self.detail && self.selection.is_some() && !self.on_group();
                     return;
                 }
                 Clear => {
@@ -237,10 +301,10 @@ impl ProcessPage {
             return;
         };
         self.cursor = index;
-        self.selection = self
-            .visible
-            .get(self.cursor)
-            .map(|v| identity(&rows[v.index]));
+        if self.visible.get(index).is_some_and(|v| v.group.is_some()) {
+            self.detail = false;
+        }
+        self.selection = self.visible.get(self.cursor).map(|v| v.selection(&rows));
     }
 
     pub(super) fn viewport(&mut self, len: usize, height: usize) -> (usize, Option<usize>) {

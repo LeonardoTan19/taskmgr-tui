@@ -5,6 +5,20 @@ use toml::{Table, Value};
 
 const LANGUAGES: &[&str] = &["auto", "zh-CN", "en-US"];
 const THEMES: &[&str] = &["default", "amber", "violet"];
+const PROCESS_VIEWS: &[&str] = if cfg!(windows) {
+    &["list", "tree", "apps"]
+} else {
+    &["list", "tree"]
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProcessMode {
+    #[default]
+    List,
+    Tree,
+    Apps,
+}
+
 const LEVELS: &[&str] = &["off", "error", "warn", "info", "debug", "trace"];
 
 #[derive(Debug)]
@@ -16,6 +30,7 @@ pub struct Settings {
     pub history_points: usize,
     pub intervals: [Duration; 8],
     pub language: String,
+    pub process_view: ProcessMode,
     pub theme: String,
     pub keys: keys::Keys,
     pub level: String,
@@ -115,6 +130,15 @@ impl Settings {
         .as_str()
         .unwrap()
         .to_owned();
+        let process_view = match get("ui", "process_view", |v| {
+            v.as_str().is_some_and(|s| PROCESS_VIEWS.contains(&s))
+        })
+        .as_str()
+        {
+            Some("tree") => ProcessMode::Tree,
+            Some("apps") => ProcessMode::Apps,
+            _ => ProcessMode::List,
+        };
         let theme = get("ui", "theme", |v| {
             v.as_str().is_some_and(|s| THEMES.contains(&s))
         })
@@ -154,6 +178,7 @@ impl Settings {
             history_window,
             language,
             theme,
+            process_view,
             level,
             record_interval,
             output_dir,
@@ -187,6 +212,23 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_view_is_platform_aware() {
+        let parse = |mode: &str| Settings::parse(&format!("[ui]\nprocess_view='{mode}'"));
+        assert_eq!(Settings::parse("").process_view, ProcessMode::List);
+        assert_eq!(parse("tree").process_view, ProcessMode::Tree);
+        assert_eq!(
+            parse("apps").process_view,
+            if cfg!(windows) {
+                ProcessMode::Apps
+            } else {
+                ProcessMode::List
+            }
+        );
+        assert_eq!(parse("apps").invalid.is_empty(), cfg!(windows));
+        assert_eq!(parse("invalid").invalid, ["process_view"]);
+    }
 
     #[test]
     fn clamp_and_default_per_domain() {

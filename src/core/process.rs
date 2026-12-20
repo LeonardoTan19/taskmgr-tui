@@ -35,6 +35,7 @@ pub enum Termination {
 
 #[derive(Clone, Debug, Default)]
 pub struct ProcessMetrics {
+    pub application: Option<Application>,
     pub exe: Option<String>,
     pub virtual_memory: u64,
     pub read_bps: Option<u64>,
@@ -51,4 +52,12 @@ impl ProcessRow {
             instance: self.instance?,
         })
     }
+}
+
+/// Only populated for verified instances in the current desktop session.
+#[derive(Clone, Debug)]
+pub struct Application {
+    pub owner_sid: String,
+    pub id: Option<String>,
+    pub window: bool,
 }

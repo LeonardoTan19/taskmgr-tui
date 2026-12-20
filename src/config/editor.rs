@@ -134,6 +134,7 @@ fn discover(table: &dyn TableLike, path: &mut Vec<String>, groups: &mut Vec<Grou
         let kind = match (name.as_str(), key, value) {
             ("ui", "language", _) => Kind::Choices(super::LANGUAGES),
             ("ui", "theme", _) => Kind::Choices(super::THEMES),
+            ("ui", "process_view", _) => Kind::Choices(super::PROCESS_VIEWS),
             ("logging", "level", _) => Kind::Choices(super::LEVELS),
             (_, _, _) if name.starts_with("keybindings.") => Kind::Shortcut,
             (_, _, Value::String(_)) => Kind::Text,
@@ -421,6 +422,15 @@ theme = 'violet'
         let (g, r) = locate(&editor, "ui", "theme");
         assert_eq!(editor.groups[g].fields[r].text, "violet");
         assert_eq!(editor.groups[g].fields[r].choices(), super::super::THEMES);
+        let (g, r) = locate(&editor, "ui", "process_view");
+        let field = &editor.groups[g].fields[r];
+        assert_eq!(field.choices().contains(&"apps"), cfg!(windows));
+        assert_eq!(field.text, "list");
+        editor.save(g, r, "tree").unwrap();
+        assert_eq!(
+            Settings::load(Some(&path), true).process_view,
+            super::super::ProcessMode::Tree
+        );
         assert_eq!(
             save(&mut editor, "plugin.a.b", "ids", "bad"),
             Err("settings.invalid")

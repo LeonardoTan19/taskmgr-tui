@@ -344,3 +344,124 @@ fn filters_case_insensitive_names_and_partial_pids() {
         assert_eq!(visible[0].index, index, "{query}");
     }
 }
+
+fn app_row(
+    pid: u32,
+    instance: u64,
+    parent: Option<u32>,
+    window: bool,
+    id: Option<&str>,
+    sid: &str,
+) -> ProcessRow {
+    let mut r = row(pid, instance);
+    r.parent = parent;
+    r.name = "worker.exe".into();
+    r.metrics = Some(Box::new(crate::core::ProcessMetrics {
+        exe: Some(format!("C:/program-{pid}/worker.exe")),
+        application: Some(crate::core::Application {
+            owner_sid: sid.into(),
+            id: id.map(str::to_owned),
+            window,
+        }),
+        ..Default::default()
+    }));
+    r
+}
+
+#[test]
+fn app_identity_precedes_parent_and_never_merges_by_name() {
+    use crate::config::ProcessMode;
+    let mut rows = vec![
+        app_row(1, 10, None, true, Some("A"), "u"),
+        app_row(2, 11, None, true, None, "u"),
+        app_row(3, 12, Some(2), false, Some("A"), "u"),
+        app_row(4, 13, Some(3), false, None, "u"),
+        app_row(5, 14, Some(1), false, Some("A"), "other"),
+        app_row(6, 15, Some(2), false, Some("B"), "u"),
+        app_row(7, 16, Some(2), false, None, "u"),
+        app_row(8, 17, None, true, Some("A"), "u"),
+        app_row(9, 18, Some(2), false, None, "u"),
+    ];
+    rows[6].instance = None;
+    rows[8].metrics = None; // outside the current session
+    rows[1].cpu_percent = Some(8.);
+    rows[1].memory_bytes = 9 * 1024 * 1024;
+    rows[2].cpu_percent = Some(6.);
+    rows[3].cpu_percent = Some(4.);
+    rows.reverse();
+    let mut page = ProcessPage::default();
+    page.set_mode(ProcessMode::Apps);
+    page.view.sort = super::tree::Sort::Cpu;
+    let data = snapshot(rows);
+    let screen = draw(&mut page, &data, 100, 20, None);
+    assert!(screen.contains("~10.0%"), "{screen}");
+    let groups: Vec<_> = page
+        .visible
+        .iter()
+        .filter_map(|v| v.group.as_ref())
+        .collect();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].count, 4);
+    assert_eq!(groups[0].row.memory_bytes, 8 * 1024 * 1024);
+    assert_eq!(groups[1].count, 1);
+    let mut indices: Vec<_> = page
+        .visible
+        .iter()
+        .filter(|v| v.group.is_none())
+        .map(|v| v.index)
+        .collect();
+    indices.sort_unstable();
+    assert_eq!(indices, (0..9).collect::<Vec<_>>());
+    page.view.sort = super::tree::Sort::Memory;
+    let visible = page
+        .view
+        .flatten(data.processes.data.as_ref().unwrap(), &Default::default());
+    assert_eq!(visible[0].group.as_ref().unwrap().count, 1);
+    assert_eq!(visible[2].group.as_ref().unwrap().count, 4);
+}
+
+#[test]
+fn groups_are_not_targets_and_filter_expansion_is_temporary() {
+    use super::ProcessAction::*;
+    use crate::config::ProcessMode;
+    let parent = app_row(10, 10, None, true, None, "u");
+    let child = app_row(11, 12, Some(10), false, None, "u");
+    let data = snapshot(vec![parent, child.clone()]);
+    let mut page = ProcessPage::default();
+    page.set_mode(ProcessMode::Apps);
+    page.on_snapshot(&Snapshot::default());
+    page.on_snapshot(&data);
+    page.handle(PageAction::Home);
+    assert!(page.on_group());
+    assert!(page.selected(&data).is_none());
+    assert!(page.targets(&data, true).is_none());
+    assert!(page.targets(&data, false).is_none());
+    page.handle(PageAction::Processes(Detail));
+    assert!(!page.detail);
+    page.handle(PageAction::Processes(Fold));
+    assert_eq!(page.visible.len(), 1);
+    page.view.filter.draft = Some("11".into());
+    page.handle(PageAction::Filter(crate::ui::FilterAction::Apply));
+    assert_eq!(page.visible.len(), 2);
+    assert_eq!(page.targets(&data, false).unwrap()[0].instance, 12);
+    page.handle(PageAction::Filter(crate::ui::FilterAction::Clear));
+    assert_eq!(page.visible.len(), 1);
+    page.handle(PageAction::Processes(FoldAll));
+    assert_eq!(page.visible.len(), 3);
+    page.handle(PageAction::End);
+    let orphan = snapshot(vec![child.clone()]);
+    page.on_snapshot(&orphan);
+    assert_eq!(page.visible[0].depth, 0);
+    assert_eq!(page.selected(&orphan).unwrap().key.pid, 11);
+    let reused = snapshot(vec![app_row(10, 13, None, true, None, "u"), child]);
+    page.on_snapshot(&reused);
+    assert_eq!(page.visible.last().unwrap().depth, 0);
+    assert_eq!(page.targets(&reused, false).unwrap()[0].instance, 12);
+    let replacement = snapshot(vec![app_row(11, 14, None, true, None, "u")]);
+    page.on_snapshot(&replacement);
+    assert!(page.selected(&replacement).is_none());
+    page.view.filter.draft = Some("missing".into());
+    page.handle(PageAction::Filter(crate::ui::FilterAction::Apply));
+    page.handle(PageAction::Down);
+    assert!(page.selected(&replacement).is_none());
+}

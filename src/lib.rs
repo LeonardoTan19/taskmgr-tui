@@ -10,6 +10,7 @@ mod config;
 mod core;
 mod events;
 mod logging;
+pub mod query;
 mod record;
 mod replay;
 mod sources;
@@ -20,6 +21,7 @@ use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
 
 pub use collect::{DomainView, SampleState, Snapshot, Store, history::Project};
+pub use config::ProcessMode;
 pub use core::{Domain, ProcessKey, ProcessRow, SystemInfo};
 pub use ui::{PageAction, PageCtx, Pages, ProcessSort, ProcessView, chart_points};
 

@@ -55,6 +55,7 @@ fn run_loop(
 ) -> io::Result<()> {
     let mut state = State::default();
     apply_ui(&mut state, &settings);
+    state.pages.processes.set_mode(settings.process_view);
     let invalid = settings.invalid.join(", ");
     let mut warnings = Vec::new();
     if let Some(key) = settings.warning {
@@ -80,6 +81,7 @@ fn run_loop(
     let mut active = state.pages.active;
     let mut recording = false;
     let mut reloaded = false;
+    let mut applications = None;
     loop {
         let now = Instant::now();
         if notice.as_ref().is_some_and(|(_, end)| *end <= now) {
@@ -122,6 +124,16 @@ fn run_loop(
         } else {
             None
         };
+        let want_apps =
+            state.pages.active == crate::ui::Tab::Processes && state.pages.processes.applications();
+        if want_apps != applications.is_some() {
+            applications = want_apps
+                .then(|| sampler.store().subscribe_applications())
+                .flatten();
+            if applications.is_some() {
+                sampler.refresh(crate::ui::Tab::Processes);
+            }
+        }
         let switched = active != state.pages.active;
         if switched || recording != progress.is_some() || reloaded {
             active = state.pages.active;
@@ -225,6 +237,9 @@ fn run_loop(
                     state.pending = None;
                     reloaded = true;
                     apply_ui(&mut state, &next);
+                    if settings.process_view != next.process_view {
+                        state.pages.processes.set_mode(next.process_view);
+                    }
                     let restart = settings.log_dir != next.log_dir
                         || settings.retain_days != next.retain_days;
                     next.log_dir.clone_from(&settings.log_dir);

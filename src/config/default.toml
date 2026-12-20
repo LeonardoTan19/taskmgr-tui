@@ -23,6 +23,7 @@ confirm_dangerous = true
 [ui]
 language = "auto"
 theme = "default"
+process_view = "list"
 
 [logging]
 level = "info"

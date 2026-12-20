@@ -9,6 +9,8 @@ use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessStatus, ProcessesToUpda
 
 #[derive(Default)]
 pub(super) struct Sampler {
+    #[cfg(windows)]
+    applications: bool,
     system: Option<System>,
     details: Option<Details>,
     users: HashMap<sysinfo::Uid, Arc<str>>,
@@ -17,6 +19,11 @@ pub(super) struct Sampler {
 }
 
 impl ProcessSource for Sampler {
+    #[cfg(windows)]
+    fn applications(&mut self, enabled: bool) {
+        self.applications = enabled;
+    }
+
     fn sample(&mut self, demand: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError> {
         // Retry initialization after transient failures on the sampling thread.
         if self.system.is_none() {
@@ -59,6 +66,8 @@ impl ProcessSource for Sampler {
         let mut previous_details = self.details.take();
         let mut seen = HashSet::with_capacity(count);
         let mut rows = Vec::with_capacity(count);
+        #[cfg(windows)]
+        let desktop = self.applications.then(native::Desktop::capture).flatten();
         for p in system.processes().values() {
             let key = ProcessKey {
                 pid: p.pid().as_u32(),
@@ -98,6 +107,17 @@ impl ProcessSource for Sampler {
                     }))
                 }
                 _ => None,
+            };
+            #[cfg(windows)]
+            let metrics = {
+                let mut metrics = metrics;
+                if let (Some(desktop), Some(instance), Some(uid)) =
+                    (&desktop, instance, p.user_id())
+                    && let Some(app) = desktop.application(key.pid, instance, uid.to_string())
+                {
+                    metrics.get_or_insert_with(Default::default).application = Some(app);
+                }
+                metrics
             };
             let cpu = p.cpu_usage();
             let cpu_percent =
@@ -193,6 +213,7 @@ impl Details {
         };
         let io = p.disk_usage();
         Some(ProcessMetrics {
+            application: None,
             exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
             read_bps: rate(io.read_bytes),
             write_bps: rate(io.written_bytes),

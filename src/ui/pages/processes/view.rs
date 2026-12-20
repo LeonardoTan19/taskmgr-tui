@@ -19,6 +19,7 @@ use ratatui::{
 };
 
 use super::{ProcessPage, tree::Sort};
+use crate::config::ProcessMode;
 use crate::{collect::SampleState, core::ProcessRow, ui::PageCtx};
 
 const MUTED: Color = Color::Indexed(250);
@@ -60,7 +61,9 @@ impl ProcessPage {
             ctx.readonly,
             format!(
                 "  {}{position}/{}  {}",
-                if self.view.tree {
+                if self.applications() {
+                    tr("process.apps")
+                } else if self.view.mode == ProcessMode::Tree {
                     tr("process.tree")
                 } else {
                     ""
@@ -75,11 +78,12 @@ impl ProcessPage {
             .skip(start)
             .take(usize::from(table.height - 1))
             .map(|v| {
-                let row = &rows[v.index];
+                let row = v.display(rows);
                 let indent =
                     (v.depth * 2).min(usize::from(table.width.saturating_sub(40)).max(6) / 2);
                 (
                     row,
+                    v.group.as_deref(),
                     format!(
                         "{}{}{}",
                         " ".repeat(indent),
@@ -154,7 +158,7 @@ impl ProcessPage {
                 );
             }
             if !self.view.filter.query.is_empty() {
-                if !self.view.tree {
+                if self.view.mode != ProcessMode::Tree {
                     return status_bar::filter(&self.view.filter.query, self.visible.is_empty());
                 }
                 return msg!(
@@ -171,6 +175,9 @@ impl ProcessPage {
             }
             if rows.is_empty() {
                 return tr("process.empty").into();
+            }
+            if self.on_group() {
+                return tr("process.sum").into();
             }
             self.selected(ctx.snapshot).map_or_else(
                 || msg!("process.select", keys = B::Up.pair(B::Down)),
@@ -206,7 +213,9 @@ impl ProcessPage {
                     (B::Filter.label(), tr("key.filter")),
                     (
                         B::Tree.label(),
-                        tr(if self.view.tree {
+                        tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
+                            "key.apps"
+                        } else if self.view.mode != ProcessMode::List {
                             "key.list"
                         } else {
                             "key.tree"
@@ -214,22 +223,46 @@ impl ProcessPage {
                     ),
                     (
                         B::Fold.label(),
-                        if self.view.tree && self.view.filter.query.is_empty() {
+                        if (self.view.mode == ProcessMode::Tree || self.on_group())
+                            && self.view.filter.query.is_empty()
+                        {
                             tr("key.toggle")
                         } else {
                             ""
                         },
                     ),
-                    (B::RecordProcess.label(), tr("key.record_process")),
+                    (
+                        B::RecordProcess.label(),
+                        if self.on_group() {
+                            ""
+                        } else {
+                            tr("key.record_process")
+                        },
+                    ),
                     (B::Header.label(), tr("key.header")),
-                    (B::Detail.label(), tr("key.detail")),
+                    (
+                        B::Detail.label(),
+                        if self.on_group() {
+                            ""
+                        } else {
+                            tr("key.detail")
+                        },
+                    ),
                     (
                         B::Kill.label(),
-                        if ctx.readonly { "" } else { tr("key.kill") },
+                        if ctx.readonly || self.on_group() {
+                            ""
+                        } else {
+                            tr("key.kill")
+                        },
                     ),
                     (
                         B::KillTree.label(),
-                        if ctx.readonly { "" } else { tr("key.family") },
+                        if ctx.readonly || self.on_group() {
+                            ""
+                        } else {
+                            tr("key.family")
+                        },
                     ),
                 ],
                 true,
@@ -253,7 +286,7 @@ fn process_status(row: &ProcessRow) -> String {
 fn draw_table<'a>(
     frame: &mut Frame<'_>,
     area: Rect,
-    rows: impl Iterator<Item = (&'a ProcessRow, String)>,
+    rows: impl Iterator<Item = (&'a ProcessRow, Option<&'a super::apps::Summary>, String)>,
     selected: Option<usize>,
     page: &ProcessPage,
 ) {
@@ -279,15 +312,23 @@ fn draw_table<'a>(
                 cell
             }
         });
-    let body = rows.map(|(row, name)| {
-        let mut cells = vec![
-            Line::from(name),
-            Line::from(row.key.pid.to_string()).right_aligned(),
-        ];
+    let body = rows.map(|(row, group, mut name)| {
+        let pid = if let Some(g) = group {
+            name.push_str(&format!(" ({})", g.count));
+            String::new()
+        } else {
+            row.key.pid.to_string()
+        };
+        let mut cells = vec![Line::from(name), Line::from(pid).right_aligned()];
         if page.last_column >= 2 {
             let cpu = row
                 .cpu_percent
                 .map_or_else(|| "—".into(), |cpu| format!("{cpu:.1}%"));
+            let cpu = if group.is_some_and(|g| g.partial) {
+                format!("~{cpu}")
+            } else {
+                cpu
+            };
             cells.push(Line::from(cpu).right_aligned());
         }
         if page.last_column >= 3 {

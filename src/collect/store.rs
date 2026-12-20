@@ -5,9 +5,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use crate::core::{
-    DiskInfo, Domain, Entry, GpuInfo, NetworkInfo, ProcessRow, SourceError, SystemInfo,
-};
+use crate::core::{DiskInfo, Domain, Entry, GpuInfo, NetworkInfo, SourceError, SystemInfo};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SampleState {
@@ -98,11 +96,14 @@ pub struct Snapshot {
     pub services: DomainView<Vec<Entry>>,
     pub startup: DomainView<Vec<Entry>>,
     pub sessions: DomainView<Vec<Entry>>,
-    pub processes: DomainView<Vec<ProcessRow>>,
+    pub processes: crate::query::ProcessSnapshot,
 }
 
 #[derive(Default)]
-pub struct Store(RwLock<Snapshot>);
+pub struct Store {
+    snapshot: RwLock<Snapshot>,
+    pub(crate) subscriptions: crate::query::Subscriptions,
+}
 
 impl Store {
     /// Only clone current handles under the lock. History stays in the store.
@@ -117,7 +118,7 @@ impl Store {
                 history: VecDeque::new(),
             }
         }
-        let s = self.0.read().unwrap_or_else(|e| e.into_inner());
+        let s = self.snapshot.read().unwrap_or_else(|e| e.into_inner());
         Snapshot {
             system: latest(&s.system),
             disks: latest(&s.disks),
@@ -130,7 +131,7 @@ impl Store {
 
     #[cfg(test)]
     pub(super) fn frame_view(&self) -> Snapshot {
-        self.0.read().unwrap().clone()
+        self.snapshot.read().unwrap().clone()
     }
 
     /// Update only changed domains under one read lock. The UI clears the
@@ -173,7 +174,7 @@ impl Store {
             dest.state = source.state;
             true
         }
-        let view = self.0.read().unwrap_or_else(|e| e.into_inner());
+        let view = self.snapshot.read().unwrap_or_else(|e| e.into_inner());
         let since = Instant::now().checked_sub(window);
         // Release potentially large old process and entry lists outside the lock.
         macro_rules! latest {
@@ -207,7 +208,7 @@ impl Store {
         domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
         update: impl FnOnce(&mut DomainView<T, H>) -> R,
     ) -> R {
-        let mut frame = self.0.write().unwrap_or_else(|e| e.into_inner());
+        let mut frame = self.snapshot.write().unwrap_or_else(|e| e.into_inner());
         update(domain(&mut frame))
     }
 

@@ -3,15 +3,8 @@ use crate::core::{ProcessRow, process_tree::ProcessTree};
 use crate::i18n::tr;
 use std::collections::HashSet;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum Sort {
-    #[default]
-    Pid,
-    Cpu,
-    Memory,
-    Name,
-    User,
-}
+use crate::config::ProcessMode;
+pub use crate::query::Field as Sort;
 
 impl Sort {
     pub const COLUMNS: [Self; 5] = [Self::Name, Self::Pid, Self::Cpu, Self::Memory, Self::User];
@@ -30,6 +23,7 @@ impl Sort {
 }
 
 pub struct Visible {
+    pub group: Option<Box<super::apps::Summary>>,
     pub matched: bool,
     pub index: usize,
     pub depth: usize,
@@ -38,7 +32,8 @@ pub struct Visible {
 
 #[derive(Default)]
 pub struct View {
-    pub tree: bool,
+    pub mode: ProcessMode,
+    pub folded_apps: HashSet<Identity>,
     pub sort: Sort,
     pub reversed: bool,
     pub filter: crate::ui::widgets::filter::Filter,
@@ -58,59 +53,49 @@ impl View {
             }
         )
     }
+    pub(super) fn compare(&self, a: &ProcessRow, b: &ProcessRow) -> std::cmp::Ordering {
+        if self.sort == Sort::Cpu && a.cpu_percent.is_some() != b.cpu_percent.is_some() {
+            return b.cpu_percent.is_some().cmp(&a.cpu_percent.is_some());
+        }
+        if self.sort == Sort::User && a.user.is_some() != b.user.is_some() {
+            return b.user.is_some().cmp(&a.user.is_some());
+        }
+        let order = match self.sort {
+            Sort::Pid => a.key.pid.cmp(&b.key.pid),
+            Sort::Cpu => b
+                .cpu_percent
+                .partial_cmp(&a.cpu_percent)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            Sort::Memory => b.memory_bytes.cmp(&a.memory_bytes),
+            Sort::Name => a.name.cmp(&b.name),
+            Sort::User => a.user.cmp(&b.user),
+        };
+        (if self.reversed {
+            order.reverse()
+        } else {
+            order
+        })
+        .then_with(|| a.key.pid.cmp(&b.key.pid))
+    }
     pub fn flatten(
         &self,
         rows: &[ProcessRow],
         tree: &std::cell::OnceCell<ProcessTree>,
     ) -> Vec<Visible> {
-        let filter = self.filter.query.to_lowercase();
-        let numeric = filter.bytes().all(|b| b.is_ascii_digit());
-        let contains = |text: &str| {
-            if text.is_ascii() {
-                text.as_bytes()
-                    .windows(filter.len())
-                    .any(|part| part.eq_ignore_ascii_case(filter.as_bytes()))
-            } else {
-                text.to_lowercase().contains(&filter)
-            }
-        };
-        let matches_row = |r: &ProcessRow| {
-            filter.is_empty()
-                || contains(&r.name)
-                || (numeric && r.key.pid.to_string().contains(&filter))
-                || r.user.as_deref().is_some_and(contains)
-        };
-        let compare = |&i: &usize, &j: &usize| {
-            let (a, b) = (&rows[i], &rows[j]);
-            if self.sort == Sort::Cpu && a.cpu_percent.is_some() != b.cpu_percent.is_some() {
-                return b.cpu_percent.is_some().cmp(&a.cpu_percent.is_some());
-            }
-            if self.sort == Sort::User && a.user.is_some() != b.user.is_some() {
-                return b.user.is_some().cmp(&a.user.is_some());
-            }
-            let order = match self.sort {
-                Sort::Pid => a.key.pid.cmp(&b.key.pid),
-                Sort::Cpu => b
-                    .cpu_percent
-                    .partial_cmp(&a.cpu_percent)
-                    .unwrap_or(std::cmp::Ordering::Equal),
-                Sort::Memory => b.memory_bytes.cmp(&a.memory_bytes),
-                Sort::Name => a.name.cmp(&b.name),
-                Sort::User => a.user.cmp(&b.user),
-            };
-            (if self.reversed {
-                order.reverse()
-            } else {
-                order
-            })
-            .then_with(|| a.key.pid.cmp(&b.key.pid))
-        };
-        if !self.tree {
+        let filter = &self.filter.query;
+        let expression = crate::query::Filter::search(filter);
+        let matches_row = |r: &ProcessRow| expression.matches(r);
+        let compare = |&i: &usize, &j: &usize| self.compare(&rows[i], &rows[j]);
+        if self.mode == ProcessMode::Apps {
+            return self.apps(rows, &expression);
+        }
+        if self.mode == ProcessMode::List {
             let mut indices: Vec<_> = (0..rows.len()).filter(|&i| matches_row(&rows[i])).collect();
             indices.sort_unstable_by(compare);
             return indices
                 .into_iter()
                 .map(|index| Visible {
+                    group: None,
                     index,
                     matched: true,
                     depth: 0,
@@ -157,6 +142,7 @@ impl View {
                 "▾ "
             };
             result.push(Visible {
+                group: None,
                 matched: matches[index],
                 index,
                 depth,

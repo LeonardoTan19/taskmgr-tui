@@ -17,7 +17,7 @@
     <a href="https://github.com/LeonardoTan19/taskmgr-tui"><strong>浏览仓库 »</strong></a>
     <br />
     <br />
-    <a href="docs/ARCHITECTURE.md">架构文档</a> · <a href="docs/KEYBINDINGS.md">按键手册</a> · <a href="CHANGELOG.md">更新记录</a>
+    <a href="docs/ARCHITECTURE.md">架构文档</a> · <a href="docs/KEYBINDINGS.md">按键手册</a> · <a href="docs/ROADMAP.md">路线图</a> · <a href="CHANGELOG.md">更新记录</a>
   </p>
 </div>
 
