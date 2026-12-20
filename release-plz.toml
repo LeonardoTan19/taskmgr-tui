@@ -1,5 +1,7 @@
 [workspace]
 git_only = true
 release_always = false
+# Require a feature, fix, performance change, revert, or explicit breaking change.
+release_commits = '^((feat|fix|perf|revert)(\([^)]+\))?|[a-zA-Z][\w-]*(\([^)]+\))?!):'
 semver_check = false
 changelog_update = true
