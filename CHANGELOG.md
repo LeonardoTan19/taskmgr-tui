@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.8...v0.1.9) - 2026-12-20
+
+### Added
+
+- 支持录制回放、区间统计、双文件对比与 CSV 导出
+
+### Other
+
+- 更新架构设计基线至 v1.7.0，规划后续里程碑
+
 ## [0.1.8](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.7...v0.1.8) - 2026-12-15
 
 ### Added
