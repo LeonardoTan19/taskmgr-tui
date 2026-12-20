@@ -25,18 +25,8 @@
 <details>
   <summary>目录</summary>
   <ol>
-    <li><a href="#关于项目">关于项目</a>
-      <ul>
-        <li><a href="#built-with">Built With</a></li>
-      </ul>
-    </li>
-    <li><a href="#开始使用">开始使用</a>
-      <ul>
-        <li><a href="#环境要求">环境要求</a></li>
-        <li><a href="#构建">构建</a></li>
-        <li><a href="#安装">安装</a></li>
-      </ul>
-    </li>
+    <li><a href="#关于项目">关于项目</a></li>
+    <li><a href="#安装">安装</a></li>
     <li><a href="#使用">使用</a>
       <ul>
         <li><a href="#键盘操作">键盘操作</a></li>
@@ -57,47 +47,8 @@
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
-### Built With
-
-| 用途 | 选择 |
-|---|---|
-| 语言 | Rust（edition 2024） |
-| TUI | ratatui + crossterm |
-| 系统数据 | sysinfo；进程身份核验与控制、服务、启动项、登录会话由平台原生实现补充 |
-| 序列化 | serde、serde_json、toml |
-| CLI | clap |
-| 日志 | tracing + tracing-subscriber + tracing-appender |
-| 错误 | color-eyre |
-| 国际化 | 编译期嵌入 TOML，运行时切换语言 |
-
-<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
-
 <!-- GETTING STARTED -->
-## 开始使用
-
-### 环境要求
-
-- Windows 或 Linux
-- 从源码构建需要 Rust 1.95 及以上
-- 交互界面需要终端，命令行录制可在无界面环境运行
-
-### 构建
-
-```bash
-git clone https://github.com/LeonardoTan19/taskmgr-tui.git
-cd taskmgr-tui
-cargo build --release
-```
-
-运行：
-
-```bash
-cargo run -- --readonly   # 只读查看
-cargo run                 # 正常运行
-cargo test
-```
-
-### 安装
+## 安装
 
 **一键安装（推荐）**
 
@@ -113,29 +64,31 @@ Windows PowerShell：
 irm https://raw.githubusercontent.com/LeonardoTan19/taskmgr-tui/main/scripts/install.ps1 | iex
 ```
 
-**手动下载**
+也可以从 [Releases](https://github.com/LeonardoTan19/taskmgr-tui/releases) 下载适合你系统和架构的压缩包。
 
-从 [Releases](https://github.com/LeonardoTan19/taskmgr-tui/releases) 下载：
+<details>
+<summary>从源码构建与测试（需要 Rust 1.95 或更高版本）</summary>
 
-| 平台 | 架构 | 文件 |
-|---|---|---|
-| Linux（glibc） | x86_64 | `taskmgr-tui-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux（musl） | x86_64 | `taskmgr-tui-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz` |
-| Linux（glibc） | aarch64 | `taskmgr-tui-vX.Y.Z-aarch64-unknown-linux-gnu.tar.gz` |
-| Windows | x86_64 | `taskmgr-tui-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
+```bash
+git clone https://github.com/LeonardoTan19/taskmgr-tui.git
+cd taskmgr-tui
+cargo build --release --locked
+cargo test --locked
+```
+
+</details>
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
 <!-- USAGE -->
 ## 使用
 
-启动后默认进入进程页。按 `Tab` 依次查看性能、服务、启动项和登录会话。
+在终端中启动后，按 `Tab` 切换页面，按 `q` 退出。
 
 ```bash
-taskmgr-tui                       # 正常运行
-taskmgr-tui --readonly            # 只读查看，仍可录制
-taskmgr-tui --lang zh-CN          # 使用中文界面
-taskmgr-tui --config config.toml  # 指定配置文件
+taskmgr-tui               # 打开进程页
+taskmgr-tui --readonly    # 只读查看，仍可录制
+taskmgr-tui --help        # 查看命令行选项
 ```
 
 ### 键盘操作
@@ -157,6 +110,8 @@ taskmgr-tui record --process-name game.exe
 Linux 默认保存到 `$XDG_DATA_HOME/taskmgr-tui/recordings/`（通常在 `~/.local/share/` 下），
 Windows 默认保存到 `%LOCALAPPDATA%\taskmgr-tui\recordings\`。
 按名称录制时，如有重名进程，会选取最近启动的实例。分享前请检查文件中的进程名和可执行文件路径。
+
+开发版支持[录制回放、区间对比与 CSV 导出](docs/REPLAY.md)。
 
 ### 配置
 

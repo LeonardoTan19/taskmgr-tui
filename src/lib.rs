@@ -11,6 +11,7 @@ mod core;
 mod events;
 mod logging;
 mod record;
+mod replay;
 mod sources;
 mod terminal;
 mod ui;
@@ -39,6 +40,17 @@ pub fn run() -> Result<()> {
         return Ok(record::headless::run(&settings, options)?);
     }
 
+    let mut playback = match &cli.command {
+        Some(cli::Command::Replay(options)) => {
+            let mut playback = replay::Playback::open(options)?;
+            if options.summary || options.csv.is_some() {
+                return Ok(playback.report(options.csv.as_deref())?);
+            }
+            Some(playback)
+        }
+        _ => None,
+    };
+
     // Worker panics are isolated locally. Printing a panic report while the
     // alternate screen is active would corrupt it, even for a caught panic.
     let previous = std::panic::take_hook();
@@ -51,6 +63,9 @@ pub fn run() -> Result<()> {
     }));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut session = terminal::init()?;
+        if let Some(playback) = &mut playback {
+            return playback.run(&mut session);
+        }
         app::run(&mut session, settings, &cli, path.as_deref(), log.as_ref())
     }));
     std::panic::set_hook(previous);

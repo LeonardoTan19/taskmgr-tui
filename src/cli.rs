@@ -40,4 +40,6 @@ impl crate::config::Settings {
 pub enum Command {
     /// 前台录制系统性能，可附加一个进程。按 Ctrl+C 停止
     Record(crate::record::headless::Options),
+    /// 只读回放 JSONL v1，支持区间统计与导出
+    Replay(crate::replay::Options),
 }

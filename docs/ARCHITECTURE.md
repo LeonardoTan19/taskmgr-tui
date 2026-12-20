@@ -1,6 +1,6 @@
 # taskmgr-tui 架构设计
 
-> 文档版本：v1.7.0
+> 文档版本：v1.8.0
 > 最后更新：2026-12-20
 > 状态：设计基线
 > 约定：实现与本文档冲突时，先更新文档，再修改代码。
@@ -37,7 +37,7 @@ taskmgr-tui 是一个运行在终端里的跨平台任务管理器，支持 Wind
 
 - 不做 GUI / Web / 远程监控，仅本机 TUI 与本地录制。
 - 不做运行时插件加载（动态库 / WASM）；扩展通过编译期模块与 trait 完成。
-- 不把录制文件回放进 TUI 图表；录制是独立的会话文件，当前实现只写不读。
+- 不将回放数据注入实时 Store，历史 PID 不参与实时操作。
 - 不引入 async 运行时，采用“线程 + 不可变快照 + 通道”。
 - 不做硬件温度、风扇、电压等传感器展示（GPU 温度也不做）。
 - 不实现 Windows 任务管理器式的“按应用/窗口分组”；
@@ -99,6 +99,7 @@ taskmgr-tui 是一个运行在终端里的跨平台任务管理器，支持 Wind
 | 数据源层 | `sources/` | sysinfo 适配、平台原生数据源、写操作 | `core`, `common` |
 | 调度层 | `collect/` | 分域采样、差分、历史、共享快照 | `core`, `sources`, `common` |
 | 命令层 | `commands/` | 写命令、执行队列、安全策略、结果 | `core`, `sources`, `common` |
+| 回放层 | `replay/` | 离线回放、区间分析与导出 | `i18n` |
 | 记录层 | `record/` | 会话录制、JSONL 格式、headless 入口 | `core`, `collect`, `config`, `common` |
 | 渲染层 | `ui/` | 布局、组件、页签绘制、页面契约 | `core`, `config`, `collect`, `i18n`, `common` |
 | 事件层 | `events/` | 输入、定时、命令结果与通知的合并 | `crossterm`, `core`, `collect`, `commands`, `common` |
@@ -356,8 +357,7 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 - 写入慢于采样时，中间的点和峰值可能未被记录。错过写入时刻时跳过该次写入，
   不补写旧行。重复读取同一个点和未读取的中间采样点均不计入 `dropped`。
 - 支持只录制系统指标，也支持附加一个目标进程。
-- 录制器只写 JSONL。§18.2 规划的 CSV 导出由回放分析功能提供。
-- 0.1.8 尚不支持在 TUI 中回放录制文件。
+- 录制器只写 JSONL。CSV 导出由独立的回放分析入口提供。
 
 #### 录制内容
 
@@ -456,6 +456,19 @@ output_dir = ""      # 空表示平台默认目录
 taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
                [--process <pid> | --process-name <name>]
 ```
+
+#### 离线回放 `replay/`
+
+`lib.rs` 在启动实时采样和执行器之前分派 `replay`。交互模式复用终端恢复机制，
+`--summary` 与 `--csv` 直接输出并退出。文件内容不触发实时操作。
+
+- `reader.rs` 逐行扫描 v1，每 64 个有效样本记录文件偏移、上次时间和累计时间。
+  相邻 `t` 的非负差值构成相对时间轴。回拨按零间隔处理，超过两倍写入周期标记疑似断档。
+  跳过损坏行。缺少有效 footer 时仍允许回放，无法据此确定丢弃数。
+- `view.rs` 按单调时钟控制播放，使用独立的[回放按键](REPLAY.md#回放按键)。
+- `analysis.rs` 按相对时间闭区间扫描，连续相同 `source_t` 的 ready 样本按域只计一次。
+  峰值位置采用首次出现的相对写入时间。对比按相同指标与设备 ID 配对，单侧缺失显示占位符。
+  CSV 按文件 A、B 顺序保留逐次写入的源时间、状态、单位与原始数值。
 
 ### 5.5 `app/`
 
@@ -988,6 +1001,7 @@ taskmgr-tui/
 │   │   └── windows/ { mod, process, service, startup, session }
 │   ├── collect/    { mod, sampler, snapshot, diff, history, store }
 │   ├── commands/   { mod, command, executor, policy, process, service, startup }
+│   ├── replay/     { mod, reader, analysis, view }
 │   ├── record/     { mod, recorder, format, headless }
 │   ├── ui/
 │   │   ├── { mod, theme, layout }
@@ -1168,7 +1182,7 @@ Criterion 的间接依赖 `alloca` 包含 C 代码。交叉检查 `--all-targets
 
 ### 18.2 0.1.x 后续 · 里程碑 8 — 录制回放与历史分析
 
-以下为后续交付计划。研究依据、交互示例和实验矩阵见 [0.2 研究提案](0.2-research.md)。
+里程碑 8 已在开发版实现，9–14 为后续计划。研究依据、交互示例和实验矩阵见 [0.2 研究提案](0.2-research.md)。
 应用版本与本文档版本分别维护。
 
 1. 从 `taskmgr-tui replay run.jsonl` 打开 JSONL v1，以稀疏文件偏移索引支持大文件定位。
@@ -1230,6 +1244,7 @@ TUI、CLI 与录制器依赖该 crate。终端、clap、翻译、输出格式和
 
 | 版本 | 日期 | 说明 |
 |---|---|---|
+| v1.8.0 | 2026-12-20 | 增加独立回放入口、稀疏索引、区间统计、对比和 CSV 导出。 |
 | v1.7.0 | 2026-12-20 | 纳入里程碑 8–14，规划 0.1.x 回放与历史分析、0.2 功能扩展和 0.3 独立监视 crate。 |
 | v1.6.0 | 2026-12-15 | 记录库与二进制入口拆分、Criterion 基准和同时间戳历史同步规则，核对录制期间的采样策略。 |
 | v1.5.0 | 2026-12-15 | 明确分组键位、列表翻页、进程树批量折叠及内存图表纵轴规则。 |
