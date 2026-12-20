@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.9...v0.1.10) - 2026-12-20
+
+### Added
+
+- 支持共享进程查询、Windows 应用分组与默认视图配置
+
+### Other
+
+- 跳过 PR 开发版打包并与正式发布共享编译缓存
+- 上传双平台开发版并限制触发版本升级的提交类型
+
 ## [0.1.9](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.8...v0.1.9) - 2026-12-20
 
 ### Added
