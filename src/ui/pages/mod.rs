@@ -73,6 +73,25 @@ impl Pages {
         false
     }
 
+    pub(crate) fn performance_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
+        if self.active == Tab::Performance && self.settings.is_none() && !self.screen.is_empty() {
+            self.performance.status_age(snapshot)
+        } else {
+            None
+        }
+    }
+
+    /// Called only when neither the snapshot, input nor the status has changed.
+    pub(crate) fn prepare_chart_tick(&mut self, now: std::time::Instant) -> bool {
+        self.performance.reuse_metric = self.active == Tab::Performance
+            && self.settings.is_none()
+            && self
+                .performance
+                .next_column
+                .is_some_and(|deadline| now >= deadline);
+        self.performance.reuse_metric
+    }
+
     pub fn set_history_window(&mut self, window: std::time::Duration) {
         self.performance.window = Some(window);
     }

@@ -114,17 +114,6 @@ fn run_loop(
             .as_ref()
             .map(|r| (r.start.elapsed().as_secs(), r.samples()));
         dirty |= displayed_recording != progress;
-        let performance = state.pages.active == crate::ui::Tab::Performance;
-        // Update stale ages and the moving time axis even if a source stops.
-        let age = if performance
-            || matches!(
-                state.displayed.processes.state,
-                SampleState::Stopped | SampleState::Failed(_)
-            ) {
-            Some(started.elapsed().as_secs())
-        } else {
-            None
-        };
         let want_apps =
             state.pages.active == crate::ui::Tab::Processes && state.pages.processes.applications();
         if want_apps != applications.is_some() {
@@ -153,7 +142,15 @@ fn run_loop(
             reloaded = false;
         }
         let changed = sampler.update_frame(&mut state.displayed, active, settings.history_window);
-        if changed || dirty || age != displayed_age {
+        let age = if matches!(
+            state.displayed.processes.state,
+            SampleState::Stopped | SampleState::Failed(_)
+        ) {
+            Some(started.elapsed().as_secs())
+        } else {
+            state.pages.performance_age(&state.displayed)
+        };
+        if changed || dirty || age != displayed_age || state.pages.prepare_chart_tick(now) {
             displayed_recording = progress;
             let status = progress.map(|(seconds, count)| {
                 let elapsed = format!(

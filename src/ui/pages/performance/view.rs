@@ -24,17 +24,33 @@ use ratatui::{
 use super::{Metric, PerformancePage, Series, Unit, Window, metric, rate};
 impl PerformancePage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
+        self.next_column = None;
+        let reuse = std::mem::take(&mut self.reuse_metric);
         let area = frame.area();
         if !layout::fits(area, Tab::Performance) {
             frame.render_widget(tr("dialog.small"), area);
             return;
         }
         self.update(ctx.snapshot);
+        let now = Instant::now();
         let window = Window {
-            now: Instant::now(),
+            origin: *self.origin.get_or_insert(now),
+            now,
             span: self.window.unwrap_or(Duration::from_secs(60)),
         };
-        let metric = metric(ctx.snapshot, &self.rows[self.selected], window);
+        let metric = match self.last_metric.take() {
+            Some(mut cached) if reuse => {
+                // Points are newest first. Expired peaks must also leave the y-axis scale.
+                for curve in &mut cached.series {
+                    let keep = curve
+                        .values
+                        .partition_point(|(t, _)| now.duration_since(*t) <= window.span);
+                    curve.values.truncate(keep);
+                }
+                cached
+            }
+            _ => metric(ctx.snapshot, &self.rows[self.selected], window),
+        };
         let [title, body, status, keys] = layout::regions(area);
         chrome::tabs(frame, title, Tab::Performance, ctx.readonly, String::new());
         let [list, detail] = if body.width >= 68 {
@@ -79,8 +95,9 @@ impl PerformancePage {
         frame.render_stateful_widget(menu, menu_area, &mut state);
         self.scroll
             .draw(frame, viewport, self.rows.len(), self.offset);
-        draw_metric(frame, detail, &metric, window);
-        status_bar::draw(frame, status, ctx.message, || metric.status);
+        self.next_column = draw_metric(frame, detail, &metric, window);
+        status_bar::draw(frame, status, ctx.message, || metric.status.clone());
+        self.last_metric = Some(metric);
         self.shortcuts.draw(
             frame,
             keys,
@@ -94,7 +111,12 @@ impl PerformancePage {
     }
 }
 
-pub(super) fn draw_metric(frame: &mut Frame<'_>, area: Rect, metric: &Metric, window: Window) {
+pub(super) fn draw_metric(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    metric: &Metric,
+    window: Window,
+) -> Option<Instant> {
     let [summary, chart] = Layout::vertical([
         Length(((metric.detail.lines().count() + 2) as u16).min(area.height)),
         Fill(1),
@@ -107,7 +129,7 @@ pub(super) fn draw_metric(frame: &mut Frame<'_>, area: Rect, metric: &Metric, wi
         summary,
     );
     if metric.series.is_empty() || chart.height < 4 || chart.width < 18 {
-        return;
+        return None;
     }
     // Keep the key outside the plot, including when the graph is short.
     let mut legend = Line::default();
@@ -160,7 +182,7 @@ pub(super) fn draw_metric(frame: &mut Frame<'_>, area: Rect, metric: &Metric, wi
         left,
     );
     frame.render_widget(Line::from(tr("perf.now")).dark_gray(), right);
-    draw_bars(frame, plot, &metric.series, window, max);
+    draw_bars(frame, plot, &metric.series, window, max)
 }
 
 // A terminal cell has a single foreground color. Bin samples by display column,
@@ -171,19 +193,35 @@ pub(super) fn draw_bars(
     series: &[Series],
     window: Window,
     max: f64,
-) {
-    if plot.is_empty() || series.is_empty() {
-        return;
+) -> Option<Instant> {
+    if plot.is_empty() || series.is_empty() || window.span.is_zero() {
+        return None;
     }
     let width = usize::from(plot.width);
-    let span = window.span.as_secs_f64();
-    let mut columns = vec![None::<f64>; width * series.len()];
+    // Anchor all samples to the same monotonic grid. Extra draws caused by
+    // input must neither move the grid nor restart the column timer.
+    let step =
+        (window.span / u32::from(plot.width.saturating_sub(1).max(1))).max(Duration::from_nanos(1));
+    let phase = window.now.duration_since(window.origin).as_nanos() % step.as_nanos();
+    let phase = Duration::new(
+        (phase / 1_000_000_000) as u64,
+        (phase % 1_000_000_000) as u32,
+    );
+    let boundary = window.now - phase;
+    let mut populated = false;
+    let mut columns = vec![None::<(f64, f64)>; width * series.len()];
     for (i, curve) in series.iter().enumerate() {
         for &(t, value) in &curve.values {
-            let age = window.now.saturating_duration_since(t).as_secs_f64();
-            let x = ((1. - age / span) * (width - 1) as f64).round() as usize;
-            let peak = &mut columns[x * series.len() + i];
-            *peak = Some(peak.map_or(value, |prev| prev.max(value)));
+            if t > window.now || window.now.duration_since(t) > window.span {
+                continue;
+            }
+            let age = boundary.saturating_duration_since(t);
+            let offset = age.as_nanos().div_ceil(step.as_nanos());
+            let x = (width - 1).saturating_sub(offset as usize);
+            populated = true;
+            let (low, high) = columns[x * series.len() + i].get_or_insert((value, value));
+            *low = low.min(value);
+            *high = high.max(value);
         }
     }
     let buf = frame.buffer_mut();
@@ -194,7 +232,7 @@ pub(super) fn draw_bars(
             column
                 .iter()
                 .enumerate()
-                .filter_map(|(i, v)| v.map(|v| (v, i))),
+                .filter_map(|(i, v)| v.map(|(low, high)| (high, low, i))),
         );
         bars.sort_by(|a, b| a.0.total_cmp(&b.0));
         // Keep the full height even if two boundaries fall in the same cell.
@@ -203,20 +241,20 @@ pub(super) fn draw_bars(
                 .round()
                 .clamp(1., plot.height as f64 * 4.) as u32
         };
-        let Some(&(peak, _)) = bars.last() else {
+        let Some(&(peak, _, _)) = bars.last() else {
             continue;
         };
         let peak_dots = dots_for(peak);
         let mut filled = 0;
-        for &(value, i) in &bars {
-            let height = dots_for(value).div_ceil(4);
+        for &(high, low, i) in &bars {
+            let height = dots_for(high).div_ceil(4);
+            let low_dots = if low == high {
+                peak_dots
+            } else {
+                dots_for(low)
+            };
             for y in filled..height {
-                let symbol = match peak_dots - y * 4 {
-                    1 => '⣀',
-                    2 => '⣤',
-                    3 => '⣶',
-                    _ => '⣿',
-                };
+                let symbol = bar_cell(low_dots.saturating_sub(y * 4), peak_dots - y * 4);
                 buf[(plot.x + x as u16, plot.bottom() - 1 - y as u16)]
                     .set_char(symbol)
                     .set_fg(series[i].color);
@@ -224,4 +262,17 @@ pub(super) fn draw_bars(
             filled = height;
         }
     }
+    if populated {
+        boundary.checked_add(step)
+    } else {
+        None
+    }
+}
+
+// Braille dots run from bottom to top as 7,3,2,1 on the left and
+// 8,6,5,4 on the right. Equal extrema form the original solid bar.
+fn bar_cell(low: u32, high: u32) -> char {
+    const LEFT: [u32; 5] = [0, 0x40, 0x44, 0x46, 0x47];
+    const RIGHT: [u32; 5] = [0, 0x80, 0xa0, 0xb0, 0xb8];
+    char::from_u32(0x2800 | LEFT[low.min(4) as usize] | RIGHT[high.min(4) as usize]).unwrap()
 }

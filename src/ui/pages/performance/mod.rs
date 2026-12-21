@@ -35,16 +35,30 @@ struct Series {
     values: Vec<(Instant, f64)>,
 }
 
+fn visible_age<T, H>(domain: &DomainView<T, H>) -> Option<Duration> {
+    domain.sampled_instant.map(|t| t.elapsed()).filter(|age| {
+        domain.state != SampleState::Ready || *age > domain.interval.saturating_mul(3)
+    })
+}
+
+impl PerformancePage {
+    pub(in crate::ui) fn status_age(&self, s: &crate::collect::Snapshot) -> Option<u64> {
+        let age = match self.rows.get(self.selected)?.category {
+            Category::Cpu | Category::Memory => visible_age(&s.system),
+            Category::Disk => visible_age(&s.disks),
+            Category::Network => visible_age(&s.networks),
+            Category::Gpu => visible_age(&s.gpus),
+        };
+        age.map(|age| age.as_secs())
+    }
+}
+
 fn health<T, H>(domain: &DomainView<T, H>) -> String {
     if let Some(text) = status_bar::health(domain) {
         return text;
     }
     let state = tr("health.ready");
-    if let Some(age) = domain
-        .sampled_instant
-        .map(|t| t.elapsed())
-        .filter(|a| *a > domain.interval.saturating_mul(3))
-    {
+    if let Some(age) = visible_age(domain) {
         return format!("{state}{}", msg!("health.age", seconds = age.as_secs()));
     }
     msg!(
@@ -55,6 +69,7 @@ fn health<T, H>(domain: &DomainView<T, H>) -> String {
 }
 #[derive(Clone, Copy)]
 struct Window {
+    origin: Instant,
     now: Instant,
     span: Duration,
 }

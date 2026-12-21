@@ -59,6 +59,10 @@ impl MenuSource {
 #[derive(Default)]
 pub struct PerformancePage {
     menu_source: Option<MenuSource>,
+    pub(super) last_metric: Option<super::Metric>,
+    pub(in crate::ui) reuse_metric: bool,
+    pub(super) origin: Option<std::time::Instant>,
+    pub(in crate::ui) next_column: Option<std::time::Instant>,
     pub(in crate::ui) window: Option<std::time::Duration>,
     pub(super) selected: usize,
     pub(super) rows: Vec<Row>,

@@ -14,6 +14,7 @@ fn metric(s: &Snapshot, row: &Row) -> Metric {
         s,
         row,
         Window {
+            origin: Instant::now(),
             now: Instant::now(),
             span: Duration::from_secs(60),
         },
@@ -265,6 +266,7 @@ fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
         })
         .into();
     let window = Window {
+        origin: now,
         now,
         span: Duration::from_secs(10),
     };
@@ -273,7 +275,10 @@ fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
     let m = super::metric(&s, &page.rows[0], window);
     assert_eq!(m.series[0].values.len(), 2);
     let mut term = Terminal::new(TestBackend::new(90, 22)).unwrap();
-    term.draw(|f| draw_metric(f, f.area(), &m, window)).unwrap();
+    term.draw(|f| {
+        draw_metric(f, f.area(), &m, window);
+    })
+    .unwrap();
     let screen = term.backend().to_string();
     assert!(screen.contains("-10s"));
     assert!(
@@ -290,6 +295,7 @@ fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
 fn bars_follow_the_smaller_series_at_each_sample() {
     let now = Instant::now();
     let window = Window {
+        origin: now,
         now,
         span: Duration::from_secs(3),
     };
@@ -308,7 +314,9 @@ fn bars_follow_the_smaller_series_at_each_sample() {
     ];
     let mut terminal = Terminal::new(TestBackend::new(4, 10)).unwrap();
     terminal
-        .draw(|frame| draw_bars(frame, frame.area(), &series, window, 100.))
+        .draw(|frame| {
+            draw_bars(frame, frame.area(), &series, window, 100.);
+        })
         .unwrap();
     let buf = terminal.backend().buffer();
     for (x, low, high) in [
@@ -332,7 +340,9 @@ fn bars_follow_the_smaller_series_at_each_sample() {
     };
     let mut terminal = Terminal::new(TestBackend::new(40, 15)).unwrap();
     terminal
-        .draw(|frame| draw_metric(frame, frame.area(), &metric, window))
+        .draw(|frame| {
+            draw_metric(frame, frame.area(), &metric, window);
+        })
         .unwrap();
     let buf = terminal.backend().buffer();
     for (label, color) in [("读", palette().accent), ("写", Color::LightMagenta)] {
@@ -397,4 +407,100 @@ fn menu_reuses_core_labels_until_structure_or_language_changes() {
     page.update(&s);
     assert_eq!(page.selected, 0);
     assert_eq!(page.rows.len(), 6);
+}
+
+#[test]
+fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
+    let origin = Instant::now();
+    let at = |ms| origin + Duration::from_millis(ms);
+    let series = [Series {
+        name: "CPU",
+        color: palette().accent,
+        values: vec![(at(2000), 20.), (at(500), 10.), (origin, 100.)],
+    }];
+    let render_at = |ms, width| {
+        let window = Window {
+            origin,
+            now: at(ms),
+            span: Duration::from_secs(4),
+        };
+        let mut terminal = Terminal::new(TestBackend::new(width, 2)).unwrap();
+        let mut next = None;
+        terminal
+            .draw(|frame| {
+                next = draw_bars(frame, frame.area(), &series, window, 100.);
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let heights: Vec<_> = (0..width)
+            .map(|x| (0..2).filter(|&y| buf[(x, y)].symbol() != " ").count())
+            .collect();
+        (heights, next)
+    };
+    assert_eq!(render_at(2000, 5), (vec![0, 0, 2, 0, 1], Some(at(3000))));
+    assert_eq!(render_at(2999, 5), render_at(2000, 5));
+    assert_eq!(render_at(3000, 5), (vec![0, 2, 0, 1, 0], Some(at(4000))));
+    assert_eq!(render_at(3000, 9).1, Some(at(3500)));
+    assert_eq!(render_at(4001, 5).0, vec![1, 0, 1, 0, 0]);
+    assert_eq!(render_at(6001, 5), (vec![0; 5], None));
+}
+
+#[test]
+fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
+    let mut page = PerformancePage::default();
+    let mut s = Snapshot::default();
+    let now = Instant::now();
+    let sample = SystemInfo {
+        cpu_percent: Some(12.),
+        ..Default::default()
+    };
+    s.system
+        .history
+        .push_back((now, Arc::new(sample.project(&mut Arc::default()))));
+    render(&mut page, &s, 100, 24);
+    assert!(page.next_column.is_some());
+    let values = &mut page.last_metric.as_mut().unwrap().series[0].values;
+    values.push((now - Duration::from_secs(61), 99.));
+    let ptr = values.as_ptr();
+    page.reuse_metric = true;
+    render(&mut page, &s, 100, 24);
+    let values = &page.last_metric.as_ref().unwrap().series[0].values;
+    assert_eq!(values.as_ptr(), ptr);
+    assert_eq!(values, &[(now, 12.)]);
+    s.system.history.clear();
+    render(&mut page, &s, 100, 24);
+    assert!(page.next_column.is_none());
+    render(&mut page, &s, 12, 3);
+    assert!(page.next_column.is_none());
+}
+
+#[test]
+fn dense_column_shows_both_extrema_in_either_sample_order() {
+    let now = Instant::now();
+    let window = Window {
+        origin: now,
+        now,
+        span: Duration::from_secs(4),
+    };
+    for (a, b) in [(100., 25.), (25., 100.)] {
+        let series = [Series {
+            name: "CPU",
+            color: palette().accent,
+            values: vec![
+                (now - Duration::from_millis(100), a),
+                (now - Duration::from_millis(300), 50.),
+                (now - Duration::from_millis(500), b),
+            ],
+        }];
+        let mut term = Terminal::new(TestBackend::new(5, 4)).unwrap();
+        term.draw(|f| {
+            draw_bars(f, f.area(), &series, window, 100.);
+        })
+        .unwrap();
+        let buf = term.backend().buffer();
+        assert_eq!(buf[(3, 3)].symbol(), "⣿");
+        for y in 0..3 {
+            assert_eq!(buf[(3, y)].symbol(), "⢸");
+        }
+    }
 }

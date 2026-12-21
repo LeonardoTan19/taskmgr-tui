@@ -355,3 +355,19 @@ fn narrow_footer_cycles_and_keeps_both_directions_clickable() {
         }
     }
 }
+
+#[test]
+fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
+    use std::time::{Duration, Instant};
+    let mut pages = Pages::default();
+    let now = Instant::now();
+    pages.performance.next_column = Some(now);
+    assert!(!pages.prepare_chart_tick(now));
+    pages.active = Tab::Performance;
+    assert!(!pages.prepare_chart_tick(now - Duration::from_millis(1)));
+    assert!(pages.prepare_chart_tick(now));
+    pages
+        .open_settings(Some(std::path::Path::new("src/config/default.toml")))
+        .unwrap();
+    assert!(!pages.prepare_chart_tick(now));
+}
