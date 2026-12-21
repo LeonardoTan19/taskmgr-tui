@@ -34,15 +34,15 @@ pub fn sessions() -> Entries {
                 continue;
             }
             let state = if session.State == WTSActive {
-                crate::core::EntryStatus::Active
+                crate::core::SessionState::Active
             } else if session.State == WTSDisconnected {
-                crate::core::EntryStatus::Disconnected
+                crate::core::SessionState::Disconnected
             } else {
-                crate::core::EntryStatus::Other
+                crate::core::SessionState::Other
             };
             rows.push(Entry {
                 name,
-                status: state,
+                status: crate::core::EntryStatus::Session(state),
                 detail: format!(
                     "ID {}  {}",
                     session.SessionId,

@@ -53,11 +53,7 @@ fn entry(machine: bool, group: &str, name: String, stamp: u64) -> Result<Entry, 
     Ok(Entry {
         name,
         detail,
-        status: match enabled {
-            Some(true) => crate::core::EntryStatus::Enabled,
-            Some(false) => crate::core::EntryStatus::Disabled,
-            None => crate::core::EntryStatus::Unknown,
-        },
+        status: crate::core::EntryStatus::Startup(enabled),
         change: enabled.map(|on| Change::Startup {
             id,
             enable: !on,

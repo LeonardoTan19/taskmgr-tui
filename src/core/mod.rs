@@ -74,29 +74,53 @@ impl Domain {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryStatus {
     Native(String),
-    Enabled,
-    Disabled,
-    #[cfg(windows)]
-    Unknown,
-    #[cfg(windows)]
-    Active,
-    #[cfg(windows)]
-    Disconnected,
-    #[cfg(windows)]
-    Other,
-    #[cfg(windows)]
-    Running,
-    #[cfg(windows)]
-    Stopped,
-    #[cfg(windows)]
-    Paused,
-    #[cfg(windows)]
-    Starting,
-    #[cfg(windows)]
-    Stopping,
-    #[cfg(windows)]
-    Transition,
+    Startup(Option<bool>),
+    #[allow(dead_code, reason = "Some session sources only report a terminal name")]
+    Session(SessionState),
+    Service {
+        state: ServiceState,
+        native: Option<String>,
+    },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "Some session sources only report a terminal name")]
+pub enum SessionState {
+    Active,
+    Disconnected,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceState {
+    Running,
+    Stopped,
+    #[allow(dead_code, reason = "Only pausable services report this state")]
+    Paused,
+    Starting,
+    Stopping,
+    Transition,
+    #[allow(
+        dead_code,
+        reason = "Some sources only distinguish running and stopped"
+    )]
+    Failed,
+    #[allow(
+        dead_code,
+        reason = "An active service need not have a running process"
+    )]
+    Active,
+}
+
+impl EntryStatus {
+    pub fn native_service(&self) -> Option<&str> {
+        match self {
+            Self::Service { native, .. } => native.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 impl From<&str> for EntryStatus {
     fn from(value: &str) -> Self {
         Self::Native(value.to_owned())

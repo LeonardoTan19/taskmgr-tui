@@ -59,11 +59,7 @@ fn list(dirs: &[PathBuf]) -> Entries {
                 id.clone(),
                 Entry {
                     name: fields.get("Name").copied().unwrap_or(&id).into(),
-                    status: if hidden {
-                        crate::core::EntryStatus::Disabled
-                    } else {
-                        crate::core::EntryStatus::Enabled
-                    },
+                    status: crate::core::EntryStatus::Startup(Some(!hidden)),
                     detail: path.display().to_string(),
                     change: writable.then(|| Change::Startup {
                         id,
@@ -203,7 +199,7 @@ mod tests {
         }
         assert_eq!(
             list(&dirs).unwrap()[0].status,
-            crate::core::EntryStatus::Enabled
+            crate::core::EntryStatus::Startup(Some(true))
         );
         fs::remove_dir_all(base).unwrap();
     }

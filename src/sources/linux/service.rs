@@ -67,6 +67,25 @@ fn classify(message: &str) -> SourceError {
     }
 }
 
+fn service_status(active: &str, sub: &str) -> crate::core::EntryStatus {
+    use crate::core::{EntryStatus, ServiceState::*};
+    let native = format!("{active}/{sub}");
+    let state = match (active, sub) {
+        ("active", "running") => Running,
+        ("active", _) => Active,
+        ("inactive", _) => Stopped,
+        ("failed", _) => Failed,
+        ("activating", _) => Starting,
+        ("deactivating", _) => Stopping,
+        ("reloading" | "refreshing", _) => Transition,
+        _ => return EntryStatus::Native(native),
+    };
+    EntryStatus::Service {
+        state,
+        native: Some(native),
+    }
+}
+
 fn parse(text: &str) -> Entries {
     text.lines()
         .filter(|line| !line.trim().is_empty())
@@ -85,7 +104,7 @@ fn parse(text: &str) -> Entries {
                 });
             Ok(Entry {
                 name: name.into(),
-                status: crate::core::EntryStatus::Native(format!("{status}/{sub}")),
+                status: service_status(status, sub),
                 detail: fields.collect::<Vec<_>>().join(" "),
                 change,
             })
@@ -124,6 +143,43 @@ pub(super) fn set(name: &str, start: bool, deadline: Instant) -> Result<(), Sour
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_states_preserve_native_text_and_action_eligibility() {
+        use crate::core::{EntryStatus, ServiceState::*};
+        for (active, sub, state, start) in [
+            ("active", "running", Running, Some(false)),
+            ("active", "exited", Active, Some(false)),
+            ("inactive", "dead", Stopped, Some(true)),
+            ("failed", "failed", Failed, Some(true)),
+            ("activating", "start", Starting, None),
+            ("deactivating", "stop", Stopping, None),
+            ("reloading", "reload", Transition, None),
+        ] {
+            let row = parse(&format!("demo.service loaded {active} {sub} Demo"))
+                .unwrap()
+                .remove(0);
+            assert_eq!(
+                row.status,
+                EntryStatus::Service {
+                    state,
+                    native: Some(format!("{active}/{sub}"))
+                }
+            );
+            assert_eq!(
+                row.change,
+                start.map(|start| Change::Service {
+                    name: "demo.service".into(),
+                    start
+                })
+            );
+        }
+        let row = parse("demo.service loaded future new Demo")
+            .unwrap()
+            .remove(0);
+        assert_eq!(row.status, EntryStatus::Native("future/new".into()));
+        assert!(row.change.is_none());
+    }
+
     #[test]
     fn parse_states_and_permissions() {
         let rows = parse(include_str!("../../../tests/fixtures/systemctl.txt")).unwrap();

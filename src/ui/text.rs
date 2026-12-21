@@ -1,5 +1,5 @@
 use crate::{
-    core::{Change, EntryStatus, SourceError},
+    core::{Change, EntryStatus, ServiceState, SessionState, SourceError},
     i18n::tr,
 };
 impl std::fmt::Display for SourceError {
@@ -47,28 +47,53 @@ impl EntryStatus {
     pub fn label(&self) -> &str {
         match self {
             Self::Native(s) => s,
-            Self::Enabled => tr("status.enabled"),
-            Self::Disabled => tr("status.disabled"),
-            #[cfg(windows)]
-            Self::Unknown => tr("status.unknown"),
-            #[cfg(windows)]
-            Self::Active => tr("status.active"),
-            #[cfg(windows)]
-            Self::Disconnected => tr("status.disconnected"),
-            #[cfg(windows)]
-            Self::Other => tr("status.other"),
-            #[cfg(windows)]
-            Self::Running => tr("status.running"),
-            #[cfg(windows)]
-            Self::Stopped => tr("status.stopped"),
-            #[cfg(windows)]
-            Self::Paused => tr("status.paused"),
-            #[cfg(windows)]
-            Self::Starting => tr("status.starting"),
-            #[cfg(windows)]
-            Self::Stopping => tr("status.stopping"),
-            #[cfg(windows)]
-            Self::Transition => tr("status.transition"),
+            Self::Startup(enabled) => tr(match enabled {
+                Some(true) => "status.enabled",
+                Some(false) => "status.disabled",
+                None => "status.unknown",
+            }),
+            Self::Session(state) => tr(match state {
+                SessionState::Active => "status.active",
+                SessionState::Disconnected => "status.disconnected",
+                SessionState::Other => "status.other",
+            }),
+            Self::Service { state, .. } => tr(match state {
+                ServiceState::Running => "status.running",
+                ServiceState::Stopped => "status.stopped",
+                ServiceState::Paused => "status.paused",
+                ServiceState::Starting => "status.starting",
+                ServiceState::Stopping => "status.stopping",
+                ServiceState::Transition => "status.transition",
+                ServiceState::Failed => "status.service_failed",
+                ServiceState::Active => "status.active",
+            }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_statuses_follow_the_locale_but_native_text_is_verbatim() {
+        let original = crate::i18n::locale();
+        let native = EntryStatus::Native("active/running".into());
+        for (locale, running, active) in
+            [("en-US", "Running", "Active"), ("zh-CN", "运行中", "活动")]
+        {
+            crate::i18n::select(locale);
+            assert_eq!(
+                EntryStatus::Service {
+                    state: ServiceState::Running,
+                    native: Some("active/running".into())
+                }
+                .label(),
+                running
+            );
+            assert_eq!(EntryStatus::Session(SessionState::Active).label(), active);
+            assert_eq!(native.label(), "active/running");
+        }
+        crate::i18n::select(original);
     }
 }
