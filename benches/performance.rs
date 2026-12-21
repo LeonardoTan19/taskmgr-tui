@@ -5,8 +5,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use taskmgr_tui::{Domain, PageAction, PageCtx, Pages, PerformanceAction};
-use taskmgr_tui::{Project, Snapshot, SystemInfo, chart_points};
+use taskmgr_tui::bench::{Domain, PageAction, PageCtx, Pages, PerformanceAction};
+use taskmgr_tui::bench::{Project, Snapshot, SystemInfo, chart_points};
 
 fn performance(c: &mut Criterion) {
     let mut snapshot = Snapshot::default();

@@ -16,6 +16,14 @@ bench = false
 name = "taskmgr-tui"
 bench = false
 
+[features]
+bench = []
+query = []
+
+[[test]]
+name = "query"
+required-features = ["query"]
+
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 color-eyre = "0.6.5"
@@ -48,11 +56,14 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 [[bench]]
 name = "processes"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "performance"
 harness = false
+required-features = ["bench"]
 
 [[bench]]
 name = "store"
 harness = false
+required-features = ["bench"]

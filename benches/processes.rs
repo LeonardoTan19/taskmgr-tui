@@ -2,7 +2,7 @@ use std::{cell::OnceCell, hint::black_box, sync::Arc, time::Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use ratatui::{Terminal, backend::TestBackend};
-use taskmgr_tui::{
+use taskmgr_tui::bench::{
     DomainView, PageAction, PageCtx, Pages, ProcessKey, ProcessRow, ProcessSort, ProcessView,
     SampleState, Snapshot,
 };

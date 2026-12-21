@@ -10,6 +10,9 @@ mod config;
 mod core;
 mod events;
 mod logging;
+#[cfg(not(feature = "query"))]
+mod query;
+#[cfg(feature = "query")]
 pub mod query;
 mod record;
 mod replay;
@@ -20,12 +23,15 @@ mod ui;
 use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
 
-pub use collect::{DomainView, SampleState, Snapshot, Store, history::Project};
-pub use config::ProcessMode;
-pub use core::{Domain, ProcessKey, ProcessRow, SystemInfo};
-pub use ui::{
-    PageAction, PageCtx, Pages, PerformanceAction, ProcessSort, ProcessView, chart_points,
-};
+/// Unstable adapters for this repository's Criterion targets.
+#[cfg(feature = "bench")]
+pub mod bench {
+    pub use crate::collect::{DomainView, SampleState, Snapshot, Store, history::Project};
+    pub use crate::core::{Domain, ProcessKey, ProcessRow, SystemInfo};
+    pub use crate::ui::{
+        PageAction, PageCtx, Pages, PerformanceAction, ProcessSort, ProcessView, chart_points,
+    };
+}
 
 pub fn run() -> Result<()> {
     color_eyre::install()?;

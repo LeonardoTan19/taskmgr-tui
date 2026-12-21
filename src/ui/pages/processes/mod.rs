@@ -2,6 +2,7 @@ mod apps;
 mod state;
 mod tree;
 mod view;
+#[cfg(feature = "bench")]
 pub use tree::{Sort as ProcessSort, View as ProcessView};
 
 pub use state::{ProcessAction, ProcessPage};

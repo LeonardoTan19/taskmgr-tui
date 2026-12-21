@@ -83,7 +83,7 @@ impl View {
         tree: &std::cell::OnceCell<ProcessTree>,
     ) -> Vec<Visible> {
         let filter = &self.filter.query;
-        let expression = crate::query::Filter::search(filter);
+        let expression = crate::query::Search::new(filter);
         let matches_row = |r: &ProcessRow| expression.matches(r);
         let compare = |&i: &usize, &j: &usize| self.compare(&rows[i], &rows[j]);
         if self.mode == ProcessMode::Apps {
