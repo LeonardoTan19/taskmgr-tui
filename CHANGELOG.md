@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.2.0...v0.2.1) - 2026-12-21
+
+### Added
+
+- 支持实时监控界面的鼠标操作、滚动条和点击确认
+
 ## [0.2.0](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.1.9...v0.2.0) - 2026-12-20
 
 ### Added
