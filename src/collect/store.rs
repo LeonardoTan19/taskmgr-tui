@@ -50,13 +50,14 @@ impl<T, H> DomainView<T, H> {
         result: Result<Arc<T>, SourceError>,
         point: Option<Arc<H>>,
         capacity: usize,
+        clock: impl FnOnce() -> (Instant, SystemTime),
     ) -> (Option<Arc<T>>, Option<Arc<H>>) {
         match result {
             Ok(data) => {
-                let now = Instant::now();
+                let (now, wall) = clock();
                 let previous = self.data.replace(data);
                 self.state = SampleState::Ready;
-                self.sampled_at = Some(SystemTime::now());
+                self.sampled_at = Some(wall);
                 self.sampled_instant = Some(now);
                 // Process lists are latest-value only. Never retain all rows in history.
                 let Some(point) = point else {
@@ -137,6 +138,16 @@ impl Store {
     /// Update only changed domains under one read lock. The UI clears the
     /// frame when switching tabs or changing the requested history window.
     pub fn update_frame(&self, frame: &mut Snapshot, domain: Domain, window: Duration) -> bool {
+        self.update_frame_with_clock(frame, domain, window, Instant::now)
+    }
+
+    fn update_frame_with_clock(
+        &self,
+        frame: &mut Snapshot,
+        domain: Domain,
+        window: Duration,
+        clock: impl FnOnce() -> Instant,
+    ) -> bool {
         fn sync<T, H>(
             source: &DomainView<T, H>,
             dest: &mut DomainView<T, H>,
@@ -175,7 +186,7 @@ impl Store {
             true
         }
         let view = self.snapshot.read().unwrap_or_else(|e| e.into_inner());
-        let since = Instant::now().checked_sub(window);
+        let since = clock().checked_sub(window);
         // Release potentially large old process and entry lists outside the lock.
         macro_rules! latest {
             ($field:ident) => {{
@@ -219,13 +230,26 @@ impl Store {
         capacity: usize,
         ids: &mut Arc<[String]>,
     ) {
+        self.publish_with_clock(domain, result, capacity, ids, || {
+            (Instant::now(), SystemTime::now())
+        });
+    }
+
+    fn publish_with_clock<T: Project<H>, H>(
+        &self,
+        domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
+        result: Result<T, SourceError>,
+        capacity: usize,
+        ids: &mut Arc<[String]>,
+        clock: impl FnOnce() -> (Instant, SystemTime),
+    ) {
         let point = result
             .as_ref()
             .ok()
             .filter(|_| capacity > 0)
             .map(|v| Arc::new(v.project(ids)));
         let result = result.map(Arc::new);
-        drop(self.update(domain, |view| view.publish(result, point, capacity)));
+        drop(self.update(domain, |view| view.publish(result, point, capacity, clock)));
     }
 }
 
@@ -237,13 +261,17 @@ mod tests {
     fn domain_history_is_bounded_and_failures_keep_last_success() {
         let mut domain = DomainView::default();
         for value in 0..305 {
-            domain.publish(Ok(Arc::new(value)), Some(Arc::new(value)), 300);
+            domain.publish(Ok(Arc::new(value)), Some(Arc::new(value)), 300, || {
+                (Instant::now(), SystemTime::now())
+            });
         }
         assert_eq!(domain.history.len(), 300);
         assert_eq!(*domain.history[0].1, 5);
         let data = domain.data.clone().unwrap();
         let sampled = domain.sampled_instant;
-        domain.publish(Err(SourceError::Io), None, 300);
+        domain.publish(Err(SourceError::Io), None, 300, || {
+            panic!("failed samples must not read the clock")
+        });
         assert_eq!(domain.history.len(), 300);
         assert!(Arc::ptr_eq(&data, domain.data.as_ref().unwrap()));
         assert_eq!(domain.sampled_instant, sampled);
@@ -326,8 +354,10 @@ mod tests {
         let store = Store::default();
         let mut frame = Snapshot::default();
         let window = Duration::from_secs(60);
-        let publish = |n| {
-            store.publish_domain(
+        let start = Instant::now();
+        let now = start + window + Duration::from_secs(1);
+        let publish = |n, at| {
+            store.publish_with_clock(
                 |s| &mut s.system,
                 Ok(SystemInfo {
                     memory_used: n,
@@ -335,29 +365,36 @@ mod tests {
                 }),
                 3,
                 &mut Arc::default(),
+                || (at, SystemTime::UNIX_EPOCH + Duration::from_secs(10 - n)),
             )
         };
-        publish(1);
-        store.update(
-            |s| &mut s.system,
-            |v| v.history[0].0 -= Duration::from_secs(90),
-        );
-        publish(2);
+        publish(1, start);
+        publish(2, now - window);
         store.publish_domain(|s| &mut s.processes, Ok(vec![]), 0, &mut Arc::default());
-        assert!(store.update_frame(&mut frame, Domain::Performance, window));
+        assert!(store.update_frame_with_clock(&mut frame, Domain::Performance, window, || now));
         assert!(frame.processes.data.is_none());
         assert_eq!(frame.system.history.len(), 1);
+        assert_eq!(
+            frame.system.sampled_at,
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(8))
+        );
         let retained = frame.system.history[0].1.clone();
-        store.publish_domain(|s| &mut s.disks, Ok(vec![]), 3, &mut Arc::default());
-        publish(3);
-        assert!(store.update_frame(&mut frame, Domain::Performance, window));
+        store.publish_with_clock(
+            |s| &mut s.disks,
+            Ok(vec![]),
+            3,
+            &mut Arc::default(),
+            || (now, SystemTime::UNIX_EPOCH),
+        );
+        publish(3, now);
+        assert!(store.update_frame_with_clock(&mut frame, Domain::Performance, window, || now));
         assert!(Arc::ptr_eq(&retained, &frame.system.history[0].1));
         assert_eq!(frame.system.history.len(), 2);
         assert_eq!(frame.disks.history.len(), 1);
         for i in 4..=8 {
-            publish(i);
+            publish(i, now);
         }
-        assert!(store.update_frame(&mut frame, Domain::Performance, window));
+        assert!(store.update_frame_with_clock(&mut frame, Domain::Performance, window, || now));
         assert_eq!(
             frame
                 .system
@@ -375,7 +412,7 @@ mod tests {
         let mut frame = Snapshot::default();
         let time = Instant::now();
         for n in 1..=4 {
-            store.publish_domain(
+            store.publish_with_clock(
                 |s| &mut s.system,
                 Ok(SystemInfo {
                     memory_used: n,
@@ -383,15 +420,14 @@ mod tests {
                 }),
                 2,
                 &mut Arc::default(),
+                || (time, SystemTime::UNIX_EPOCH),
             );
-            store.update(
-                |s| &mut s.system,
-                |v| {
-                    v.sampled_instant = Some(time);
-                    v.history.back_mut().unwrap().0 = time;
-                },
-            );
-            assert!(store.update_frame(&mut frame, Domain::Performance, Duration::from_secs(60)));
+            assert!(store.update_frame_with_clock(
+                &mut frame,
+                Domain::Performance,
+                Duration::from_secs(60),
+                || time
+            ));
             assert_eq!(
                 frame
                     .system
