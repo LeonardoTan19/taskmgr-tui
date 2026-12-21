@@ -182,7 +182,7 @@ pub(super) fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
 
 #[test]
 fn tab_clicks_follow_display_width_and_modal_focus() {
-    use crate::{Snapshot, ui::FilterAction};
+    use crate::{collect::Snapshot, ui::FilterAction};
     use MouseEventKind::*;
     use ratatui::{Terminal, backend::TestBackend};
     let mut data = Snapshot::default();
@@ -217,7 +217,10 @@ fn tab_clicks_follow_display_width_and_modal_focus() {
 
 #[test]
 fn entry_mouse_uses_scrolled_rows_without_toggling() {
-    use crate::{SampleState, Snapshot, core::Entry};
+    use crate::{
+        collect::{SampleState, Snapshot},
+        core::Entry,
+    };
     use MouseEventKind::*;
     use ratatui::{Terminal, backend::TestBackend};
     let mut data = Snapshot::default();
@@ -267,7 +270,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
 
 #[test]
 fn footer_routes_visible_actions_and_isolates_filter_controls() {
-    use crate::{Snapshot, config::keys::Binding as B, ui::FilterAction};
+    use crate::{collect::Snapshot, config::keys::Binding as B, ui::FilterAction};
     use ratatui::{Terminal, backend::TestBackend};
     let mut data = Snapshot::default();
     data.processes.data = Some(Vec::new().into());
@@ -323,7 +326,7 @@ fn footer_routes_visible_actions_and_isolates_filter_controls() {
 
 #[test]
 fn narrow_footer_cycles_and_keeps_both_directions_clickable() {
-    use crate::{Snapshot, config::keys::Binding as B, ui::Control::Key};
+    use crate::{collect::Snapshot, config::keys::Binding as B, ui::Control::Key};
     use ratatui::{Terminal, backend::TestBackend};
     let ctx = PageCtx {
         snapshot: &Snapshot::default(),
@@ -372,4 +375,70 @@ fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
         .open_settings(Some(std::path::Path::new("src/config/default.toml")))
         .unwrap();
     assert!(!pages.prepare_chart_tick(now));
+}
+
+#[test]
+fn service_filter_accepts_localized_and_native_status_after_locale_change() {
+    use crate::{
+        collect::{SampleState, Snapshot},
+        core::{Entry, EntryStatus, ServiceState},
+        ui::FilterAction,
+    };
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut snapshot = Snapshot::default();
+    snapshot.services.state = SampleState::Ready;
+    snapshot.services.data = Some(
+        vec![Entry {
+            name: "demo.service".into(),
+            status: EntryStatus::Service {
+                state: ServiceState::Running,
+                native: Some("active/running".into()),
+            },
+            detail: "Example".into(),
+            change: None,
+        }]
+        .into(),
+    );
+    let ctx = PageCtx {
+        snapshot: &snapshot,
+        readonly: true,
+        message: None,
+        confirm: None,
+        termination: "",
+    };
+    let mut pages = Pages {
+        active: Tab::Services,
+        ..Default::default()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(140, 16)).unwrap();
+    let mut render = |pages: &mut Pages| {
+        terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    let original = crate::i18n::locale();
+    crate::i18n::select("zh-CN");
+    render(&mut pages);
+    for query in ["活动中", "运行中", "active/running"] {
+        for edit in [FilterAction::Clear, FilterAction::Begin]
+            .into_iter()
+            .chain(query.chars().map(FilterAction::Input))
+            .chain([FilterAction::Apply])
+        {
+            pages.handle(PageAction::Filter(edit), &ctx);
+        }
+        let screen = render(&mut pages);
+        assert_eq!(screen.contains("demo.service"), query != "活动中");
+    }
+    crate::i18n::select("en-US");
+    let screen = render(&mut pages);
+    assert!(screen.contains("Running"));
+    assert!(screen.contains("Example  [active/running]"));
+    crate::i18n::select(original);
 }

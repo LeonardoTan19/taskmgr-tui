@@ -152,6 +152,7 @@
 "status.paused" = "Paused"
 "status.refreshed" = "Refresh requested"
 "status.running" = "Running"
+"status.service_failed" = "Failed"
 "status.skipped" = "Skipped process %{pid}: exited or identity changed"
 "status.starting" = "Starting"
 "status.stopped" = "Stopped"

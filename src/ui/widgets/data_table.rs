@@ -21,7 +21,12 @@ pub fn draw<'a>(
         Row::new([
             clean_name(&r.name),
             clean_name(r.status.label()),
-            clean_name(&r.detail),
+            match r.status.native_service() {
+                Some(native) => {
+                    format!("{}  [{}]", clean_name(&r.detail), clean_name(native)).into()
+                }
+                None => clean_name(&r.detail),
+            },
         ])
     });
     let widths = if body.width < 54 {

@@ -152,6 +152,7 @@
 "status.paused" = "暂停"
 "status.refreshed" = "已请求刷新"
 "status.running" = "运行中"
+"status.service_failed" = "失败"
 "status.skipped" = "进程 %{pid} 已退出或身份已变，已跳过"
 "status.starting" = "启动中"
 "status.stopped" = "已停止"

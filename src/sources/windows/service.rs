@@ -43,12 +43,12 @@ pub fn services() -> Entries {
                     .map_err(|_| SourceError::Io)?;
                 let state = item.ServiceStatusProcess.dwCurrentState;
                 let status = match state {
-                    SERVICE_RUNNING => crate::core::EntryStatus::Running,
-                    SERVICE_STOPPED => crate::core::EntryStatus::Stopped,
-                    SERVICE_PAUSED => crate::core::EntryStatus::Paused,
-                    SERVICE_START_PENDING => crate::core::EntryStatus::Starting,
-                    SERVICE_STOP_PENDING => crate::core::EntryStatus::Stopping,
-                    _ => crate::core::EntryStatus::Transition,
+                    SERVICE_RUNNING => crate::core::ServiceState::Running,
+                    SERVICE_STOPPED => crate::core::ServiceState::Stopped,
+                    SERVICE_PAUSED => crate::core::ServiceState::Paused,
+                    SERVICE_START_PENDING => crate::core::ServiceState::Starting,
+                    SERVICE_STOP_PENDING => crate::core::ServiceState::Stopping,
+                    _ => crate::core::ServiceState::Transition,
                 };
                 let change =
                     matches!(state, SERVICE_RUNNING | SERVICE_STOPPED).then(|| Change::Service {
@@ -57,7 +57,10 @@ pub fn services() -> Entries {
                     });
                 rows.push(Entry {
                     name,
-                    status,
+                    status: crate::core::EntryStatus::Service {
+                        state: status,
+                        native: None,
+                    },
                     detail: item.lpDisplayName.to_string().unwrap_or_default(),
                     change,
                 });

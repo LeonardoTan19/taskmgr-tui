@@ -70,9 +70,14 @@ impl EntryList {
             .enumerate()
             .filter(|(_, row)| {
                 needle.is_empty()
-                    || [&row.name, row.status.label(), &row.detail]
-                        .iter()
-                        .any(|field| field.to_lowercase().contains(&needle))
+                    || [
+                        &row.name,
+                        row.status.label(),
+                        row.status.native_service().unwrap_or_default(),
+                        &row.detail,
+                    ]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(&needle))
             })
             .map(|(i, _)| i)
             .collect();
