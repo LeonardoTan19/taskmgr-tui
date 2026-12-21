@@ -43,7 +43,7 @@ impl Drop for Fixture {
 #[test]
 fn relative_ranges_cross_sparse_blocks_and_ignore_duplicate_sources() {
     let dir = Fixture::new("range");
-    for (name, start) in [("a", 1000), ("b", 99999)] {
+    for (name, start, offset) in [("a", 1000, 0), ("b", 99999, 10)] {
         let mut lines = vec![
             json!({"kind":"header","schema":2,"interval_ms":100,"domains":["system"]}).to_string(),
         ];
@@ -53,7 +53,7 @@ fn relative_ranges_cross_sparse_blocks_and_ignore_duplicate_sources() {
             }
             lines.push(
                 json!({"kind":"sample","seq":n+1,"t":start+n*100,
-                "system":{"state":"ready","source_t":start+n/2*200,"data":{"cpu":n/2}}})
+                "system":{"state":"ready","source_t":start+n/2*200,"data":{"cpu":n/2+offset}}})
                 .to_string(),
             );
         }
@@ -69,11 +69,12 @@ fn relative_ranges_cross_sparse_blocks_and_ignore_duplicate_sources() {
         "13000",
         "--summary",
     ]);
-    assert_eq!(
-        text.matches("64.00 / 64.50 / 65.00 @ 13000   2").count(),
-        2,
-        "{text}"
-    );
+    for line in [
+        "A  system.cpu (%)  64.00 / 64.50 / 65.00 @ 13000   2",
+        "B  system.cpu (%)  74.00 / 74.50 / 75.00 @ 13000   2",
+    ] {
+        assert!(text.lines().any(|s| s == line), "{text}");
+    }
     assert_eq!(text.matches("dropped=2").count(), 2);
     assert_eq!(text.matches("Bad lines=1").count(), 2);
     let text = dir.success(&["--summary", "--from-ms", "6400", "--to-ms", "6400"]);
@@ -109,14 +110,23 @@ fn damaged_tail_clock_changes_and_process_exit() {
 #[test]
 fn rejects_unreadable_recordings() {
     let dir = Fixture::new("invalid");
-    for data in [
-        "",
-        r#"{"kind":"header","schema":2,"domains":[],"interval_ms":100}"#,
-        r#"{"kind":"header","schema":3,"domains":[],"interval_ms":100}
+    for (data, reason) in [
+        ("", "EOF"),
+        (
+            r#"{"kind":"header","schema":2,"domains":[],"interval_ms":100}"#,
+            "No readable samples",
+        ),
+        (
+            r#"{"kind":"header","schema":3,"domains":[],"interval_ms":100}
 {"kind":"sample","seq":1,"t":1}"#,
+            "Unsupported recording schema 3",
+        ),
     ] {
         fs::write(dir.0.join("a.jsonl"), data).unwrap();
-        assert!(!dir.run(&["--summary"]).status.success());
+        let result = dir.run(&["--summary"]);
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains(reason), "{error}");
     }
 }
 

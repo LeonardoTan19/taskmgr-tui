@@ -391,17 +391,19 @@ fn menu_reuses_core_labels_until_structure_or_language_changes() {
     page.update(&s);
     page.handle(PageAction::Performance(PerformanceAction::Toggle));
     page.update(&s);
-    let label = page.rows[256].label.as_ptr();
+    // A rebuilt row loses the marker even if the allocator reuses its address.
+    page.rows[256].label = "cached".into();
     s.system.data = Some(sample(256));
     page.handle(PageAction::Down);
     page.update(&s);
-    assert_eq!(page.rows[256].label.as_ptr(), label);
+    assert_eq!(page.rows[256].label, "cached");
     let old = page.rows[1].label.clone();
     crate::i18n::select("en-US");
     page.update(&s);
     crate::i18n::select("zh-CN");
     assert_ne!(page.rows[1].label, old);
     page.update(&s);
+    assert_eq!(page.rows[1].label, old);
     page.handle(PageAction::Down);
     s.system.data = Some(sample(1));
     page.update(&s);
@@ -437,8 +439,9 @@ fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
             .collect();
         (heights, next)
     };
-    assert_eq!(render_at(2000, 5), (vec![0, 0, 2, 0, 1], Some(at(3000))));
-    assert_eq!(render_at(2999, 5), render_at(2000, 5));
+    let first = render_at(2000, 5);
+    assert_eq!(first, (vec![0, 0, 2, 0, 1], Some(at(3000))));
+    assert_eq!(render_at(2999, 5), first);
     assert_eq!(render_at(3000, 5), (vec![0, 2, 0, 1, 0], Some(at(4000))));
     assert_eq!(render_at(3000, 9).1, Some(at(3500)));
     assert_eq!(render_at(4001, 5).0, vec![1, 0, 1, 0, 0]);
@@ -467,10 +470,13 @@ fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
     let values = &page.last_metric.as_ref().unwrap().series[0].values;
     assert_eq!(values.as_ptr(), ptr);
     assert_eq!(values, &[(now, 12.)]);
+    assert!(page.next_column.is_some());
+    render(&mut page, &s, 12, 3);
+    assert!(page.next_column.is_none());
+    render(&mut page, &s, 100, 24);
+    assert!(page.next_column.is_some());
     s.system.history.clear();
     render(&mut page, &s, 100, 24);
-    assert!(page.next_column.is_none());
-    render(&mut page, &s, 12, 3);
     assert!(page.next_column.is_none());
 }
 

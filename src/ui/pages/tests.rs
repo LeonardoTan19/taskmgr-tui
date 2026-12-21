@@ -283,10 +283,12 @@ fn footer_routes_visible_actions_and_isolates_filter_controls() {
     term.draw(|f| pages.draw(f, &ctx)).unwrap();
     let click = |x| mouse(MouseEventKind::Down(Left), x, 11);
     let actions: Vec<_> = (0..220).filter_map(|x| pages.shortcut(click(x))).collect();
-    for key in [B::Filter, B::Tree, B::Detail, B::Settings, B::Refresh] {
-        assert!(actions.contains(&crate::ui::Control::Key(key)), "{key:?}");
-    }
     for key in [
+        B::Filter,
+        B::Tree,
+        B::Detail,
+        B::Settings,
+        B::Refresh,
         B::Kill,
         B::KillTree,
         B::RecordProcess,

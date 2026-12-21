@@ -101,8 +101,12 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result[1].disk, 1);
         assert!(extents(&data[..data.len() - 1]).is_none());
-        data[start + offset_of!(DISK_EXTENT, ExtentLength) + 7] = 0xff;
-        assert!(extents(&data).is_none());
+        let offset = start + offset_of!(DISK_EXTENT, ExtentLength);
+        for length in [0_i64, -1] {
+            let mut invalid = data.clone();
+            invalid[offset..offset + 8].copy_from_slice(&length.to_le_bytes());
+            assert!(extents(&invalid).is_none(), "length {length}");
+        }
         data[..4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(extents(&data).is_none());
     }
@@ -128,8 +132,41 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].number, 2);
         assert!(partitions(&data[..start]).is_none());
-        let key = disk_key(&data);
-        data[offset_of!(DRIVE_LAYOUT_INFORMATION_EX, Anonymous)] = 1;
-        assert_ne!(key, disk_key(&data));
+    }
+
+    #[test]
+    fn gpt_partition_type_is_not_an_mbr_container() {
+        type Header = DRIVE_LAYOUT_INFORMATION_EX;
+        type Part = PARTITION_INFORMATION_EX;
+        let mut data = vec![0; size_of::<Header>()];
+        data[offset_of!(Header, PartitionStyle)] = PARTITION_STYLE_GPT as u8;
+        data[offset_of!(Header, PartitionCount)] = 1;
+        let p = &mut data[offset_of!(Header, PartitionEntry)..];
+        p[offset_of!(Part, PartitionStyle)] = PARTITION_STYLE_GPT as u8;
+        p[offset_of!(Part, PartitionNumber)] = 1;
+        p[offset_of!(Part, StartingOffset)] = 8;
+        p[offset_of!(Part, PartitionLength)] = 50;
+        p[offset_of!(Part, Anonymous)] = PARTITION_EXTENDED as u8;
+        let parts = partitions(&data).unwrap();
+        assert!(matches!(
+            parts.as_slice(),
+            [Partition {
+                number: 1,
+                start: 8,
+                len: 50
+            }]
+        ));
+    }
+
+    #[test]
+    fn disk_key_uses_the_full_mbr_signature_or_gpt_id() {
+        type Header = DRIVE_LAYOUT_INFORMATION_EX;
+        for (style, len) in [(PARTITION_STYLE_MBR, 4), (PARTITION_STYLE_GPT, 16)] {
+            let mut data = vec![0; size_of::<Header>()];
+            data[offset_of!(Header, PartitionStyle)] = style as u8;
+            let key = disk_key(&data).unwrap();
+            data[offset_of!(Header, Anonymous) + len - 1] = 1;
+            assert_ne!(key, disk_key(&data).unwrap());
+        }
     }
 }

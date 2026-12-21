@@ -157,6 +157,10 @@ mod tests {
         assert_eq!(rows.len(), 6);
         assert_eq!(rows[2].layout.unallocated, Some(30));
         assert_eq!(rows[3].layout.parent.as_ref(), Some(&rows[2].id));
+        assert_eq!(
+            [rows[4].name.as_str(), rows[5].name.as_str()],
+            ["C:", "C:\\data"]
+        );
         for v in &rows[4..] {
             assert_eq!(v.layout.parent.as_ref(), Some(&rows[3].id));
         }
@@ -180,17 +184,32 @@ mod tests {
                 "PhysicalDrive9"
             ]
         );
-        assert_eq!(l.links(&[e(9)]).0, None);
+    }
+
+    #[test]
+    fn unresolved_extents_fall_back_to_the_closest_known_device() {
+        let mut l = layout();
+        l.0.get_mut(&0).unwrap().parts.push(Partition {
+            number: 3,
+            start: 20,
+            len: 30,
+        });
         assert_eq!(l.links(&[]), (None, vec![]));
-        assert_eq!(
-            l.links(&[Extent {
-                disk: 0,
-                start: 75,
-                len: 10
-            }])
-            .0
-            .as_deref(),
-            Some("disk0")
-        );
+        for (disk, start, parent, backing) in [
+            (9, 12, None, vec!["PhysicalDrive9".to_owned()]),
+            (0, 75, Some("disk0"), vec![]), // extends past P2
+            (0, 25, Some("disk0"), vec![]), // inside both P2 and P3
+        ] {
+            let links = l.links(&[Extent {
+                disk,
+                start,
+                len: 10,
+            }]);
+            assert_eq!(
+                links,
+                (parent.map(str::to_owned), backing),
+                "disk {disk} at {start}"
+            );
+        }
     }
 }

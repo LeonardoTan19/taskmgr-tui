@@ -335,14 +335,19 @@ fn confirm_escape_appends_to_an_independent_binding() {
     std::fs::remove_file(path).unwrap();
 }
 
+fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, Terminal<TestBackend>) {
+    let path = std::env::temp_dir().join(format!("taskmgr-{tag}-{}.toml", std::process::id()));
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    (path, page, term)
+}
+
 #[test]
 fn mouse_navigates_categories_and_ignores_section_borders_and_drafts() {
     use crate::ui::pages::tests::mouse;
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
-    let path = std::env::temp_dir().join(format!("taskmgr-click-{}.toml", std::process::id()));
-    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    let (path, mut page, mut term) = mouse_page("click");
     let index = page
         .menu
         .iter()
@@ -373,10 +378,7 @@ fn click_choice_then_save_from_footer() {
     use crate::config::keys::Binding;
     use crate::ui::{Control, pages::tests::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
-    let path = std::env::temp_dir().join(format!("taskmgr-choice-{}.toml", std::process::id()));
-    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    let (path, mut page, mut term) = mouse_page("choice");
     assert!(page.mouse(mouse(Down(Left), 5, 6)));
     term.draw(|frame| page.draw(frame, None)).unwrap();
     assert!(page.mouse(mouse(Down(Left), 34, 3)));

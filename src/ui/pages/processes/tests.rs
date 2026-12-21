@@ -47,6 +47,18 @@ fn draw(
     height: u16,
     confirm: Option<&ProcessRow>,
 ) -> String {
+    render_terminal(page, snapshot, width, height, confirm)
+        .backend()
+        .to_string()
+}
+
+fn render_terminal(
+    page: &mut ProcessPage,
+    snapshot: &Snapshot,
+    width: u16,
+    height: u16,
+    confirm: Option<&ProcessRow>,
+) -> Terminal<TestBackend> {
     page.on_snapshot(snapshot);
     let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
     term.draw(|frame| {
@@ -62,7 +74,7 @@ fn draw(
         );
     })
     .unwrap();
-    term.backend().to_string()
+    term
 }
 
 #[test]
@@ -477,21 +489,7 @@ fn mouse_sorts_actual_columns_and_preserves_instance() {
     let data = snapshot(vec![a, b]);
     let mut page = ProcessPage::default();
     for width in [32, 46, 80] {
-        page.on_snapshot(&data);
-        let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
-        term.draw(|frame| {
-            page.draw(
-                frame,
-                &PageCtx {
-                    snapshot: &data,
-                    readonly: true,
-                    message: None,
-                    confirm: None,
-                    termination: "",
-                },
-            )
-        })
-        .unwrap();
+        let term = render_terminal(&mut page, &data, width, 12, None);
         let x = (0..width)
             .find(|&x| term.backend().buffer()[(x, 1)].symbol() == "C")
             .unwrap();

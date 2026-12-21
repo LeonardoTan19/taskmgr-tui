@@ -316,6 +316,16 @@ mod tests {
         state.displayed = snapshot;
     }
 
+    fn displayed_target(state: &State) -> ProcessTarget {
+        state
+            .pages
+            .processes
+            .selected(&state.displayed)
+            .unwrap()
+            .target()
+            .unwrap()
+    }
+
     fn click_control(state: &mut State, expected: crate::ui::Control, readonly: bool) -> Effect {
         use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
         let event = (0..16)
@@ -343,13 +353,7 @@ mod tests {
             ..Default::default()
         };
         draw(&mut state, frame(1), 220);
-        let original = state
-            .pages
-            .processes
-            .selected(&state.displayed)
-            .unwrap()
-            .target()
-            .unwrap();
+        let original = displayed_target(&state);
         assert_eq!(
             click_control(&mut state, Key(Binding::Kill), false),
             Effect::Redraw
@@ -382,13 +386,7 @@ mod tests {
     fn confirmation_uses_displayed_instance_even_after_same_second_reuse() {
         let mut state = State::default();
         draw(&mut state, frame(1), 80);
-        let original = state
-            .pages
-            .processes
-            .selected(&state.displayed)
-            .unwrap()
-            .target()
-            .unwrap();
+        let original = displayed_target(&state);
         let next = frame(2);
         assert_eq!(state.dispatch(kill(&state), false), Effect::Redraw);
         draw(&mut state, next.clone(), 10);
