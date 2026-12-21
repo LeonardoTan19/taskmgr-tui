@@ -366,3 +366,35 @@ fn mouse_selects_devices_and_toggles_groups_inside_list_only() {
     assert!(page.offset > 0);
     assert!(!page.mouse(mouse(ScrollDown, 4, 5)));
 }
+
+#[test]
+fn menu_reuses_core_labels_until_structure_or_language_changes() {
+    let mut s = Snapshot::default();
+    let mut page = PerformancePage::default();
+    let sample = |cores| {
+        Arc::new(SystemInfo {
+            cores: vec![Some(1.); cores],
+            ..Default::default()
+        })
+    };
+    s.system.data = Some(sample(256));
+    page.update(&s);
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    page.update(&s);
+    let label = page.rows[256].label.as_ptr();
+    s.system.data = Some(sample(256));
+    page.handle(PageAction::Down);
+    page.update(&s);
+    assert_eq!(page.rows[256].label.as_ptr(), label);
+    let old = page.rows[1].label.clone();
+    crate::i18n::select("en-US");
+    page.update(&s);
+    crate::i18n::select("zh-CN");
+    assert_ne!(page.rows[1].label, old);
+    page.update(&s);
+    page.handle(PageAction::Down);
+    s.system.data = Some(sample(1));
+    page.update(&s);
+    assert_eq!(page.selected, 0);
+    assert_eq!(page.rows.len(), 6);
+}

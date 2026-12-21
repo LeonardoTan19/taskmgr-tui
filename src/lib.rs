@@ -23,7 +23,9 @@ use color_eyre::eyre::{Result, eyre};
 pub use collect::{DomainView, SampleState, Snapshot, Store, history::Project};
 pub use config::ProcessMode;
 pub use core::{Domain, ProcessKey, ProcessRow, SystemInfo};
-pub use ui::{PageAction, PageCtx, Pages, ProcessSort, ProcessView, chart_points};
+pub use ui::{
+    PageAction, PageCtx, Pages, PerformanceAction, ProcessSort, ProcessView, chart_points,
+};
 
 pub fn run() -> Result<()> {
     color_eyre::install()?;

@@ -1,7 +1,8 @@
 use crate::common::clean_name;
+use crate::core::{DiskInfo, GpuInfo, NetworkInfo};
 use crate::i18n::tr;
 use crate::{collect::Snapshot, ui::PageAction};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PerformanceAction {
@@ -34,8 +35,30 @@ pub(super) struct Row {
     count: usize,
 }
 
+// CPU samples change frequently, but only the core count affects the menu.
+// Retain device snapshots so pointer comparisons also detect replacements.
+struct MenuSource {
+    locale: &'static str,
+    cores: usize,
+    disks: Option<Arc<Vec<DiskInfo>>>,
+    networks: Option<Arc<Vec<NetworkInfo>>>,
+    gpus: Option<Arc<Vec<GpuInfo>>>,
+}
+
+impl MenuSource {
+    fn matches(&self, s: &Snapshot, cores: usize) -> bool {
+        use crate::collect::same_data;
+        self.locale == crate::i18n::locale()
+            && self.cores == cores
+            && same_data(&self.disks, &s.disks.data)
+            && same_data(&self.networks, &s.networks.data)
+            && same_data(&self.gpus, &s.gpus.data)
+    }
+}
+
 #[derive(Default)]
 pub struct PerformancePage {
+    menu_source: Option<MenuSource>,
     pub(in crate::ui) window: Option<std::time::Duration>,
     pub(super) selected: usize,
     pub(super) rows: Vec<Row>,
@@ -78,8 +101,22 @@ impl PerformancePage {
     pub(super) fn update(&mut self, s: &Snapshot) {
         use Category::*;
         // Keep the same device selected across hotplug, reordering and tab changes.
-        let old = std::mem::take(&mut self.rows);
         let cores = s.system.data.as_ref().map_or(0, |v| v.cores.len());
+        if self
+            .menu_source
+            .as_ref()
+            .is_some_and(|source| source.matches(s, cores))
+        {
+            return;
+        }
+        self.menu_source = Some(MenuSource {
+            locale: crate::i18n::locale(),
+            cores,
+            disks: s.disks.data.clone(),
+            networks: s.networks.data.clone(),
+            gpus: s.gpus.data.clone(),
+        });
+        let old = std::mem::take(&mut self.rows);
         self.group(
             Cpu,
             "CPU",
@@ -163,6 +200,7 @@ impl PerformancePage {
                 .map_or(self.selected, |(i, _)| i),
             PageAction::Performance(a) => {
                 use PerformanceAction::*;
+                self.menu_source = None;
                 let category = row.category;
                 let open = self.expanded.contains(&category);
                 match a {

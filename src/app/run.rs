@@ -82,6 +82,7 @@ fn run_loop(
     let mut recording = false;
     let mut reloaded = false;
     let mut applications = None;
+    let mut pending_input: Option<(&str, Instant)> = None;
     loop {
         let now = Instant::now();
         if notice.as_ref().is_some_and(|(_, end)| *end <= now) {
@@ -186,12 +187,31 @@ fn run_loop(
                     "dialog.terminate"
                 }),
             };
-            terminal.draw(|frame| state.pages.draw(frame, &ctx))?;
+            let draw_start = Instant::now();
+            let mut rendered = draw_start;
+            terminal.draw(|frame| {
+                state.pages.draw(frame, &ctx);
+                rendered = Instant::now();
+            })?;
+            let done = Instant::now();
+            let (kind, received) = pending_input.take().unwrap_or(("auto", done));
+            tracing::trace!(
+                target: "ui_frame",
+                input = %kind,
+                latency_us = done.duration_since(received).as_micros() as u64,
+                render_us = rendered.duration_since(draw_start).as_micros() as u64,
+                backend_us = done.duration_since(rendered).as_micros() as u64,
+                "draw"
+            );
             displayed_age = age;
             dirty = false;
         }
 
-        let action = match events::next()? {
+        let input = events::next()?;
+        // Only accepted actions reach the next draw. Ignored events are
+        // discarded before checking for background updates.
+        let received = Instant::now();
+        let action = match input {
             Input::Tick => continue,
             Input::Resize => {
                 dirty = true;
@@ -203,13 +223,17 @@ fn run_loop(
                 } else if state.pending.is_some() {
                     continue;
                 } else {
-                    dirty |= state.pages.mouse(event);
+                    if state.pages.mouse(event) {
+                        dirty = true;
+                        pending_input = Some((input.kind(), received));
+                    }
                     continue;
                 }
             }
             Input::Key(key) => keymap::map(key, state.pending.is_some(), &state.pages),
         };
         let Some(action) = action else { continue };
+        pending_input = Some((input.kind(), received));
         dirty = true;
         let message = match state.dispatch(action, executor.is_readonly()) {
             Effect::Quit => {

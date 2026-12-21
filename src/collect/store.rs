@@ -78,7 +78,7 @@ impl<T, H> DomainView<T, H> {
     }
 }
 
-fn same_data<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+pub(crate) fn same_data<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,

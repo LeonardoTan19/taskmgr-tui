@@ -9,6 +9,22 @@ pub enum Input {
     Tick,
 }
 
+impl Input {
+    pub fn kind(&self) -> &'static str {
+        use event::MouseEventKind::*;
+        match self {
+            Self::Key(_) => "key",
+            Self::Mouse(mouse) => match mouse.kind {
+                Drag(_) => "drag",
+                ScrollUp | ScrollDown | ScrollLeft | ScrollRight => "wheel",
+                _ => "click",
+            },
+            Self::Resize => "resize",
+            Self::Tick => "tick",
+        }
+    }
+}
+
 pub fn next() -> io::Result<Input> {
     if event::poll(Duration::from_millis(100))? {
         match event::read()? {
