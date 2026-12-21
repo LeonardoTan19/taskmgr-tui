@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.1...v0.3.2) - 2026-12-21
+
+### Other
+
+- 将 refactor 提交纳入 release-plz 发布触发规则
+- 对齐架构文档并增加文档路径校验
+- *(app)* 拆分动作分发、确认流程、录制与设置模块
+- *(store)* 为快照发布与帧刷新注入时钟
+- *(collect)* 将采样线程拆分为独立 worker 模块
+- *(query)* 按特性收敛库公开接口并拆分过滤表达式
+- *(sources)* 拆出变更核验与进程测试模块
+- *(core)* 统一服务、启动项与登录会话状态模型
+
 ## [0.3.1](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.0...v0.3.1) - 2026-12-21
 
 ### Added
