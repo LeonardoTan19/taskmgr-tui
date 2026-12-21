@@ -495,13 +495,13 @@ fn mouse_sorts_actual_columns_and_preserves_instance() {
             .unwrap();
         page.mouse(mouse(Down(Left), 3, 2));
         assert!(page.mouse(mouse(Down(Left), x, 1)));
-        assert!(page.view.sort == super::ProcessSort::Cpu);
+        assert!(page.view.sort == super::tree::Sort::Cpu);
         assert_eq!(page.visible[0].index, 1);
         assert_eq!(page.selected(&data).unwrap().instance, Some(100));
         assert!(page.mouse(mouse(Down(Left), x, 1)));
         assert_eq!(page.visible[0].index, 0);
         assert!(!page.mouse(mouse(Down(Left), 3, 5)));
-        page.view.sort = super::ProcessSort::Pid;
+        page.view.sort = super::tree::Sort::Pid;
     }
 }
 
@@ -513,7 +513,7 @@ fn drag_scrollbar_then_click_and_fold_a_tree() {
     rows[39].parent = Some(39);
     let data = snapshot(rows);
     let mut page = ProcessPage::default();
-    page.set_mode(crate::ProcessMode::Tree);
+    page.set_mode(crate::config::ProcessMode::Tree);
     draw(&mut page, &data, 80, 10, None);
     page.mouse(mouse(Down(Left), 79, 2));
     assert!(page.mouse(mouse(Drag(Left), 76, 9)));

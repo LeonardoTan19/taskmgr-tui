@@ -73,7 +73,7 @@ irm https://raw.githubusercontent.com/LeonardoTan19/taskmgr-tui/main/scripts/ins
 git clone https://github.com/LeonardoTan19/taskmgr-tui.git
 cd taskmgr-tui
 cargo build --release --locked
-cargo test --locked
+cargo test --locked --all-targets --all-features
 ```
 
 </details>

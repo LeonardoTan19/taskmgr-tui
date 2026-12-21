@@ -3,8 +3,13 @@ mod pages;
 pub use pages::{
     Pages, Tab,
     page::{Dialog, FilterAction, Page, PageAction, PageCtx, PageIntent},
-    performance::{PerformanceAction, chart_points},
-    processes::{ProcessAction, ProcessSort, ProcessView},
+    performance::PerformanceAction,
+    processes::ProcessAction,
+};
+#[cfg(feature = "bench")]
+pub use pages::{
+    performance::chart_points,
+    processes::{ProcessSort, ProcessView},
 };
 mod layout;
 mod text;

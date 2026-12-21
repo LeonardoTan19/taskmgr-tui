@@ -2,7 +2,10 @@ use super::{
     state::identity,
     tree::{View, Visible},
 };
-use crate::{ProcessRow, core::Application, query::Filter};
+use crate::{
+    core::{Application, ProcessRow},
+    query::Search,
+};
 use std::collections::HashMap;
 
 pub struct Summary {
@@ -57,7 +60,7 @@ fn roots(rows: &[ProcessRow]) -> Vec<Option<usize>> {
 }
 
 impl View {
-    pub(super) fn apps(&self, rows: &[ProcessRow], filter: &Filter) -> Vec<Visible> {
+    pub(super) fn apps(&self, rows: &[ProcessRow], filter: &Search) -> Vec<Visible> {
         let roots = roots(rows);
         let mut members = vec![Vec::new(); rows.len()];
         for (i, root) in roots.iter().enumerate() {

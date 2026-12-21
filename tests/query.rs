@@ -1,7 +1,4 @@
-use taskmgr_tui::{
-    ProcessKey, ProcessRow, Snapshot,
-    query::{Field, Filter, Unit},
-};
+use taskmgr_tui::query::{Field, Filter, ProcessKey, ProcessRow, Snapshot, Unit};
 
 #[test]
 fn compound_query_preserves_missing_cpu_and_uses_bytes() {

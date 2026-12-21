@@ -1,6 +1,6 @@
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use std::{sync::Arc, time::Duration};
-use taskmgr_tui::{Domain, Snapshot, Store, SystemInfo};
+use taskmgr_tui::bench::{Domain, Snapshot, Store, SystemInfo};
 
 fn history(c: &mut Criterion) {
     let store = Store::default();
