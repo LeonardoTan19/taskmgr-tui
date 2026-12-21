@@ -51,6 +51,9 @@ pub struct PageCtx<'a> {
 }
 
 pub trait Page {
+    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control>;
+    fn advance_footer(&mut self, event: crossterm::event::MouseEvent) -> bool;
+    fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool;
     fn editing(&self) -> bool {
         false
     }

@@ -12,6 +12,8 @@ pub enum Action {
     Language,
     Settings,
     SettingsKey(KeyEvent),
+    SettingsClick(crate::ui::Control),
+    Click(PageAction),
     Reload,
     Refresh,
     SwitchTab,
@@ -65,6 +67,37 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
     if !press && !matches!(binding, Up | Down | PageUp | PageDown | Home | End) {
         return None;
     }
+    action_for(binding, pages)
+}
+
+pub fn click(control: crate::ui::Control, confirming: bool, pages: &Pages) -> Option<Action> {
+    use crate::ui::Control::*;
+    if confirming {
+        return match control {
+            Accept if pages.confirm_visible() => Some(Action::Confirm),
+            Cancel => Some(Action::Cancel),
+            _ => None,
+        };
+    }
+    if pages.settings_open() {
+        return Some(Action::SettingsClick(control));
+    }
+    if pages.editing() {
+        return Some(Action::Navigate(PageAction::Filter(match control {
+            Accept => FilterAction::Apply,
+            Cancel => FilterAction::Cancel,
+            Key(_) => return None,
+        })));
+    }
+    let Key(binding) = control else { return None };
+    match action_for(binding, pages)? {
+        Action::Navigate(action) => Some(Action::Click(action)),
+        other => Some(other),
+    }
+}
+
+fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
+    use Binding::*;
     use PageAction::{Performance, Processes};
     Some(match binding {
         Quit => Action::Quit,

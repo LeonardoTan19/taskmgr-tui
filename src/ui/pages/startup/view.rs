@@ -13,6 +13,7 @@ impl StartupPage {
         let view = &ctx.snapshot.startup;
         let hint = self.action(view).map(|(_, hint)| (Binding::Startup, hint));
         let footer = self.list.draw(frame, ctx, view, COLUMNS, hint);
-        self.confirm_visible = dialog::confirm_change(frame, footer, &ctx.confirm);
+        self.confirm_visible =
+            dialog::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
     }
 }

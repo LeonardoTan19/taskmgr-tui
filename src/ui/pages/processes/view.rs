@@ -10,8 +10,9 @@ use crate::ui::theme::palette;
 use ratatui::{
     Frame,
     layout::{
+        Constraint,
         Constraint::{Fill, Length},
-        Layout, Rect,
+        Flex, Layout, Rect,
     },
     style::{Color, Style, Stylize},
     text::{Line, Span},
@@ -28,7 +29,7 @@ impl ProcessPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         self.confirm_visible = false;
         let area = frame.area();
-        if area.width < 22 || area.height < 5 {
+        if !layout::fits(area, Tab::Processes) {
             frame.render_widget(tr("dialog.small"), area);
             return;
         }
@@ -38,13 +39,15 @@ impl ProcessPage {
             0
         };
         let [title, body, status, keys] = layout::regions(area);
-        let [table, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
+        let [outer, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
             .processes
             .data
             .as_deref()
             .map_or(&[][..], Vec::as_slice);
+        let table = crate::ui::widgets::scroll::ScrollArea::table(outer, self.visible.len());
+        self.table = table;
         self.last_column = match table.width {
             0..32 => 1,
             32..46 => 2,
@@ -79,8 +82,7 @@ impl ProcessPage {
             .take(usize::from(table.height - 1))
             .map(|v| {
                 let row = v.display(rows);
-                let indent =
-                    (v.depth * 2).min(usize::from(table.width.saturating_sub(40)).max(6) / 2);
+                let indent = indent(table, v.depth);
                 (
                     row,
                     v.group.as_deref(),
@@ -93,6 +95,8 @@ impl ProcessPage {
                 )
             });
         draw_table(frame, table, visible, selected, self);
+        self.scroll
+            .draw_table(frame, outer, self.visible.len(), start);
         if detail_height > 0
             && let Some(r) = self.selected(ctx.snapshot)
         {
@@ -136,7 +140,7 @@ impl ProcessPage {
         }
 
         if let Some(input) = &self.view.filter.draft {
-            chrome::editor(frame, status, keys, input);
+            self.shortcuts.editor(frame, status, keys, input);
             return;
         }
         status_bar::draw(frame, status, ctx.message, || {
@@ -189,30 +193,47 @@ impl ProcessPage {
                 frame.render_widget(tr("dialog.resize"), keys);
                 return;
             }
-            confirm(frame, target, ctx.termination, count);
+            confirm(frame, target, ctx.termination, count, &mut self.shortcuts);
             self.confirm_visible = true;
             return;
         }
         if self.header.is_some() {
-            chrome::hints(
+            self.shortcuts.draw(
                 frame,
                 keys,
                 &[
-                    (B::Sort.label(), tr("key.sort")),
-                    (B::ColumnLeft.pair(B::ColumnRight), tr("key.column")),
-                    (B::Down.label(), tr("key.first")),
-                    (B::Clear.label(), tr("key.back")),
+                    (B::Sort, tr("key.sort")),
+                    (B::ColumnLeft, tr("key.column")),
+                    (B::Down, tr("key.first")),
+                    (B::Clear, tr("key.back")),
                 ],
                 false,
             );
         } else {
-            chrome::hints(
+            self.shortcuts.draw(
                 frame,
                 keys,
                 &[
-                    (B::Filter.label(), tr("key.filter")),
+                    (B::Filter, tr("key.filter")),
                     (
-                        B::Tree.label(),
+                        B::Clear,
+                        if self.view.filter.query.is_empty() {
+                            ""
+                        } else {
+                            tr("key.clear")
+                        },
+                    ),
+                    (
+                        B::Descendants,
+                        if !self.view.filter.query.is_empty() && self.view.mode == ProcessMode::Tree
+                        {
+                            tr("key.descendants")
+                        } else {
+                            ""
+                        },
+                    ),
+                    (
+                        B::Tree,
                         tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
                             "key.apps"
                         } else if self.view.mode != ProcessMode::List {
@@ -222,7 +243,7 @@ impl ProcessPage {
                         }),
                     ),
                     (
-                        B::Fold.label(),
+                        B::Fold,
                         if (self.view.mode == ProcessMode::Tree || self.on_group())
                             && self.view.filter.query.is_empty()
                         {
@@ -232,16 +253,16 @@ impl ProcessPage {
                         },
                     ),
                     (
-                        B::RecordProcess.label(),
+                        B::RecordProcess,
                         if self.on_group() {
                             ""
                         } else {
                             tr("key.record_process")
                         },
                     ),
-                    (B::Header.label(), tr("key.header")),
+                    (B::Header, tr("key.header")),
                     (
-                        B::Detail.label(),
+                        B::Detail,
                         if self.on_group() {
                             ""
                         } else {
@@ -249,7 +270,7 @@ impl ProcessPage {
                         },
                     ),
                     (
-                        B::Kill.label(),
+                        B::Kill,
                         if ctx.readonly || self.on_group() {
                             ""
                         } else {
@@ -257,7 +278,7 @@ impl ProcessPage {
                         },
                     ),
                     (
-                        B::KillTree.label(),
+                        B::KillTree,
                         if ctx.readonly || self.on_group() {
                             ""
                         } else {
@@ -283,6 +304,23 @@ fn process_status(row: &ProcessRow) -> String {
     )
 }
 
+const WIDTHS: [Constraint; 5] = [Fill(1), Length(10), Length(7), Length(11), Length(16)];
+
+pub(super) fn indent(table: Rect, depth: usize) -> usize {
+    (depth * 2).min(usize::from(table.width.saturating_sub(40)).max(6) / 2)
+}
+
+pub(super) fn column_at(table: Rect, last: usize, x: u16) -> Option<usize> {
+    // Account for the two cells reserved for the selection symbol.
+    let [_, columns] = Layout::horizontal([Length(2), Fill(1)]).areas(table);
+    Layout::horizontal(&WIDTHS[..=last])
+        .flex(Flex::Start)
+        .spacing(1)
+        .split(columns)
+        .iter()
+        .position(|area| x >= area.x && x < area.right())
+}
+
 fn draw_table<'a>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -290,7 +328,6 @@ fn draw_table<'a>(
     selected: Option<usize>,
     page: &ProcessPage,
 ) {
-    let widths = [Fill(1), Length(10), Length(7), Length(11), Length(16)];
     let labels = Sort::COLUMNS[..=page.last_column]
         .iter()
         .enumerate()
@@ -339,7 +376,7 @@ fn draw_table<'a>(
         }
         Row::new(cells)
     });
-    let table = Table::new(body, &widths[..=page.last_column])
+    let table = Table::new(body, &WIDTHS[..=page.last_column])
         .header(Row::new(labels).fg(MUTED).bg(Color::Indexed(238)).bold())
         .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
         .highlight_symbol("› ")
@@ -356,7 +393,13 @@ fn draw_table<'a>(
     );
 }
 
-fn confirm(frame: &mut Frame<'_>, target: &ProcessRow, termination: &str, count: Option<usize>) {
+fn confirm(
+    frame: &mut Frame<'_>,
+    target: &ProcessRow,
+    termination: &str,
+    count: Option<usize>,
+    shortcuts: &mut chrome::Shortcuts,
+) {
     let area = frame.area().centered(Length(54), Length(7));
     let panel = if area.height >= 7 && area.width >= 26 {
         Block::bordered().border_style(Color::Yellow)
@@ -382,7 +425,7 @@ fn confirm(frame: &mut Frame<'_>, target: &ProcessRow, termination: &str, count:
             None => format!("PID {}", target.key.pid),
         }),
         Line::from(tr("dialog.loss")).fg(MUTED),
-        Line::from(tr("dialog.keys")).fg(palette().accent).bold(),
     ];
     frame.render_widget(Paragraph::new(lines).centered(), inner);
+    shortcuts.confirmation(frame, Rect::new(inner.x, inner.y + 4, inner.width, 1));
 }

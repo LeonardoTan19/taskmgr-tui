@@ -21,6 +21,8 @@ pub struct Pages {
     settings: Option<settings::SettingsPage>,
     pub active: Tab,
     entered: Option<Tab>,
+    screen: ratatui::layout::Rect,
+    readonly: bool,
 }
 
 macro_rules! dispatch {
@@ -50,7 +52,20 @@ impl Pages {
         let Some(page) = self.settings.as_mut() else {
             return false;
         };
-        match page.handle(key) {
+        let outcome = page.handle(key);
+        self.finish_settings(outcome)
+    }
+
+    pub fn click_settings(&mut self, control: crate::ui::Control) -> bool {
+        let Some(page) = self.settings.as_mut() else {
+            return false;
+        };
+        let outcome = page.click(control);
+        self.finish_settings(outcome)
+    }
+
+    fn finish_settings(&mut self, outcome: settings::Outcome) -> bool {
+        match outcome {
             settings::Outcome::Close => self.settings = None,
             settings::Outcome::Saved => return true,
             settings::Outcome::Stay => {}
@@ -73,11 +88,73 @@ impl Pages {
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         dispatch!(self mut, handle, action, ctx)
     }
+    fn accepts_mouse(&self) -> bool {
+        !self.screen.is_empty() && !self.editing() && self.entered == Some(self.active)
+    }
+
+    pub(crate) fn shortcut(
+        &self,
+        event: crossterm::event::MouseEvent,
+    ) -> Option<crate::ui::Control> {
+        use crossterm::event::{MouseButton, MouseEventKind};
+        if event.kind != MouseEventKind::Down(MouseButton::Left) {
+            return None;
+        }
+        if let Some(page) = &self.settings {
+            return page.shortcuts.at(event.column, event.row);
+        }
+        if self.entered != Some(self.active) || (self.screen.is_empty() && !self.confirm_visible())
+        {
+            return None;
+        }
+        let control = dispatch!(self, shortcut, event.column, event.row)?;
+        let modal = self.editing() || self.confirm_visible();
+        (modal != matches!(control, crate::ui::Control::Key(_))).then_some(control)
+    }
+
+    pub(crate) fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+        if !matches!(
+            event.kind,
+            Down(Left) | Up(Left) | Drag(Left) | ScrollUp | ScrollDown
+        ) {
+            return false;
+        }
+        if let Some(page) = self.settings.as_mut() {
+            return page.mouse(event);
+        }
+        if !self.screen.is_empty()
+            && self.entered == Some(self.active)
+            && dispatch!(self mut, advance_footer, event)
+        {
+            return true;
+        }
+        if !self.accepts_mouse() {
+            return false;
+        }
+        if event.kind == Down(Left)
+            && event.row == self.screen.y
+            && let Some(tab) =
+                crate::ui::widgets::chrome::tab_at(self.screen.width, self.readonly, event.column)
+        {
+            let changed = self.active != tab;
+            self.active = tab;
+            return changed;
+        }
+        dispatch!(self mut, mouse, event)
+    }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         if let Some(page) = self.settings.as_mut() {
             page.draw(frame, ctx.message);
             return;
         }
+        let area = frame.area();
+        self.screen = if super::layout::fits(area, self.active) && ctx.confirm.is_none() {
+            area
+        } else {
+            Default::default()
+        };
+        self.readonly = ctx.readonly;
         let enter = self.entered.replace(self.active) != Some(self.active);
         dispatch!(self mut, render, enter, frame, ctx)
     }

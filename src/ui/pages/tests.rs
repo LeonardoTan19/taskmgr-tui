@@ -168,3 +168,190 @@ fn list_pages_keep_independent_filters_and_selections() {
     assert!(show(&mut pages, Tab::Startup).contains("Filter g"));
     assert!(show(&mut pages, Tab::Sessions).starts_with("gamma"));
 }
+
+use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind};
+
+pub(super) fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    }
+}
+
+#[test]
+fn tab_clicks_follow_display_width_and_modal_focus() {
+    use crate::{Snapshot, ui::FilterAction};
+    use MouseEventKind::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut data = Snapshot::default();
+    data.processes.data = Some(Vec::new().into());
+    let ctx = PageCtx {
+        snapshot: &data,
+        readonly: true,
+        confirm: None,
+        termination: "",
+        message: None,
+    };
+    for (language, width, x) in [("en-US", 100, 13), ("zh-CN", 22, 5)] {
+        crate::i18n::select(language);
+        let mut pages = Pages::default();
+        let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        let click = mouse(Down(Left), x, 0);
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
+        assert!(!pages.mouse(click));
+        pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
+        assert!(pages.mouse(click));
+        assert_eq!(pages.active, Tab::Performance);
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert!(!pages.mouse(mouse(Moved, 1, 0)));
+        assert!(pages.mouse(mouse(Down(Left), 1, 0)));
+        let mut tiny = Terminal::new(TestBackend::new(16, 4)).unwrap();
+        tiny.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert!(!pages.mouse(click));
+        assert_eq!(pages.active, Tab::Processes);
+    }
+}
+
+#[test]
+fn entry_mouse_uses_scrolled_rows_without_toggling() {
+    use crate::{SampleState, Snapshot, core::Entry};
+    use MouseEventKind::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut data = Snapshot::default();
+    for domain in [&mut data.services, &mut data.startup, &mut data.sessions] {
+        domain.state = SampleState::Ready;
+        domain.data = Some(
+            (0..30)
+                .map(|i| Entry {
+                    name: format!("item-{i:02}"),
+                    detail: String::new(),
+                    status: "idle".into(),
+                    change: None,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        );
+    }
+    let ctx = PageCtx {
+        snapshot: &data,
+        readonly: false,
+        confirm: None,
+        termination: "",
+        message: None,
+    };
+    let mut term = Terminal::new(TestBackend::new(80, 10)).unwrap();
+    for tab in [Tab::Services, Tab::Startup, Tab::Sessions] {
+        let mut pages = Pages {
+            active: tab,
+            ..Default::default()
+        };
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_eq!(term.backend().buffer()[(79, 2)].symbol(), "█");
+        assert!(pages.mouse(mouse(ScrollDown, 5, 3)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert!(pages.mouse(mouse(Down(Left), 10, 4)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        let status = (0..7)
+            .map(|x| term.backend().buffer()[(x, 8)].symbol())
+            .collect::<String>();
+        assert_eq!(status, "item-05");
+        assert!(pages.mouse(mouse(Down(Left), 79, 7)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_eq!(term.backend().buffer()[(79, 7)].symbol(), "█");
+        assert!(!pages.mouse(mouse(Down(Left), 20, 8)));
+    }
+}
+
+#[test]
+fn footer_routes_visible_actions_and_isolates_filter_controls() {
+    use crate::{Snapshot, config::keys::Binding as B, ui::FilterAction};
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut data = Snapshot::default();
+    data.processes.data = Some(Vec::new().into());
+    let ctx = PageCtx {
+        snapshot: &data,
+        readonly: false,
+        confirm: None,
+        termination: "",
+        message: None,
+    };
+    let mut pages = Pages::default();
+    let mut term = Terminal::new(TestBackend::new(220, 12)).unwrap();
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    let click = |x| mouse(MouseEventKind::Down(Left), x, 11);
+    let actions: Vec<_> = (0..220).filter_map(|x| pages.shortcut(click(x))).collect();
+    for key in [B::Filter, B::Tree, B::Detail, B::Settings, B::Refresh] {
+        assert!(actions.contains(&crate::ui::Control::Key(key)), "{key:?}");
+    }
+    for key in [
+        B::Kill,
+        B::KillTree,
+        B::RecordProcess,
+        B::Record,
+        B::Quit,
+        B::Reload,
+    ] {
+        assert!(actions.contains(&crate::ui::Control::Key(key)), "{key:?}");
+    }
+    pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
+    assert!(pages.shortcut(click(1)).is_none());
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    let controls: Vec<_> = (0..220).filter_map(|x| pages.shortcut(click(x))).collect();
+    use crate::ui::Control::*;
+    assert!(controls.contains(&Accept) && controls.contains(&Cancel));
+    assert!(!controls.iter().any(|c| matches!(c, Key(_))));
+    pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
+    term.draw(|f| {
+        pages.draw(
+            f,
+            &PageCtx {
+                readonly: true,
+                ..ctx
+            },
+        )
+    })
+    .unwrap();
+    assert!(
+        !(0..220).any(|x| matches!(pages.shortcut(click(x)), Some(Key(B::Kill | B::KillTree))))
+    );
+}
+
+#[test]
+fn narrow_footer_cycles_and_keeps_both_directions_clickable() {
+    use crate::{Snapshot, config::keys::Binding as B, ui::Control::Key};
+    use ratatui::{Terminal, backend::TestBackend};
+    let ctx = PageCtx {
+        snapshot: &Snapshot::default(),
+        readonly: false,
+        confirm: None,
+        termination: "",
+        message: None,
+    };
+    for lang in ["en-US", "zh-CN"] {
+        crate::i18n::select(lang);
+        let mut pages = Pages::default();
+        let mut term = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        let mut controls = vec![];
+        for _ in 0..10 {
+            term.draw(|f| pages.draw(f, &ctx)).unwrap();
+            let click = |x| mouse(MouseEventKind::Down(Left), x, 11);
+            controls.extend((0..40).filter_map(|x| pages.shortcut(click(x))));
+            assert!(pages.mouse(click(38)));
+        }
+        for key in [
+            B::Up,
+            B::Down,
+            B::Settings,
+            B::Quit,
+            B::KillTree,
+            B::Reload,
+            B::Language,
+            B::Detail,
+        ] {
+            assert!(controls.contains(&Key(key)), "{lang} {key:?}");
+        }
+    }
+}

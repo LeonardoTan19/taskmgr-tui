@@ -41,6 +41,8 @@ pub struct PerformancePage {
     pub(super) rows: Vec<Row>,
     expanded: HashSet<Category>,
     pub(super) offset: usize,
+    pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
+    pub(super) scroll: crate::ui::widgets::scroll::ScrollArea,
 }
 
 impl PerformancePage {

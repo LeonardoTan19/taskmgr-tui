@@ -346,3 +346,23 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         );
     }
 }
+
+#[test]
+fn mouse_selects_devices_and_toggles_groups_inside_list_only() {
+    use crate::ui::{Page, pages::tests::mouse};
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let mut page = PerformancePage::default();
+    let s = Snapshot::default();
+    render(&mut page, &s, 100, 14);
+    assert!(!page.mouse(mouse(Down(Left), 40, 3)));
+    assert!(page.mouse(mouse(Down(Left), 5, 3)));
+    render(&mut page, &s, 100, 14);
+    assert_eq!(page.rows.len(), 7);
+    assert!(page.mouse(mouse(Down(Left), 5, 4)));
+    assert!(page.rows[page.selected].item == Some(Item::Ram));
+    render(&mut page, &s, 49, 10);
+    assert!(page.mouse(mouse(ScrollDown, 4, 2)));
+    render(&mut page, &s, 49, 10);
+    assert!(page.offset > 0);
+    assert!(!page.mouse(mouse(ScrollDown, 4, 5)));
+}

@@ -13,6 +13,7 @@ use ratatui::{
 /// Confirmation is only actionable when the entire target label fits.
 pub fn confirm_change(
     frame: &mut Frame<'_>,
+    shortcuts: &mut super::chrome::Shortcuts,
     footer: Option<Rect>,
     dialog: &Option<Dialog<'_>>,
 ) -> bool {
@@ -29,10 +30,14 @@ pub fn confirm_change(
     let [_, popup, _] = Layout::vertical([Fill(1), Length(5), Fill(1)]).areas(area);
     frame.render_widget(Clear, popup);
     frame.render_widget(
-        Paragraph::new(vec![line, Line::default(), Line::from(tr("dialog.keys"))])
+        Paragraph::new(vec![line])
             .centered()
             .block(Block::bordered().title(tr("dialog.title")).yellow()),
         popup,
+    );
+    shortcuts.confirmation(
+        frame,
+        Rect::new(popup.x + 1, popup.y + 3, popup.width - 2, 1),
     );
     true
 }

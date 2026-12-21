@@ -127,6 +127,23 @@ fn empty<T, H>(name: &str, d: &DomainView<Vec<T>, H>) -> Metric {
 mod tests;
 
 impl crate::ui::Page for PerformancePage {
+    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
+        self.shortcuts.at(x, y)
+    }
+    fn advance_footer(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.shortcuts.advance(event)
+    }
+    fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let Some(hit) = self.scroll.hit(event, self.selected) else {
+            return false;
+        };
+        self.offset = hit.offset;
+        self.selected = hit.index;
+        if hit.clicked && self.rows[hit.index].item.is_none() {
+            self.handle(PageAction::Performance(PerformanceAction::Toggle));
+        }
+        true
+    }
     fn focus(&self) -> crate::config::keys::Focus {
         use crate::config::keys::Focus;
         Focus::Performance

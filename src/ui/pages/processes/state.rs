@@ -47,6 +47,9 @@ pub struct ProcessPage {
     cursor: usize,
     offset: usize,
     height: usize,
+    pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
+    pub(super) scroll: crate::ui::widgets::scroll::ScrollArea,
+    pub(super) table: ratatui::layout::Rect,
     pub(super) confirm_visible: bool,
 }
 
@@ -84,7 +87,10 @@ impl ProcessPage {
     pub fn on_snapshot(&mut self, snapshot: &Snapshot) {
         let Some(rows) = &snapshot.processes.data else {
             let mode = self.view.mode;
-            *self = Self::default();
+            *self = Self {
+                shortcuts: std::mem::take(&mut self.shortcuts),
+                ..Self::default()
+            };
             self.view.mode = mode;
             return;
         };
@@ -159,6 +165,44 @@ impl ProcessPage {
         (self.selection == Some(Selection::Process(identity(row)))).then_some(row)
     }
 
+    pub(super) fn pointer(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crossterm::event::{MouseButton, MouseEventKind};
+        let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
+            return false;
+        };
+        if event.kind == MouseEventKind::Down(MouseButton::Left) && event.row == self.table.y {
+            let Some(column) = super::view::column_at(self.table, self.last_column, event.column)
+            else {
+                return false;
+            };
+            self.header = None;
+            self.sort_by(column, &rows);
+            return true;
+        }
+        let Some(hit) = self.scroll.hit(event, self.cursor) else {
+            return false;
+        };
+        self.header = None;
+        self.offset = hit.offset;
+        self.select(hit.index, &rows);
+        let row = &self.visible[hit.index];
+        if hit.clicked
+            && matches!(row.marker, "▸ " | "▾ ")
+            && usize::from(event.column)
+                == usize::from(self.table.x) + 2 + super::view::indent(self.table, row.depth)
+        {
+            self.handle(PageAction::Processes(ProcessAction::Fold));
+        }
+        true
+    }
+
+    fn sort_by(&mut self, column: usize, rows: &[ProcessRow]) {
+        let sort = Sort::COLUMNS[column];
+        self.view.reversed = self.view.sort == sort && !self.view.reversed;
+        self.view.sort = sort;
+        self.rebuild(rows, false);
+    }
+
     pub fn handle(&mut self, action: PageAction) {
         let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
             return;
@@ -176,12 +220,7 @@ impl ProcessPage {
             match action {
                 Processes(Left) => self.header = Some(column.saturating_sub(1)),
                 Processes(Right) => self.header = Some((column + 1).min(self.last_column)),
-                Processes(Sort) => {
-                    let sort = super::tree::Sort::COLUMNS[column];
-                    self.view.reversed = self.view.sort == sort && !self.view.reversed;
-                    self.view.sort = sort;
-                    self.rebuild(&rows, false);
-                }
+                Processes(Sort) => self.sort_by(column, &rows),
                 Processes(Clear | Header) => self.header = None,
                 PageAction::Down | PageAction::Home | PageAction::End => {
                     self.header = None;
@@ -300,11 +339,15 @@ impl ProcessPage {
         ) else {
             return;
         };
+        self.select(index, &rows);
+    }
+
+    fn select(&mut self, index: usize, rows: &[ProcessRow]) {
         self.cursor = index;
         if self.visible.get(index).is_some_and(|v| v.group.is_some()) {
             self.detail = false;
         }
-        self.selection = self.visible.get(self.cursor).map(|v| v.selection(&rows));
+        self.selection = self.visible.get(self.cursor).map(|v| v.selection(rows));
     }
 
     pub(super) fn viewport(&mut self, len: usize, height: usize) -> (usize, Option<usize>) {
@@ -313,11 +356,7 @@ impl ProcessPage {
             self.offset = 0;
             return (0, None);
         }
-        self.offset = self
-            .offset
-            .min(self.cursor)
-            .max((self.cursor + 1).saturating_sub(height))
-            .min(len.saturating_sub(height));
+        self.offset = crate::ui::widgets::selection::offset(self.offset, self.cursor, len, height);
         (
             self.offset,
             self.selection.map(|_| self.cursor - self.offset),

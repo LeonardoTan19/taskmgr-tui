@@ -334,3 +334,87 @@ fn confirm_escape_appends_to_an_independent_binding() {
     assert_eq!(keys[1].as_str(), Some("Esc"));
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn mouse_navigates_categories_and_ignores_section_borders_and_drafts() {
+    use crate::ui::pages::tests::mouse;
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let path = std::env::temp_dir().join(format!("taskmgr-click-{}.toml", std::process::id()));
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    let index = page
+        .menu
+        .iter()
+        .position(|c| c.name == "keybindings")
+        .unwrap();
+    assert!(page.mouse(mouse(Down(Left), 5, index as u16 + 2)));
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert_eq!(page.category, index);
+    assert!(!page.mouse(mouse(Down(Left), 33, 2)));
+    assert!(page.mouse(mouse(Down(Left), 33, 4)));
+    assert_eq!(page.row, 1);
+    assert!(matches!(page.draft, Some(Draft::Capture(_))));
+    assert!(!page.mouse(mouse(ScrollDown, 33, 5)));
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    page.click(page.shortcuts.at(1, 17).unwrap());
+    assert!(page.draft.is_none());
+    assert!(page.mouse(mouse(ScrollDown, 33, 5)));
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert!(page.list.offset() > 0);
+    page.handle(KeyCode::Enter.into());
+    assert!(!page.mouse(mouse(Down(Left), 5, 2)));
+    assert_eq!(page.category, index);
+    assert!(!path.exists());
+}
+
+#[test]
+fn click_choice_then_save_from_footer() {
+    use crate::config::keys::Binding;
+    use crate::ui::{Control, pages::tests::mouse};
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let path = std::env::temp_dir().join(format!("taskmgr-choice-{}.toml", std::process::id()));
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert!(page.mouse(mouse(Down(Left), 5, 6)));
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert!(page.mouse(mouse(Down(Left), 34, 3)));
+    assert!(matches!(page.draft, Some(Draft::Choice(_))));
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert_eq!(
+        page.shortcuts.at(1, 17),
+        Some(Control::Key(Binding::PrevOption))
+    );
+    assert_eq!(
+        page.shortcuts.at(2, 17),
+        Some(Control::Key(Binding::NextOption))
+    );
+    for arrow in ["›", "‹"] {
+        let x = (30..100)
+            .find(|&x| term.backend().buffer()[(x, 3)].symbol() == arrow)
+            .unwrap();
+        let control = page.shortcuts.at(x, 3).unwrap();
+        assert_eq!(
+            control,
+            Control::Key(if arrow == "›" {
+                Binding::NextOption
+            } else {
+                Binding::PrevOption
+            })
+        );
+        page.click(control);
+        term.draw(|frame| page.draw(frame, None)).unwrap();
+    }
+    page.click(page.shortcuts.at(2, 17).unwrap());
+    assert!(!path.exists());
+    let save = (0..100)
+        .find_map(|x| page.shortcuts.at(x, 17).filter(|c| *c == Control::Accept))
+        .unwrap();
+    assert!(matches!(page.click(save), Outcome::Saved));
+    assert_eq!(
+        crate::config::Settings::load(Some(&path), true).theme,
+        "amber"
+    );
+    std::fs::remove_file(path).unwrap();
+}

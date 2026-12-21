@@ -197,6 +197,16 @@ fn run_loop(
                 dirty = true;
                 continue;
             }
+            Input::Mouse(event) => {
+                if let Some(control) = state.pages.shortcut(event) {
+                    keymap::click(control, state.pending.is_some(), &state.pages)
+                } else if state.pending.is_some() {
+                    continue;
+                } else {
+                    dirty |= state.pages.mouse(event);
+                    continue;
+                }
+            }
             Input::Key(key) => keymap::map(key, state.pending.is_some(), &state.pages),
         };
         let Some(action) = action else { continue };

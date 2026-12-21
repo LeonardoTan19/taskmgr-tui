@@ -40,8 +40,13 @@ impl SettingsPage {
                 sidebar,
                 &mut self.categories,
             );
+            let mut viewport = Block::bordered().inner(sidebar);
+            viewport.width += 1;
+            self.sidebar
+                .draw(frame, viewport, self.menu.len(), self.categories.offset());
             content
         } else {
+            self.sidebar = Default::default();
             body
         };
         let path = self.editor.path.display().to_string();
@@ -81,6 +86,8 @@ impl SettingsPage {
             content
         };
         let width = (rows.width as usize / 2).min(30);
+        let mut arrows = None;
+        self.field_lines.clear();
         let mut sections = Vec::new();
         let mut items = Vec::with_capacity(category.rows.len());
         for (i, &(group_index, field_index)) in category.rows.iter().enumerate() {
@@ -94,6 +101,7 @@ impl SettingsPage {
                 ));
                 items.push(ListItem::new(""));
             }
+            self.field_lines.push(items.len());
             if i == self.row {
                 self.list.select(Some(items.len()));
             }
@@ -136,6 +144,9 @@ impl SettingsPage {
                 label,
                 Span::raw(" ".repeat(pad)),
             ]);
+            if i == self.row && matches!(self.draft, Some(Draft::Choice(_))) {
+                arrows = Some((line.width(), line.width() + Span::raw(&value).width() - 1));
+            }
             if capturing && i == self.row {
                 let current = Span::raw(value).gray();
                 let wait = Span::raw(if confirming {
@@ -157,6 +168,7 @@ impl SettingsPage {
                 items.push(ListItem::new(""));
             }
         }
+        let line_count = items.len();
         frame.render_stateful_widget(
             List::new(items)
                 .scroll_padding(usize::from(grouped))
@@ -167,6 +179,12 @@ impl SettingsPage {
         for (start, height, name) in sections {
             draw_section(frame, content, self.list.offset(), start, height, name);
         }
+        let mut viewport = content;
+        if !viewport.is_empty() {
+            viewport.width += 1;
+        }
+        self.fields
+            .draw(frame, viewport, line_count, self.list.offset());
         let (group_index, field_index) = category.rows[self.row];
         let group = &self.editor.groups[group_index];
         let field = &group.fields[field_index];
@@ -185,40 +203,36 @@ impl SettingsPage {
             " {}  {help}",
             super::field_label(&format!("{section}.{key}"))
         );
+        use crate::ui::Control::{Accept, Cancel};
+        use chrome::hint;
         let mut actions = vec![];
         if confirming {
             actions.extend([
-                ("Enter".into(), tr("settings.bind_esc")),
-                ("Esc".into(), tr("key.cancel")),
+                ("Enter".into(), tr("settings.bind_esc"), Accept),
+                ("Esc".into(), tr("key.cancel"), Cancel),
             ]);
         } else if capturing {
-            actions.push(("Esc Esc".into(), tr("key.cancel")));
+            actions.push(("Esc Esc".into(), tr("key.cancel"), Cancel));
         } else if self.draft.is_some() {
             if !choices.is_empty() {
-                actions.push((
-                    Binding::PrevOption.pair(Binding::NextOption),
-                    tr("key.select"),
-                ));
+                actions.push(hint(Binding::PrevOption, tr("key.select")));
             }
             actions.extend([
-                ("Enter".into(), tr("settings.save")),
-                ("Esc".into(), tr("key.cancel")),
+                ("Enter".into(), tr("settings.save"), Accept),
+                ("Esc".into(), tr("key.cancel"), Cancel),
             ]);
         } else {
             if grouped {
                 actions.extend([
-                    (Binding::AddShortcut.label(), tr("settings.append")),
-                    (Binding::ResetShortcut.label(), tr("settings.reset")),
+                    hint(Binding::AddShortcut, tr("settings.append")),
+                    hint(Binding::ResetShortcut, tr("settings.reset")),
                 ]);
             }
             actions.extend([
-                (
-                    Binding::PrevCategory.pair(Binding::NextCategory),
-                    tr("settings.category"),
-                ),
-                (Binding::Up.pair(Binding::Down), tr("key.select")),
-                (Binding::EditSetting.label(), tr("settings.edit")),
-                (Binding::BackSetting.label(), tr("key.back")),
+                hint(Binding::PrevCategory, tr("settings.category")),
+                hint(Binding::Up, tr("key.select")),
+                hint(Binding::EditSetting, tr("settings.edit")),
+                hint(Binding::BackSetting, tr("key.back")),
             ]);
         }
         let info = self.error.as_deref().unwrap_or_else(|| {
@@ -240,7 +254,20 @@ impl SettingsPage {
             }),
             status,
         );
-        chrome::hints(frame, hints, &actions, false);
+        self.shortcuts.render(frame, hints, &actions, false);
+        if let Some((left, right)) = arrows
+            && let Some(y) = self.field_lines[self.row].checked_sub(self.list.offset())
+            && y < usize::from(rows.height)
+        {
+            for (x, binding) in [(left, Binding::PrevOption), (right, Binding::NextOption)] {
+                if x < usize::from(rows.width) {
+                    self.shortcuts.add(
+                        Rect::new(rows.x + x as u16, rows.y + y as u16, 1, 1),
+                        binding,
+                    );
+                }
+            }
+        }
     }
 }
 

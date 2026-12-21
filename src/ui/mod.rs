@@ -10,3 +10,4 @@ mod layout;
 mod text;
 pub mod theme;
 mod widgets;
+pub use widgets::chrome::Control;

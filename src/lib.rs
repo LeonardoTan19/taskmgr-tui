@@ -64,7 +64,7 @@ pub fn run() -> Result<()> {
         }
     }));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut session = terminal::init()?;
+        let mut session = terminal::init(playback.is_none())?;
         if let Some(playback) = &mut playback {
             return playback.run(&mut session);
         }

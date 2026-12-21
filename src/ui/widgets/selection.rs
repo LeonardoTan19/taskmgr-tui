@@ -1,5 +1,13 @@
 use crate::ui::PageAction;
 
+/// Preserve the viewport when possible and keep the selected row in bounds.
+pub fn offset(previous: usize, cursor: usize, len: usize, height: usize) -> usize {
+    previous
+        .min(cursor)
+        .max((cursor + 1).saturating_sub(height))
+        .min(len.saturating_sub(height))
+}
+
 /// Keep the cursor when the selected item disappears. The first relative
 /// movement reselects that row. Home and End always jump directly.
 pub fn navigate(

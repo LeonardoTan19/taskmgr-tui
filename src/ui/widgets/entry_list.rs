@@ -23,7 +23,9 @@ pub struct EntryList {
     index: usize,
     selected: Option<(String, String)>,
     height: usize,
-    table: TableState,
+    offset: usize,
+    scroll: super::scroll::ScrollArea,
+    pub shortcuts: chrome::Shortcuts,
 }
 impl EntryList {
     fn selected_row<'a>(&self, rows: &'a [Entry]) -> Option<&'a Entry> {
@@ -34,8 +36,6 @@ impl EntryList {
         self.selected = self
             .selected_row(rows)
             .map(|row| (row.name.clone(), row.detail.clone()));
-        self.table
-            .select(self.selected.as_ref().map(|_| self.index));
     }
     pub fn selected<'a>(&self, view: &'a DomainView<Vec<Entry>>) -> Option<&'a Entry> {
         let data = view.data.as_ref()?;
@@ -109,6 +109,18 @@ impl EntryList {
         }
     }
 
+    pub fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let Some(hit) = self.scroll.hit(event, self.index) else {
+            return false;
+        };
+        let Some(rows) = self.cached.as_ref().and_then(std::sync::Weak::upgrade) else {
+            return false;
+        };
+        self.offset = hit.offset;
+        self.select(hit.index, &rows);
+        true
+    }
+
     /// Pages with custom layouts can place just the table in a smaller area.
     pub fn draw_table(
         &mut self,
@@ -118,14 +130,22 @@ impl EntryList {
         columns: Columns,
     ) {
         self.height = body.height.saturating_sub(1) as usize;
+        self.offset = selection::offset(self.offset, self.index, self.visible.len(), self.height);
+        let selected = self.selected.as_ref().map(|_| self.index - self.offset);
         data_table::draw(
             frame,
-            body,
+            super::scroll::ScrollArea::table(body, self.visible.len()),
             columns.labels.map(tr),
             columns.status_width,
-            self.visible.iter().map(|&i| &rows[i]),
-            &mut self.table,
+            self.visible
+                .iter()
+                .skip(self.offset)
+                .take(self.height)
+                .map(|&i| &rows[i]),
+            &mut TableState::default().with_selected(selected),
         );
+        self.scroll
+            .draw_table(frame, body, self.visible.len(), self.offset);
     }
 
     /// Return the footer for page-specific overlays unless the editor owns it.
@@ -138,7 +158,7 @@ impl EntryList {
         action: Option<(B, &'static str)>,
     ) -> Option<Rect> {
         let area = frame.area();
-        if area.width < 26 || area.height < 6 {
+        if !layout::fits(area, columns.tab) {
             frame.render_widget(tr("dialog.resize"), area);
             return None;
         }
@@ -146,7 +166,7 @@ impl EntryList {
         let [title, body, status, footer] = layout::regions(area);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
-        let position = self.table.selected().map_or(0, |i| i + 1);
+        let position = self.selected.as_ref().map_or(0, |_| self.index + 1);
         chrome::tabs(
             frame,
             title,
@@ -157,7 +177,7 @@ impl EntryList {
 
         self.draw_table(frame, body, rows, columns);
         if let Some(input) = &self.filter.draft {
-            chrome::editor(frame, status, footer, input);
+            self.shortcuts.editor(frame, status, footer, input);
             return None;
         }
 
@@ -175,16 +195,19 @@ impl EntryList {
             )
         });
         if ctx.confirm.is_none() {
-            let mut hints = vec![(B::Filter.label(), tr("key.filter"))];
+            let mut hints = vec![(B::Filter, tr("key.filter"))];
 
+            if !self.filter.query.is_empty() {
+                hints.push((B::Clear, tr("key.clear")));
+            }
             if !ctx.readonly
                 && view.state == SampleState::Ready
                 && let Some((key, hint)) = action
             {
-                hints.push((key.label(), tr(hint)));
+                hints.push((key, tr(hint)));
             }
-            hints.push((B::PageUp.pair(B::PageDown), tr("key.page")));
-            chrome::hints(frame, footer, &hints, true);
+            hints.push((B::PageUp, tr("key.page")));
+            self.shortcuts.draw(frame, footer, &hints, true);
         }
         Some(footer)
     }

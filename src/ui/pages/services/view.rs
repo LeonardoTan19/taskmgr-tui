@@ -13,6 +13,7 @@ impl ServicesPage {
         let view = &ctx.snapshot.services;
         let hint = self.action(view).map(|(_, hint)| (Binding::Service, hint));
         let footer = self.list.draw(frame, ctx, view, COLUMNS, hint);
-        self.confirm_visible = dialog::confirm_change(frame, footer, &ctx.confirm);
+        self.confirm_visible =
+            dialog::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
     }
 }

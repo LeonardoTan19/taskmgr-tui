@@ -35,9 +35,65 @@ impl SettingsPage {
             categories: ListState::default(),
             row: 0,
             list: ListState::default(),
+            sidebar: Default::default(),
+            fields: Default::default(),
+            shortcuts: Default::default(),
+            field_lines: Vec::new(),
             draft: None,
             error: None,
         }
+    }
+
+    fn select_category(&mut self, category: usize) {
+        self.category = category;
+        self.row = 0;
+        self.list = ListState::default();
+    }
+
+    pub fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        if self.shortcuts.advance(event) {
+            return true;
+        }
+        if self.draft.is_some() {
+            return false;
+        }
+        if let Some(hit) = self.sidebar.hit(event, self.category) {
+            *self.categories.offset_mut() = hit.offset;
+            if hit.index != self.category {
+                self.select_category(hit.index);
+            }
+        } else if let Some(hit) = self
+            .fields
+            .hit(event, self.list.selected().unwrap_or_default())
+        {
+            // Section borders in the shortcut editor are not selectable.
+            self.row = match self.field_lines.binary_search(&hit.index) {
+                Ok(row) => row,
+                Err(_) if hit.clicked => return false,
+                Err(next) if hit.offset < self.list.offset() => next.saturating_sub(1),
+                Err(next) => next.min(self.field_lines.len() - 1),
+            };
+            *self.list.offset_mut() = hit.offset;
+            if hit.clicked {
+                self.command(Some(Binding::EditSetting), true);
+            }
+        } else {
+            return false;
+        }
+        self.error = None;
+        true
+    }
+
+    pub fn click(&mut self, control: crate::ui::Control) -> Outcome {
+        use crate::ui::Control::*;
+        self.error = None;
+        match control {
+            Cancel => self.draft = None,
+            Accept => return self.handle(KeyCode::Enter.into()),
+            Key(binding) if self.draft.is_none() => return self.command(Some(binding), true),
+            Key(binding) => self.choose(Some(binding)),
+        }
+        Outcome::Stay
     }
 
     pub fn handle(&mut self, key: KeyEvent) -> Outcome {
@@ -49,7 +105,7 @@ impl SettingsPage {
         let category = &self.menu[self.category];
         let (group, field_index) = category.rows[self.row];
         let field = &self.editor.groups[group].fields[field_index];
-        let count = category.rows.len();
+
         if let Some(Draft::Capture(mode) | Draft::ConfirmEsc(mode)) = self.draft {
             if !press || matches!(key.code, KeyCode::Modifier(_)) {
                 return Outcome::Stay;
@@ -105,16 +161,7 @@ impl SettingsPage {
                     Err(reason) => self.error = Some(tr(reason).to_owned()),
                 }
             } else if !choices.is_empty() {
-                let step = match keys::resolve(chord, Focus::SettingsOption) {
-                    Some(Binding::PrevOption) => choices.len() - 1,
-                    Some(Binding::NextOption) => 1,
-                    _ => return Outcome::Stay,
-                };
-                let index = choices
-                    .iter()
-                    .position(|v| *v == input)
-                    .map_or(0, |i| (i + step) % choices.len());
-                *input = choices[index].to_owned();
+                self.choose(keys::resolve(chord, Focus::SettingsOption));
             } else if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
                 match key.code {
                     KeyCode::Backspace => {
@@ -126,10 +173,35 @@ impl SettingsPage {
             }
             return Outcome::Stay;
         }
+        self.command(keys::resolve(chord, Focus::Settings), press)
+    }
 
+    fn choose(&mut self, binding: Option<Binding>) {
+        let Some(Draft::Choice(input)) = &mut self.draft else {
+            return;
+        };
+        let (group, index) = self.menu[self.category].rows[self.row];
+        let choices = self.editor.groups[group].fields[index].choices();
+        let step = match binding {
+            Some(Binding::PrevOption) => choices.len() - 1,
+            Some(Binding::NextOption) => 1,
+            _ => return,
+        };
+        let index = choices
+            .iter()
+            .position(|v| *v == input)
+            .map_or(0, |i| (i + step) % choices.len());
+        *input = choices[index].to_owned();
+    }
+
+    fn command(&mut self, binding: Option<Binding>, press: bool) -> Outcome {
+        let category = &self.menu[self.category];
+        let (group, field_index) = category.rows[self.row];
+        let field = &self.editor.groups[group].fields[field_index];
+        let count = category.rows.len();
         use Binding::*;
         let shortcut = self.editor.groups[group].is_keybindings();
-        match keys::resolve(chord, Focus::Settings) {
+        match binding {
             Some(AddShortcut) if shortcut && press => {
                 self.draft = Some(Draft::Capture(CaptureMode::Append))
             }
@@ -144,9 +216,7 @@ impl SettingsPage {
             Some(action @ (PrevCategory | NextCategory | PrevTab | NextTab)) if press => {
                 let len = self.menu.len();
                 let back = matches!(action, PrevCategory | PrevTab);
-                self.category = (self.category + if back { len - 1 } else { 1 }) % len;
-                self.row = 0;
-                self.list = ListState::default();
+                self.select_category((self.category + if back { len - 1 } else { 1 }) % len);
             }
             Some(EditSetting) if press => {
                 self.draft = Some(if shortcut {

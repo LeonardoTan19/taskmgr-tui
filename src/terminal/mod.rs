@@ -5,6 +5,7 @@ use std::{
 };
 
 use crossterm::{
+    event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{
         EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -21,9 +22,10 @@ pub struct Session {
 
 struct Restore {
     disable_raw: bool,
+    mouse: bool,
 }
 
-pub fn init() -> io::Result<Session> {
+pub fn init(mouse: bool) -> io::Result<Session> {
     if !io::stdin().is_terminal() || !stdout().is_terminal() {
         return Err(io::Error::other("请在交互式终端中启动 taskmgr-tui"));
     }
@@ -34,8 +36,11 @@ pub fn init() -> io::Result<Session> {
     }
     // Guard both fallible setup steps. ratatui::init would also install a
     // process-wide panic hook that restores the TUI on worker panics.
-    let guard = Restore { disable_raw };
+    let guard = Restore { disable_raw, mouse };
     execute!(stdout(), EnterAlternateScreen)?;
+    if mouse {
+        execute!(stdout(), EnableMouseCapture)?;
+    }
     let terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     Ok(Session {
         terminal,
@@ -45,6 +50,9 @@ pub fn init() -> io::Result<Session> {
 
 impl Drop for Restore {
     fn drop(&mut self) {
+        if self.mouse {
+            let _ = execute!(stdout(), DisableMouseCapture);
+        }
         let _ = execute!(stdout(), LeaveAlternateScreen);
         if self.disable_raw {
             let _ = disable_raw_mode();

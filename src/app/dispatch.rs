@@ -76,19 +76,27 @@ pub(super) enum Effect {
 }
 
 impl State {
-    fn prepare(&mut self, pending: Pending) -> Effect {
-        if self.skip_confirmation {
+    fn prepare(&mut self, pending: Pending, clicked: bool) -> Effect {
+        if self.skip_confirmation && !clicked {
             return Effect::Submit(pending.request());
         }
         self.pending = Some(pending);
         Effect::Redraw
     }
     pub fn dispatch(&mut self, action: Action, readonly: bool) -> Effect {
+        let clicked = matches!(action, Action::Click(_));
         match action {
             Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
             Action::Language => Effect::Language,
             Action::Settings => Effect::Settings,
+            Action::SettingsClick(control) => {
+                if self.pages.click_settings(control) {
+                    Effect::Reload
+                } else {
+                    Effect::Redraw
+                }
+            }
             Action::SettingsKey(key) => {
                 if self.pages.handle_settings(key) {
                     Effect::Reload
@@ -121,7 +129,7 @@ impl State {
                     .take()
                     .map_or(Effect::Redraw, |p| Effect::Submit(p.request()))
             }
-            Action::Navigate(action) => {
+            Action::Navigate(action) | Action::Click(action) => {
                 if self.pending.is_some() {
                     return Effect::Redraw;
                 }
@@ -142,7 +150,7 @@ impl State {
                     PageIntent::Terminate { tree } => tree,
                     PageIntent::Notice(text) => return Effect::Notice(text),
                     PageIntent::Change(change) => {
-                        return self.prepare(Pending::Change(change));
+                        return self.prepare(Pending::Change(change), clicked);
                     }
                 };
                 if self.displayed.processes.state != SampleState::Ready {
@@ -155,11 +163,14 @@ impl State {
                 let Some(targets) = page.targets(&self.displayed, tree) else {
                     return Effect::Notice(tr("process.denied"));
                 };
-                self.prepare(Pending::Process {
-                    root: row.clone(),
-                    targets,
-                    tree,
-                })
+                self.prepare(
+                    Pending::Process {
+                        root: row.clone(),
+                        targets,
+                        tree,
+                    },
+                    clicked,
+                )
             }
         }
     }
@@ -303,6 +314,68 @@ mod tests {
         })
         .unwrap();
         state.displayed = snapshot;
+    }
+
+    fn click_control(state: &mut State, expected: crate::ui::Control, readonly: bool) -> Effect {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        let event = (0..16)
+            .flat_map(|row| {
+                (0..220).map(move |column| MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column,
+                    row,
+                    modifiers: crossterm::event::KeyModifiers::NONE,
+                })
+            })
+            .find(|&event| state.pages.shortcut(event) == Some(expected))
+            .unwrap();
+        let control = state.pages.shortcut(event).unwrap();
+        let action =
+            crate::app::keymap::click(control, state.pending.is_some(), &state.pages).unwrap();
+        state.dispatch(action, readonly)
+    }
+
+    #[test]
+    fn mouse_always_confirms_and_preserves_the_displayed_process() {
+        use crate::{config::keys::Binding, ui::Control::*};
+        let mut state = State {
+            skip_confirmation: true,
+            ..Default::default()
+        };
+        draw(&mut state, frame(1), 220);
+        let original = state
+            .pages
+            .processes
+            .selected(&state.displayed)
+            .unwrap()
+            .target()
+            .unwrap();
+        assert_eq!(
+            click_control(&mut state, Key(Binding::Kill), false),
+            Effect::Redraw
+        );
+        assert!(state.pending.is_some());
+        draw(&mut state, frame(2), 80);
+        assert_eq!(click_control(&mut state, Cancel, false), Effect::Redraw);
+        assert!(state.pending.is_none());
+        for readonly in [true, false] {
+            draw(&mut state, frame(1), 220);
+            press(&mut state, crossterm::event::KeyCode::Home);
+            assert_eq!(
+                click_control(&mut state, Key(Binding::Kill), false),
+                Effect::Redraw
+            );
+            draw(&mut state, frame(2), 10);
+            assert!(!state.pages.confirm_visible());
+            draw(&mut state, frame(2), 80);
+            let effect = click_control(&mut state, Accept, readonly);
+            if readonly {
+                assert!(matches!(effect, Effect::Notice(_)));
+            } else {
+                assert_eq!(effect, Effect::Submit(Request::Processes(vec![original])));
+            }
+            assert!(state.pending.is_none());
+        }
     }
 
     #[test]
@@ -497,6 +570,24 @@ mod tests {
                 }]
                 .into(),
             );
+            draw(&mut state, snapshot.clone(), 80);
+            use crate::{config::keys::Binding, ui::Control};
+            let binding = if state.pages.active == Tab::Services {
+                Binding::Service
+            } else {
+                Binding::Startup
+            };
+            state.skip_confirmation = true;
+            assert_eq!(
+                click_control(&mut state, Control::Key(binding), false),
+                Effect::Redraw
+            );
+            draw(&mut state, Snapshot::default(), 80);
+            assert_eq!(
+                click_control(&mut state, Control::Accept, false),
+                Effect::Submit(Request::Change(change.clone()))
+            );
+            state.skip_confirmation = false;
             draw(&mut state, snapshot.clone(), 80);
             let toggle = lookup(&state, Char(' ')).unwrap();
             assert!(matches!(state.dispatch(toggle, true), Effect::Notice(_)));

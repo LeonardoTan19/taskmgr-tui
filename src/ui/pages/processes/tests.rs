@@ -465,3 +465,103 @@ fn groups_are_not_targets_and_filter_expansion_is_temporary() {
     page.handle(PageAction::Down);
     assert!(page.selected(&replacement).is_none());
 }
+
+#[test]
+fn mouse_sorts_actual_columns_and_preserves_instance() {
+    use crate::ui::pages::tests::mouse;
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let mut a = row(10, 100);
+    a.cpu_percent = Some(1.);
+    let mut b = row(20, 200);
+    b.cpu_percent = Some(9.);
+    let data = snapshot(vec![a, b]);
+    let mut page = ProcessPage::default();
+    for width in [32, 46, 80] {
+        page.on_snapshot(&data);
+        let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        term.draw(|frame| {
+            page.draw(
+                frame,
+                &PageCtx {
+                    snapshot: &data,
+                    readonly: true,
+                    message: None,
+                    confirm: None,
+                    termination: "",
+                },
+            )
+        })
+        .unwrap();
+        let x = (0..width)
+            .find(|&x| term.backend().buffer()[(x, 1)].symbol() == "C")
+            .unwrap();
+        page.mouse(mouse(Down(Left), 3, 2));
+        assert!(page.mouse(mouse(Down(Left), x, 1)));
+        assert!(page.view.sort == super::ProcessSort::Cpu);
+        assert_eq!(page.visible[0].index, 1);
+        assert_eq!(page.selected(&data).unwrap().instance, Some(100));
+        assert!(page.mouse(mouse(Down(Left), x, 1)));
+        assert_eq!(page.visible[0].index, 0);
+        assert!(!page.mouse(mouse(Down(Left), 3, 5)));
+        page.view.sort = super::ProcessSort::Pid;
+    }
+}
+
+#[test]
+fn drag_scrollbar_then_click_and_fold_a_tree() {
+    use crate::ui::pages::tests::mouse;
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let mut rows = (1..=40).map(|pid| row(pid, pid as u64)).collect::<Vec<_>>();
+    rows[39].parent = Some(39);
+    let data = snapshot(rows);
+    let mut page = ProcessPage::default();
+    page.set_mode(crate::ProcessMode::Tree);
+    draw(&mut page, &data, 80, 10, None);
+    page.mouse(mouse(Down(Left), 79, 2));
+    assert!(page.mouse(mouse(Drag(Left), 76, 9)));
+    draw(&mut page, &data, 80, 10, None);
+    page.mouse(mouse(Up(Left), 79, 7));
+    assert!(!page.mouse(mouse(Drag(Left), 79, 2)));
+    assert!(page.mouse(mouse(Down(Left), 4, 7)));
+    assert_eq!(page.selected(&data).unwrap().key.pid, 40);
+    assert!(page.mouse(mouse(Down(Left), 2, 6)));
+    assert_eq!(page.visible.len(), 39);
+    assert_eq!(page.selected(&data).unwrap().key.pid, 39);
+    draw(&mut page, &data, 22, 5, None);
+    page.mouse(mouse(Down(Left), 21, 2));
+    page.mouse(mouse(Drag(Left), 21, 1));
+    assert!(page.mouse(mouse(ScrollUp, 2, 2)));
+}
+
+#[test]
+fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes() {
+    use crate::ui::{Dialog, FilterAction, Pages, pages::tests::mouse};
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let data = snapshot(vec![row(1, 1), row(2, 2), row(11, 3)]);
+    let mut pages = Pages::default();
+    let mut ctx = PageCtx {
+        snapshot: &data,
+        readonly: false,
+        message: None,
+        confirm: None,
+        termination: "kill",
+    };
+    let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    for edit in [
+        FilterAction::Begin,
+        FilterAction::Input('1'),
+        FilterAction::Apply,
+    ] {
+        pages.handle(PageAction::Filter(edit), &ctx);
+    }
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(pages.mouse(mouse(Down(Left), 12, 3)));
+    let target = pages.processes.selected(&data).unwrap();
+    assert_eq!(target.key.pid, 11);
+    ctx.confirm = Some(Dialog::Process(target, None));
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(!pages.mouse(mouse(Down(Left), 12, 2)));
+    assert!(!pages.mouse(mouse(Down(Left), 14, 0)));
+    assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 11);
+}

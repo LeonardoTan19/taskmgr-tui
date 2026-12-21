@@ -25,7 +25,7 @@ use super::{Metric, PerformancePage, Series, Unit, Window, metric, rate};
 impl PerformancePage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         let area = frame.area();
-        if area.width < 22 || area.height < 5 {
+        if !layout::fits(area, Tab::Performance) {
             frame.render_widget(tr("dialog.small"), area);
             return;
         }
@@ -42,7 +42,18 @@ impl PerformancePage {
         } else {
             Layout::vertical([Length((body.height / 3).clamp(1, 5)), Fill(1)]).areas(body)
         };
-        let items = self.rows.iter().map(|r| {
+        let height = usize::from(if list.height >= 3 {
+            list.height - 2
+        } else {
+            list.height
+        });
+        self.offset = crate::ui::widgets::selection::offset(
+            self.offset,
+            self.selected,
+            self.rows.len(),
+            height,
+        );
+        let items = self.rows.iter().skip(self.offset).take(height).map(|r| {
             let item = ListItem::new(r.label.as_str());
             if r.item.is_none() { item.bold() } else { item }
         });
@@ -54,23 +65,29 @@ impl PerformancePage {
                     .bold(),
             )
             .highlight_symbol("› ");
+        let mut viewport = list;
+        let mut menu_area = list;
         if list.height >= 3 {
-            menu = menu.block(Block::bordered().title(tr("perf.title")));
+            let block = Block::bordered().title(tr("perf.title"));
+            viewport = block.inner(list);
+            viewport.width += 1; // Draw the track on the right border.
+            menu = menu.block(block);
+        } else if self.rows.len() > usize::from(list.height) {
+            menu_area.width -= 1;
         }
-        let mut state = ListState::default()
-            .with_offset(self.offset.min(self.selected))
-            .with_selected(Some(self.selected));
-        frame.render_stateful_widget(menu, list, &mut state);
-        self.offset = state.offset();
+        let mut state = ListState::default().with_selected(Some(self.selected - self.offset));
+        frame.render_stateful_widget(menu, menu_area, &mut state);
+        self.scroll
+            .draw(frame, viewport, self.rows.len(), self.offset);
         draw_metric(frame, detail, &metric, window);
         status_bar::draw(frame, status, ctx.message, || metric.status);
-        chrome::hints(
+        self.shortcuts.draw(
             frame,
             keys,
             &[
-                (B::Toggle.label(), tr("key.toggle")),
-                (B::Left.pair(B::Right), tr("key.level")),
-                (B::PageUp.pair(B::PageDown), tr("key.category")),
+                (B::Toggle, tr("key.toggle")),
+                (B::Left, tr("key.level")),
+                (B::PageUp, tr("key.category")),
             ],
             true,
         );

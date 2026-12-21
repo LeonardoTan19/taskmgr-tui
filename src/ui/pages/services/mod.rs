@@ -9,6 +9,15 @@ use crate::{
 pub(super) use state::ServicesPage;
 
 impl Page for ServicesPage {
+    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
+        self.list.shortcuts.at(x, y)
+    }
+    fn advance_footer(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.list.shortcuts.advance(event)
+    }
+    fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.list.mouse(event)
+    }
     fn focus(&self) -> Focus {
         Focus::Services
     }
