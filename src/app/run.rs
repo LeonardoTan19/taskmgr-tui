@@ -15,8 +15,10 @@ use crate::{
 use ratatui::DefaultTerminal;
 
 use super::{
-    dispatch::{Effect, State, result_message, submission_message},
+    dispatch::{Effect, State},
     keymap,
+    messages::{result_message, submission_message},
+    settings::{apply_ui, reload},
 };
 
 pub fn run(
@@ -257,42 +259,12 @@ fn run_loop(
                 }
                 Err(reason) => tr(reason).to_owned(),
             },
-            Effect::Reload => match settings.reload(path) {
-                Err(reason) => {
-                    tracing::warn!(reason, "configuration reload rejected");
-                    format!("{} · {}", tr("config.failed"), tr(reason))
-                }
-                Ok(mut next) => {
-                    next.apply_cli(cli);
-                    executor.set_readonly(next.readonly);
-                    state.pending = None;
+            Effect::Reload => match reload(&mut state, &mut settings, cli, executor, path, log) {
+                Ok(message) => {
                     reloaded = true;
-                    apply_ui(&mut state, &next);
-                    if settings.process_view != next.process_view {
-                        state.pages.processes.set_mode(next.process_view);
-                    }
-                    let restart = settings.log_dir != next.log_dir
-                        || settings.retain_days != next.retain_days;
-                    next.log_dir.clone_from(&settings.log_dir);
-                    next.retain_days = settings.retain_days;
-                    if let Some(log) = log {
-                        log.apply(&next, path)
-                    }
-                    settings = next;
-                    let invalid = settings.invalid.join(", ");
-                    let mut result = vec![tr(if state.pages.settings_open() {
-                        "settings.saved"
-                    } else {
-                        "config.ok"
-                    })];
-                    if !settings.invalid.is_empty() {
-                        result.extend([tr("config.invalid"), invalid.as_str()])
-                    }
-                    if restart {
-                        result.push(tr("config.restart"))
-                    }
-                    result.join(" · ")
+                    message
                 }
+                Err(message) => message,
             },
             Effect::Refresh => {
                 sampler.refresh(state.pages.active);
@@ -305,70 +277,5 @@ fn run_loop(
             }
         };
         notice = Some((message, Instant::now() + Duration::from_secs(3)));
-    }
-}
-
-fn apply_ui(state: &mut State, settings: &Settings) {
-    state.skip_confirmation = !settings.confirm;
-    state.pages.set_history_window(settings.history_window);
-    crate::i18n::select(&settings.language);
-    crate::ui::theme::select(&settings.theme);
-    settings.keys.install();
-}
-
-impl State {
-    fn stop_recording(&mut self) -> String {
-        let mut rec = self.recording.take().expect("active recording");
-        match rec.stop() {
-            Ok(()) => format!(
-                "{} · {}",
-                tr("record.saved"),
-                crate::common::clean_name(&rec.path.to_string_lossy())
-            ),
-            Err(e) => format!("{} · {e}", tr("record.failed")),
-        }
-    }
-    fn toggle_recording(
-        &mut self,
-        process: bool,
-        sampler: &Sampler,
-        settings: &Settings,
-    ) -> String {
-        if self.recording.is_some() {
-            return self.stop_recording();
-        }
-        let target = if process {
-            if self.displayed.processes.state != SampleState::Ready {
-                return tr("process.wait").into();
-            }
-            let Some(row) = self.pages.processes.selected(&self.displayed) else {
-                return tr("process.choose").into();
-            };
-            let Some(target) = crate::record::Target::bind(row) else {
-                return tr("record.identity").into();
-            };
-            Some(target)
-        } else {
-            None
-        };
-        match crate::record::Recorder::start(
-            sampler,
-            settings,
-            target,
-            None,
-            settings.record_interval,
-            None,
-        ) {
-            Ok(rec) => {
-                let message = format!(
-                    "{} · {}",
-                    tr("record.start"),
-                    crate::common::clean_name(&rec.path.to_string_lossy())
-                );
-                self.recording = Some(rec);
-                message
-            }
-            Err(e) => format!("{} · {e}", tr("record.failed")),
-        }
     }
 }
