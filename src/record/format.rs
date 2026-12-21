@@ -1,4 +1,4 @@
-//! JSONL v1. Only explicitly projected fields may leave the process.
+//! JSONL v2. Only explicitly projected fields may leave the process.
 use crate::{
     collect::{DomainView, SampleState, Snapshot},
     core::{ProcessRow, SourceError},
@@ -135,7 +135,7 @@ impl Session {
         }
         json!({
             "kind": "header",
-            "schema": 1,
+            "schema": super::SCHEMA,
             "app": concat!(env!("CARGO_PKG_NAME")," ",env!("CARGO_PKG_VERSION")),
             "started_at": epoch(SystemTime::now()),
             "interval_ms": interval.as_millis(),
@@ -164,7 +164,11 @@ impl Session {
                     json!({
                         "id": d.id, "name": d.name,
                         "read_bps": d.read_bps, "write_bps": d.write_bps,
-                        "total": d.total, "available": d.available,
+                        "kind": d.layout.kind, "parent": d.layout.parent,
+                        "backing": d.layout.backing,
+                        "filesystem": (!d.layout.filesystem.is_empty()).then_some(&d.layout.filesystem),
+                        "total": d.total, "unallocated": d.layout.unallocated,
+                        "available": (d.layout.kind == crate::core::DiskKind::Volume).then_some(d.available),
                     })
                 })
                 .collect()
@@ -319,5 +323,43 @@ mod tests {
         assert!(a["process"].is_object());
         assert_eq!(b.get("process"), Some(&Value::Null));
         assert_eq!(end["dropped"], 0);
+    }
+
+    #[test]
+    fn v2_disk_items_preserve_topology_and_distinguish_free_space() {
+        use crate::core::{DiskInfo, DiskKind, DiskLayout};
+        let mut s = Snapshot::default();
+        s.disks.data = Some(Arc::new(vec![
+            DiskInfo {
+                id: "block:device".into(),
+                layout: DiskLayout {
+                    kind: DiskKind::Device,
+                    unallocated: Some(1024),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            DiskInfo {
+                id: "mount".into(),
+                available: 2048,
+                layout: DiskLayout {
+                    parent: Some("block:device".into()),
+                    filesystem: "ext4".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        ]));
+        let line = Session::new(&s, None).sample(&s, 1);
+        let items = line["disks"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["kind"], "device");
+        assert_eq!(items[0]["unallocated"], 1024);
+        assert!(items[0]["available"].is_null());
+        assert_eq!(items[1]["kind"], "volume");
+        assert_eq!(items[1]["parent"], items[0]["id"]);
+        assert_eq!(items[1]["filesystem"], "ext4");
+        assert_eq!(items[1]["available"], 2048);
+        assert!(items[1]["unallocated"].is_null());
     }
 }

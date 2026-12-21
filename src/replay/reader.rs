@@ -42,8 +42,15 @@ impl Recording {
         let mut buf = Vec::new();
         file.read_until(b'\n', &mut buf)?;
         let header: Value = serde_json::from_slice(&buf)?;
-        if header["kind"] != "header" || header["schema"] != 1 || !header["domains"].is_array() {
-            return Err(invalid("Expected JSONL v1 header"));
+        if header["kind"] != "header" || !header["domains"].is_array() {
+            return Err(invalid("Expected JSONL header"));
+        }
+        if header["schema"].as_u64() != Some(crate::record::SCHEMA) {
+            return Err(invalid(&format!(
+                "Unsupported recording schema {}. Only JSONL v{} is supported.",
+                header["schema"],
+                crate::record::SCHEMA
+            )));
         }
         let interval = header["interval_ms"]
             .as_u64()

@@ -1,8 +1,41 @@
 use super::*;
 use crate::common::clean_name;
+use crate::core::{DiskInfo, DiskKind};
 use crate::ui::theme::palette;
+
+fn summary(v: &DiskInfo) -> String {
+    let device = clean_name(&v.name);
+    if v.layout.kind == DiskKind::Volume {
+        let device = format!("{device}  {}", clean_name(&v.layout.filesystem));
+        return msg!(
+            "perf.capacity",
+            device = device.trim_end(),
+            used = bytes(v.total.saturating_sub(v.available)),
+            total = bytes(v.total),
+            free = bytes(v.available)
+        );
+    }
+    let kind = tr(match v.layout.kind {
+        DiskKind::Partition => "perf.partition",
+        DiskKind::Virtual => "perf.virtual",
+        _ => "perf.device",
+    });
+    let mut text = format!("{kind} · {device}\n{}", bytes(v.total));
+    if let Some(free) = v.layout.unallocated {
+        text.push_str(&msg!("perf.unallocated", size = bytes(free)));
+    }
+    if !v.layout.backing.is_empty() {
+        text.push_str(&format!(
+            "\n{} {}",
+            tr("perf.backing"),
+            clean_name(&v.layout.backing.join(", "))
+        ));
+    }
+    text
+}
+
 pub(super) fn metric(
-    d: &DomainView<Vec<crate::core::DiskInfo>, crate::collect::history::Rates>,
+    d: &DomainView<Vec<DiskInfo>, crate::collect::history::Rates>,
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
@@ -10,50 +43,56 @@ pub(super) fn metric(
         Some(Item::Device(id)) => Some(id.as_str()),
         _ => None,
     };
-
     let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
         return empty(tr("perf.disk"), d);
     };
     let selected = rows.iter().find(|v| Some(v.id.as_str()) == id);
-    let read = |r: &[crate::core::DiskInfo]| {
-        peak(
-            r.iter()
-                .filter(|v| id.is_none_or(|i| v.id == i))
-                .map(|v| v.read_bps),
-        )
-    };
-    let write = |r: &[crate::core::DiskInfo]| {
-        peak(
-            r.iter()
-                .filter(|v| id.is_none_or(|i| v.id == i))
-                .map(|v| v.write_bps),
-        )
-    };
-    let name = if let Some(v) = selected.or_else(|| (rows.len() == 1).then(|| &rows[0])) {
-        msg!(
-            "perf.capacity",
-            device = clean_name(&v.name),
-            used = bytes(v.total.saturating_sub(v.available)),
-            total = bytes(v.total),
-            free = bytes(v.available)
-        )
+    let aggregate = if id.is_none() {
+        DiskInfo::device_total(rows)
     } else {
-        msg!("perf.disks", count = rows.len())
+        None
+    };
+    let (name, [read, write]) = if let Some(v) = selected {
+        (summary(v), [v.read_bps, v.write_bps])
+    } else if let Some((count, total)) = aggregate {
+        (msg!("perf.disk_total", count = count), total)
+    } else {
+        let name = if rows.len() == 1 {
+            summary(&rows[0])
+        } else {
+            msg!("perf.disks", count = rows.len())
+        };
+        (
+            name,
+            [
+                peak(rows.iter().map(|v| v.read_bps)),
+                peak(rows.iter().map(|v| v.write_bps)),
+            ],
+        )
+    };
+    let history = |r: &crate::collect::history::Rates, i: usize| {
+        // Never join historical mount peaks to a device-total curve after hotplug.
+        match (id, aggregate, r.total) {
+            (None, Some(_), Some(total)) => total[i],
+            (None, Some(_), None) | (None, None, Some(_)) => None,
+            _ => peak(r.selected(id).map(|pair| pair[i])),
+        }
+        .map(|v| v as f64)
     };
     Metric {
         detail: msg!(
             "perf.io",
             name = name,
-            read = rate(read(rows)),
-            write = rate(write(rows))
+            read = rate(read),
+            write = rate(write)
         ),
         status: health(d),
         series: vec![
             series(window, d, tr("perf.read"), palette().accent, |r| {
-                peak(r.selected(id).map(|pair| pair[0])).map(|v| v as f64)
+                history(r, 0)
             }),
             series(window, d, tr("perf.write"), palette().secondary, |r| {
-                peak(r.selected(id).map(|pair| pair[1])).map(|v| v as f64)
+                history(r, 1)
             }),
         ],
         unit: Unit::Rate,

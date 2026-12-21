@@ -26,6 +26,7 @@ const DISKS: &[(&str, &str)] = &[
     ("write_bps", "B/s"),
     ("total", "B"),
     ("available", "B"),
+    ("unallocated", "B"),
 ];
 const NETWORKS: &[(&str, &str)] = &[("rx_bps", "B/s"), ("tx_bps", "B/s")];
 const GPUS: &[(&str, &str)] = &[("usage", "%"), ("memory_used", "B"), ("memory_total", "B")];
@@ -86,6 +87,15 @@ pub fn points<'a>(row: &'a Value) -> Vec<Point<'a>> {
         };
         let mut emit = |id, data: &'a Value| {
             for &(metric, unit) in fields {
+                if domain == "disks"
+                    && match metric {
+                        "available" => data["kind"] != "volume",
+                        "unallocated" => data["kind"] != "device" && data["kind"] != "virtual",
+                        _ => false,
+                    }
+                {
+                    continue;
+                }
                 out.push(Point {
                     domain,
                     id: std::borrow::Cow::Borrowed(id),

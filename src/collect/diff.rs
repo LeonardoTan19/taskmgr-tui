@@ -103,6 +103,7 @@ pub(super) fn disks() -> impl FnMut(Duration) -> Result<Vec<DiskInfo>, SourceErr
                     let [read_bps, write_bps] = rates(&previous, &disk.id, counters, elapsed);
                     next.insert(disk.id.clone(), counters);
                     DiskInfo {
+                        layout: disk.layout,
                         id: disk.id,
                         name: disk.name,
                         total: disk.total,

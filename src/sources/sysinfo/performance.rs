@@ -80,13 +80,24 @@ impl DiskSource for Disks {
         s.refresh(true);
         #[cfg(target_os = "linux")]
         let stats = disk_stats(&std::fs::read_to_string("/proc/diskstats").unwrap_or_default());
-        Ok(s.iter()
+        #[cfg(target_os = "linux")]
+        let layout = super::storage::Layout::read();
+        let volumes = s
+            .iter()
             .map(|d| {
                 #[cfg(target_os = "linux")]
                 let io = d.id().and_then(|id| stats.get(&id).copied());
                 #[cfg(windows)]
                 let io = disk_io(d);
+                #[cfg(target_os = "linux")]
+                let parent = layout.parent(d.mount_point(), d.id());
                 DiskCounters {
+                    layout: crate::core::DiskLayout {
+                        #[cfg(target_os = "linux")]
+                        parent,
+                        filesystem: d.file_system().to_string_lossy().into_owned(),
+                        ..Default::default()
+                    },
                     id: format!("{:?}:{:?}", d.id(), d.mount_point()),
                     name: format!(
                         "{}  {}",
@@ -99,7 +110,10 @@ impl DiskSource for Disks {
                     write_bytes: io.map(|v| v.1),
                 }
             })
-            .collect())
+            .collect::<Vec<_>>();
+        #[cfg(target_os = "linux")]
+        let volumes = layout.combine(volumes, &stats);
+        Ok(volumes)
     }
 }
 impl NetworkSource for Networks {

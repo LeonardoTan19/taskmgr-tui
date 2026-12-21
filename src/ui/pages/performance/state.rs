@@ -2,7 +2,10 @@ use crate::common::clean_name;
 use crate::core::{DiskInfo, GpuInfo, NetworkInfo};
 use crate::i18n::tr;
 use crate::{collect::Snapshot, ui::PageAction};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PerformanceAction {
@@ -32,7 +35,8 @@ pub(super) struct Row {
     pub category: Category,
     pub item: Option<Item>,
     pub label: String,
-    count: usize,
+    pub(super) count: usize,
+    disk_parent: Option<usize>,
 }
 
 // CPU samples change frequently, but only the core count affects the menu.
@@ -67,6 +71,7 @@ pub struct PerformancePage {
     pub(super) selected: usize,
     pub(super) rows: Vec<Row>,
     expanded: HashSet<Category>,
+    expanded_disks: HashSet<String>,
     pub(super) offset: usize,
     pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
     pub(super) scroll: crate::ui::widgets::scroll::ScrollArea,
@@ -79,7 +84,18 @@ impl PerformancePage {
         name: &str,
         children: impl ExactSizeIterator<Item = (Item, String)>,
     ) {
-        let count = children.len();
+        if self.header(category, name, children.len()) {
+            self.rows.extend(children.map(|(item, name)| Row {
+                category,
+                item: Some(item),
+                label: format!("    {name}"),
+                count: 0,
+                disk_parent: None,
+            }));
+        }
+    }
+
+    fn header(&mut self, category: Category, name: &str, count: usize) -> bool {
         let open = self.expanded.contains(&category);
         let label = if count == 0 {
             format!("  {name}")
@@ -91,14 +107,63 @@ impl PerformancePage {
             item: None,
             label,
             count,
+            disk_parent: None,
         });
-        if open {
-            self.rows.extend(children.map(|(item, name)| Row {
-                category,
-                item: Some(item),
-                label: format!("    {name}"),
-                count: 0,
-            }));
+        open
+    }
+
+    fn disk_rows(&mut self, disks: &[DiskInfo]) {
+        let mut children = HashMap::<&str, Vec<&DiskInfo>>::new();
+        let mut roots = Vec::new();
+        for disk in disks {
+            if let Some(parent) = disk.layout.parent.as_deref() {
+                children.entry(parent).or_default().push(disk);
+            } else {
+                roots.push(disk);
+            }
+        }
+        self.expanded_disks
+            .retain(|id| children.contains_key(id.as_str()));
+        if !self.header(Category::Disk, tr("perf.disk"), roots.len()) {
+            return;
+        }
+        for disk in roots {
+            let index = self.rows.len();
+            let parts = children
+                .get(disk.id.as_str())
+                .map_or(&[][..], Vec::as_slice);
+            let open = self.expanded_disks.contains(&disk.id);
+            let marker = if open {
+                "▾"
+            } else if parts.is_empty() {
+                " "
+            } else {
+                "▸"
+            };
+            self.rows.push(Row {
+                category: Category::Disk,
+                item: Some(Item::Device(disk.id.clone())),
+                label: format!("  {marker} {}", clean_name(&disk.name)),
+                count: parts.len(),
+                disk_parent: None,
+            });
+            if !open {
+                continue;
+            }
+            for part in parts {
+                // Partitions and whole-device mounts share one expansion level.
+                let volumes = children.get(part.id.as_str()).into_iter().flatten();
+                for (depth, child) in std::iter::once(part).chain(volumes).enumerate() {
+                    let indent = if depth == 0 { "      " } else { "        " };
+                    self.rows.push(Row {
+                        category: Category::Disk,
+                        item: Some(Item::Device(child.id.clone())),
+                        label: format!("{indent}{}", clean_name(&child.name)),
+                        count: 0,
+                        disk_parent: Some(index),
+                    });
+                }
+            }
         }
     }
 
@@ -136,13 +201,7 @@ impl PerformancePage {
             .into_iter(),
         );
         let disks = s.disks.data.as_deref().map_or(&[][..], Vec::as_slice);
-        self.group(
-            Disk,
-            tr("perf.disk"),
-            disks
-                .iter()
-                .map(|v| (Item::Device(v.id.clone()), clean_name(&v.name).into_owned())),
-        );
+        self.disk_rows(disks);
         let nets = s.networks.data.as_deref().map_or(&[][..], Vec::as_slice);
         self.group(
             Network,
@@ -206,6 +265,32 @@ impl PerformancePage {
                 use PerformanceAction::*;
                 self.menu_source = None;
                 let category = row.category;
+                if category == Category::Disk && row.item.is_some() {
+                    let root = row.disk_parent.unwrap_or(self.selected);
+                    let Some(Item::Device(id)) = &self.rows[root].item else {
+                        return;
+                    };
+                    let open = self.expanded_disks.contains(id);
+                    match a {
+                        Left if row.disk_parent.is_some() => self.selected = root,
+                        Left if !open => self.selected = parent,
+                        Right if row.count == 0 => (),
+                        Right if open => self.selected += 1,
+                        Toggle | Left if open => {
+                            self.expanded_disks.remove(id);
+                            self.selected = root;
+                        }
+                        Toggle | Right if row.count > 0 => {
+                            self.expanded_disks.insert(id.clone());
+                        }
+                        Toggle => {
+                            self.expanded.remove(&category);
+                            self.selected = parent;
+                        }
+                        _ => (),
+                    }
+                    return;
+                }
                 let open = self.expanded.contains(&category);
                 match a {
                     Left if row.item.is_some() => parent,

@@ -1,5 +1,7 @@
 mod metrics;
-pub use metrics::{DiskCounters, DiskInfo, GpuInfo, NetworkCounters, NetworkInfo, SystemInfo};
+pub use metrics::{
+    DiskCounters, DiskInfo, DiskKind, DiskLayout, GpuInfo, NetworkCounters, NetworkInfo, SystemInfo,
+};
 mod process;
 
 pub use process::{

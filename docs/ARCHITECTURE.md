@@ -213,7 +213,7 @@ sysinfo 覆盖情况：
 | 进程列表、父子关系、CPU、内存 | 是 | — |
 | 进程命令行、可执行文件、cwd | 是（受权限限制） | — |
 | 进程身份核验与结束 | 仅凭 sysinfo 的 PID 和秒级启动时间不足以确认身份 | Linux / Windows 原生进程适配器 |
-| 磁盘容量与 IO | 是 | Linux 按挂载点设备号匹配 `/proc/diskstats`，区分缺失与零流量 |
+| 磁盘容量与 IO | 是 | Linux 通过 sysfs 与 mountinfo 关联设备、分区和挂载点，按设备号匹配 `/proc/diskstats`。实时总览按底层设备去重，JSONL v2 记录设备层级和挂载点 |
 | 网络接口与流量 | 是 | — |
 | GPU 使用率与显存 | 是（部分平台/驱动可能返回 `None`） | — |
 | 服务 | 否 | Windows SCM / Linux systemctl |
@@ -317,7 +317,7 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 - `[history].points` 限制每个性能域的样本数，默认 300 点。图表按单调时间对齐，
   显示最近 `[history].window`（默认 60s），历史不足的部分留空。
 
-- 完整快照供当前详情和 JSONL v1 录制使用。仅 TUI 的四个性能域生成历史点，
+- 完整快照供当前详情和 JSONL v2 录制使用。仅 TUI 的四个性能域生成历史点，
   同一批设备共用采样时间。磁盘和网络保留双向速率，GPU 保留使用率。
   设备 ID 与顺序不变时，各点共享同一份 ID 表。增删或重排后生成新表，旧表随最后一个引用释放。
 - 系统历史只保留整机和各核心 CPU 使用率、内存和交换空间已用字节数。
@@ -338,7 +338,7 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
 独立的性能录制层。它不是 TUI 历史曲线的持久化，而是“一次录制 = 一个会话文件”。
 
 - `recorder.rs`：录制线程、读取 store、启停控制。
-- `format.rs`：JSONL v1 的 header / sample / footer 定义与写入。
+- `format.rs`：JSONL v2 的 header / sample / footer 定义与写入。
 - `headless.rs`：CLI 录制入口。
 
 基本行为：
@@ -384,7 +384,7 @@ pub enum SampleState { Pending, Ready, Failed(SourceErrorKind), Stopped }
   目标实例额外刷新路径和 I/O，首次无差分基线时速率为空。录制线程结束后撤销请求。
   若目标路径尚不可用，录制线程至多等待一个写入周期（上限 500ms）再写 header，超时写 `null`。
 
-#### JSONL v1
+#### JSONL v2
 
 UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、零条或多条 sample 和 footer 组成；异常中断可以没有 footer，此前完整的行仍可解析。
 
@@ -407,7 +407,7 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
 以下节选网络与进程两域说明编码：网络两次读取同一个采样点，不算丢弃；进程域第二次成功刷新时目标已退出。
 
 ```jsonl
-{"kind":"header","schema":1,"app":"taskmgr-tui 0.1.0","started_at":1790000000000,"interval_ms":1000,"sampling_intervals_ms":{"networks":2000,"process":1000},"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
+{"kind":"header","schema":2,"app":"taskmgr-tui 0.1.0","started_at":1790000000000,"interval_ms":1000,"sampling_intervals_ms":{"networks":2000,"process":1000},"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
 {"kind":"sample","seq":1,"t":1790000001000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000000950},"process":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game","cpu":25.0,"memory":2147483648,"virtual_memory":8589934592,"read_bps":4096,"write_bps":8192}}
 {"kind":"sample","seq":2,"t":1790000002000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000001950},"process":null}
 {"kind":"footer","ended_at":1790000002100,"samples":2,"duration_ms":2100,"dropped":0}
@@ -418,7 +418,8 @@ UTF-8，每个物理行是一个完整 JSON 对象。正常会话由 header、�
   `disks`、`networks`、`gpus` 用 `items` 数组列出设备，每项包含 `id` 和 `name`。
 - 单位固定：字节、字节/秒、百分比 0–100。
 - 时间戳为 epoch 毫秒（UTC）。
-- `schema` 用于后续演进；新增字段保持向后兼容。
+- 只读写 `schema: 2`，回放在读取文件头时拒绝其他版本。
+- `disks.items` 的 `kind` 为 `device`、`partition`、`virtual` 或 `volume`。`parent` 指向父项 ID，`backing` 列出关联设备名称。`filesystem` 为已识别的文件系统类型。`available` 只表示卷内可用字节，`unallocated` 表示估算的分区外字节，无法确定或不适用时为 `null`。
 - 默认文件位置：
   - Linux：`$XDG_DATA_HOME/taskmgr-tui/recordings/`，
     默认 `~/.local/share/taskmgr-tui/recordings/`。
@@ -457,7 +458,7 @@ taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
 `lib.rs` 在启动实时采样和执行器之前分派 `replay`。交互模式复用终端恢复机制，
 `--summary` 与 `--csv` 直接输出并退出。文件内容不触发实时操作。
 
-- `reader.rs` 逐行扫描 v1，每 64 个有效样本记录文件偏移、上次时间和累计时间。
+- `reader.rs` 逐行扫描 v2，每 64 个有效样本记录文件偏移、上次时间和累计时间。
   相邻 `t` 的非负差值构成相对时间轴。回拨按零间隔处理，超过两倍写入周期标记疑似断档。
   跳过损坏行。缺少有效 footer 时仍允许回放，无法据此确定丢弃数。
 - `view.rs` 按单调时钟控制播放，使用独立的[回放按键](REPLAY.md#回放按键)。

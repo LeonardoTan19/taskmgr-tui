@@ -11,8 +11,28 @@ pub struct SystemInfo {
     pub swap_total: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskKind {
+    #[default]
+    Volume,
+    Device,
+    Partition,
+    Virtual,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DiskLayout {
+    pub kind: DiskKind,
+    pub parent: Option<String>,
+    pub backing: Vec<String>,
+    pub unallocated: Option<u64>,
+    pub filesystem: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DiskCounters {
+    pub layout: DiskLayout,
     pub id: String,
     pub name: String,
     pub total: u64,
@@ -23,6 +43,7 @@ pub struct DiskCounters {
 
 #[derive(Clone, Debug, Default)]
 pub struct DiskInfo {
+    pub layout: DiskLayout,
     pub id: String,
     pub name: String,
     pub total: u64,
@@ -54,4 +75,22 @@ pub struct GpuInfo {
     pub usage: Option<f32>,
     pub memory_used: Option<u64>,
     pub memory_total: Option<u64>,
+}
+
+// A missing device rate makes that direction unknown for the whole sample.
+// Without device topology, callers retain the mount-level peak.
+impl DiskInfo {
+    pub fn device_total(rows: &[Self]) -> Option<(usize, [Option<u64>; 2])> {
+        let mut seen = std::collections::HashSet::new();
+        let mut total = [Some(0u64); 2];
+        for disk in rows {
+            if disk.layout.kind != DiskKind::Device || !seen.insert(&disk.id) {
+                continue;
+            }
+            for (sum, rate) in total.iter_mut().zip([disk.read_bps, disk.write_bps]) {
+                *sum = sum.and_then(|n| n.checked_add(rate?));
+            }
+        }
+        (!seen.is_empty()).then_some((seen.len(), total))
+    }
 }

@@ -14,7 +14,7 @@ use std::{
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// JSONL v1 录制文件
+    /// JSONL v2 录制文件
     file: PathBuf,
     /// 按首个有效样本对齐第二份录制，比较区间统计
     #[arg(long)]

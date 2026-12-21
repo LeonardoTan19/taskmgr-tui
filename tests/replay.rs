@@ -45,7 +45,7 @@ fn relative_ranges_cross_sparse_blocks_and_ignore_duplicate_sources() {
     let dir = Fixture::new("range");
     for (name, start) in [("a", 1000), ("b", 99999)] {
         let mut lines = vec![
-            json!({"kind":"header","schema":1,"interval_ms":100,"domains":["system"]}).to_string(),
+            json!({"kind":"header","schema":2,"interval_ms":100,"domains":["system"]}).to_string(),
         ];
         for n in 0..140 {
             if n == 64 {
@@ -82,7 +82,7 @@ fn relative_ranges_cross_sparse_blocks_and_ignore_duplicate_sources() {
 #[test]
 fn damaged_tail_clock_changes_and_process_exit() {
     let dir = Fixture::new("damage");
-    fs::write(dir.0.join("a.jsonl"),r#"{"kind":"header","schema":1,"interval_ms":100,"domains":["process","networks"],"target":{"pid":123}}
+    fs::write(dir.0.join("a.jsonl"),r#"{"kind":"header","schema":2,"interval_ms":100,"domains":["process","networks"],"target":{"pid":123}}
 {"kind":"sample","seq":1,"t":200,"process_meta":{"state":"ready","source_t":190},"process":{"cpu":15},"networks":{"state":"ready","source_t":190,"items":[{"id":"eth,0","rx_bps":5}]}}
 {"kind":"sample","seq":2,"t":150,"process_meta":{"state":"failed","source_t":190},"process":{"cpu":15}}
 {"kind":"sample","seq":3,"t":650,"process_meta":{"state":"ready","source_t":640},"process":null}
@@ -111,11 +111,42 @@ fn rejects_unreadable_recordings() {
     let dir = Fixture::new("invalid");
     for data in [
         "",
-        r#"{"kind":"header","schema":1,"domains":[],"interval_ms":100}"#,
-        r#"{"kind":"header","schema":2,"domains":[],"interval_ms":100}
+        r#"{"kind":"header","schema":2,"domains":[],"interval_ms":100}"#,
+        r#"{"kind":"header","schema":3,"domains":[],"interval_ms":100}
 {"kind":"sample","seq":1,"t":1}"#,
     ] {
         fs::write(dir.0.join("a.jsonl"), data).unwrap();
         assert!(!dir.run(&["--summary"]).status.success());
     }
+}
+
+#[test]
+fn rejects_v1_before_reading_samples_or_creating_csv() {
+    let dir = Fixture::new("v1");
+    let data = r#"{"kind":"header","schema":1,"domains":["system"],"interval_ms":100}
+{"kind":"sample","seq":1,"t":1,"system":{"state":"ready","source_t":1,"data":{"cpu":10}}}
+{"kind":"footer","samples":1,"dropped":0}"#;
+    let path = dir.0.join("a.jsonl");
+    fs::write(&path, data).unwrap();
+    for args in [&["--summary"][..], &["--csv", "old.csv"]] {
+        let result = dir.run(args);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Only JSONL v2"));
+    }
+    assert!(!dir.0.join("old.csv").exists());
+    assert_eq!(fs::read_to_string(path).unwrap(), data);
+}
+
+#[test]
+fn exports_partition_gaps_separately_from_volume_space() {
+    let dir = Fixture::new("v2-disks");
+    fs::write(dir.0.join("a.jsonl"), r#"{"kind":"header","schema":2,"domains":["disks"],"interval_ms":100}
+{"kind":"sample","seq":1,"t":1,"disks":{"state":"ready","source_t":1,"items":[{"id":"sda","kind":"device","unallocated":1024},{"id":"root","kind":"volume","parent":"sda","available":2048}]}}
+{"kind":"footer","samples":1,"dropped":0}"#).unwrap();
+    dir.success(&["--csv", "disk.csv"]);
+    let csv = fs::read_to_string(dir.0.join("disk.csv")).unwrap();
+    assert!(csv.contains("\"sda\",unallocated,B,1024"));
+    assert!(csv.contains("\"root\",available,B,2048"));
+    assert!(!csv.contains("\"sda\",available,"));
+    assert!(!csv.contains("\"root\",unallocated,"));
 }

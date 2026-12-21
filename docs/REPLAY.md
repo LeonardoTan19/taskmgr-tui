@@ -1,6 +1,6 @@
 # 录制回放与分析
 
-开发版的 `replay` 命令可以打开[性能录制](../README.md#性能录制)生成的 [JSONL v1](ARCHITECTURE.md#jsonl-v1) 文件。
+开发版的 `replay` 命令可以打开[性能录制](../README.md#性能录制)生成的 [JSONL v2](ARCHITECTURE.md#jsonl-v2) 文件。旧版录制无法回放、比较或导出。
 回放只读取文件，历史 PID 仅供查看。只有录制时指定的进程才有进程级数据。
 
 ```bash

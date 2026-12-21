@@ -106,7 +106,7 @@ taskmgr-tui record --interval 500ms --process 1234
 taskmgr-tui record --process-name game.exe
 ```
 
-录制结果保存为 [JSONL](docs/ARCHITECTURE.md#jsonl-v1)，不会覆盖已有文件。
+录制结果保存为 [JSONL v2](docs/ARCHITECTURE.md#jsonl-v2)，不会覆盖已有文件。
 Linux 默认保存到 `$XDG_DATA_HOME/taskmgr-tui/recordings/`（通常在 `~/.local/share/` 下），
 Windows 默认保存到 `%LOCALAPPDATA%\taskmgr-tui\recordings\`。
 按名称录制时，如有重名进程，会选取最近启动的实例。分享前请检查文件中的进程名和可执行文件路径。

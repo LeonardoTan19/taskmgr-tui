@@ -154,7 +154,7 @@ impl crate::ui::Page for PerformancePage {
         };
         self.offset = hit.offset;
         self.selected = hit.index;
-        if hit.clicked && self.rows[hit.index].item.is_none() {
+        if hit.clicked && self.rows[hit.index].count > 0 {
             self.handle(PageAction::Performance(PerformanceAction::Toggle));
         }
         true

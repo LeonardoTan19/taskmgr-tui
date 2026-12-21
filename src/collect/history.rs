@@ -53,6 +53,7 @@ impl Project<SystemPoint> for SystemInfo {
 
 #[derive(Clone, Debug)]
 pub struct Devices<V> {
+    pub total: Option<V>,
     ids: Arc<[String]>,
     values: Box<[V]>,
 }
@@ -77,6 +78,7 @@ impl<V> Devices<V> {
             *ids = rows.iter().map(|r| id(r).to_owned()).collect();
         }
         Self {
+            total: None,
             ids: ids.clone(),
             values: rows.iter().map(value).collect(),
         }
@@ -85,7 +87,9 @@ impl<V> Devices<V> {
 
 impl Project<Rates> for Vec<DiskInfo> {
     fn project(&self, ids: &mut Arc<[String]>) -> Rates {
-        Devices::sample(self, ids, |v| &v.id, |v| [v.read_bps, v.write_bps])
+        let mut point = Devices::sample(self, ids, |v| &v.id, |v| [v.read_bps, v.write_bps]);
+        point.total = DiskInfo::device_total(self).map(|(_, rates)| rates);
+        point
     }
 }
 impl Project<Rates> for Vec<NetworkInfo> {

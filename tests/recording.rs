@@ -35,7 +35,7 @@ fn headless_records_jsonl_without_a_terminal_or_overwriting_files() {
         panic!("incomplete file")
     };
     assert_eq!(header["kind"], "header");
-    assert_eq!(header["schema"], 1);
+    assert_eq!(header["schema"], 2);
     assert_eq!(header["interval_ms"], 100);
     assert_eq!(header["sampling_intervals_ms"]["system"], 250);
     assert_eq!(

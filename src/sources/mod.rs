@@ -229,6 +229,9 @@ mod tests {
 
 #[path = "sysinfo/performance.rs"]
 mod performance;
+#[cfg(target_os = "linux")]
+#[path = "linux/storage.rs"]
+mod storage;
 pub use performance::{
     DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
     system_source,

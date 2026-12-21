@@ -504,3 +504,67 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
         }
     }
 }
+
+#[test]
+fn disk_tree_separates_device_totals_partitions_and_mounts() {
+    use crate::core::{DiskKind::*, DiskLayout};
+    use crate::ui::{Page, pages::tests::mouse};
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let row = |id: &str, kind, parent: Option<&str>, read| DiskInfo {
+        id: id.into(),
+        name: id.into(),
+        total: 2048,
+        available: 1024,
+        read_bps: Some(read),
+        layout: DiskLayout {
+            kind,
+            parent: parent.map(str::to_owned),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let disks = Arc::new(vec![
+        row("sda", Device, None, 10),
+        row("sda1", Partition, Some("sda"), 7),
+        row("/mnt", Volume, Some("sda1"), 7),
+        row("/alias", Volume, Some("sda1"), 7),
+        row("sda2", Partition, Some("sda"), 3),
+        row("sdb", Device, None, 5),
+        row("md0", Virtual, None, 40),
+    ]);
+    let mut s = Snapshot::default();
+    s.disks.data = Some(disks.clone());
+    s.disks
+        .history
+        .push_back((Instant::now(), Arc::new(disks.project(&mut Arc::default()))));
+    let mut page = PerformancePage::default();
+    page.update(&s);
+    let overview = metric(&s, &page.rows[2]);
+    assert_eq!(overview.series[0].values[0].1, 15.);
+    assert!(overview.series[1].values.is_empty());
+    page.selected = 2;
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    let screen = render(&mut page, &s, 110, 25);
+    assert!(screen.contains("▸ sda"));
+    assert!(!screen.contains("sda1"));
+    assert!(page.mouse(mouse(Down(Left), 5, 5)));
+    let screen = render(&mut page, &s, 110, 25);
+    assert!(screen.contains("sda2") && screen.contains("/alias"));
+    assert_eq!(page.selected, 3);
+    assert!(!metric(&s, &page.rows[3]).detail.contains("可用"));
+    page.handle(PageAction::Down);
+    page.handle(PageAction::Down);
+    assert!(
+        metric(&s, &page.rows[page.selected])
+            .detail
+            .contains("可用 1.0 KiB")
+    );
+    page.handle(PageAction::Performance(PerformanceAction::Left));
+    assert_eq!(page.selected, 3);
+    page.handle(PageAction::Performance(PerformanceAction::Left));
+    page.update(&s);
+    assert_eq!(page.rows.len(), 8);
+    s.disks.data = Some(Arc::new(vec![row("sdb", Device, None, 8)]));
+    page.update(&s);
+    assert_eq!(page.selected, 2);
+}
