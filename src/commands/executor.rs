@@ -70,6 +70,18 @@ impl Executor {
         Self::spawn(readonly, process_control)
     }
 
+    #[cfg(test)]
+    pub(crate) fn execute_processes<C: ProcessControl>(
+        targets: Vec<crate::core::ProcessTarget>,
+        factory: impl Fn() -> C + Send + std::panic::RefUnwindSafe + 'static,
+    ) -> CommandDone {
+        let executor = Self::spawn(false, factory).unwrap();
+        executor.submit(targets).unwrap();
+        let done = executor.results.recv_timeout(TIMEOUT).unwrap();
+        executor.stop();
+        done
+    }
+
     fn spawn<C: ProcessControl>(
         readonly: bool,
         factory: impl Fn() -> C + Send + std::panic::RefUnwindSafe + 'static,
