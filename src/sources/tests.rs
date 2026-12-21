@@ -1,0 +1,206 @@
+use super::*;
+use std::{
+    process::{Child, Command, Stdio},
+    thread,
+    time::Duration,
+};
+
+#[test]
+fn self_is_visible_but_never_a_target() {
+    let mut source = process_source();
+    let rows = source.sample(ProcessDemand::List).unwrap();
+    assert!(rows.windows(2).all(|w| w[0].key.pid < w[1].key.pid));
+    assert!(rows.iter().all(|row| row.cpu_percent.is_none()));
+    let me = rows
+        .iter()
+        .find(|row| row.key.pid == std::process::id())
+        .unwrap();
+    assert!(me.target().is_none());
+    assert!(me.user.as_ref().is_some_and(|user| !user.is_empty()));
+    thread::sleep(Duration::from_millis(250));
+    let cpu = (0..5)
+        .find_map(|attempt| {
+            if attempt > 0 {
+                thread::sleep(Duration::from_millis(250));
+            }
+            let next = source
+                .sample(ProcessDemand::List)
+                .unwrap()
+                .into_iter()
+                .find(|row| row.key == me.key)?;
+            assert!(std::sync::Arc::ptr_eq(
+                me.user.as_ref().unwrap(),
+                next.user.as_ref().unwrap()
+            ));
+            next.cpu_percent
+        })
+        .expect("cpu is reported after warm-up samples");
+    assert!((0.0..=100.0).contains(&cpu));
+    assert!(!can_target(me.key.pid));
+    assert!(!can_target(0));
+    assert!(!can_target(1));
+}
+
+#[test]
+fn extended_metrics_follow_the_verified_instance_only() {
+    let mut source = process_source();
+    let pid = std::process::id();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let instance = loop {
+        let rows = source.sample(ProcessDemand::List).unwrap();
+        assert!(rows.iter().all(|row| row.metrics.is_none()));
+        if let Some(id) = rows
+            .iter()
+            .find(|r| r.key.pid == pid)
+            .and_then(|r| r.instance)
+        {
+            break id;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(100));
+    };
+    let demand = ProcessDemand::Details {
+        pid,
+        instance: Some(instance),
+    };
+    let rows = source.sample(demand).unwrap();
+    let mut extended = rows.iter().filter(|r| r.metrics.is_some());
+    let row = extended.next().unwrap();
+    assert!(extended.next().is_none());
+    assert_eq!(row.key.pid, pid);
+    assert!(row.target().is_none());
+    assert_eq!(row.metrics.as_ref().unwrap().read_bps, None);
+    let stale = ProcessDemand::Details {
+        pid,
+        instance: Some(instance ^ 1),
+    };
+    for mode in [stale, ProcessDemand::List] {
+        assert!(
+            source
+                .sample(mode)
+                .unwrap()
+                .iter()
+                .all(|r| r.metrics.is_none())
+        );
+    }
+}
+
+#[test]
+fn stale_or_expired_targets_do_not_terminate_our_child() {
+    // Run only this test in a fresh process, so the test needs no platform
+    // utilities and never targets anything except its own direct child.
+    const CHILD: &str = "TASKMGR_PROCESS_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        thread::sleep(Duration::from_secs(15));
+        return;
+    }
+    struct Guard(Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut child = Guard(
+        Command::new(std::env::current_exe().unwrap())
+            .arg("stale_or_expired_targets_do_not_terminate_our_child")
+            .env(CHILD, "1")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = child.0.id();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut source = process_source();
+    let target = loop {
+        let rows = source.sample(ProcessDemand::List).unwrap();
+        if let Some(target) = rows
+            .iter()
+            .find(|r| r.key.pid == pid)
+            .and_then(|r| r.target())
+        {
+            break target;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "could not identify the test child"
+        );
+        thread::sleep(Duration::from_millis(250));
+    };
+    let mut control = process_control();
+    let stale = ProcessTarget {
+        instance: target.instance ^ 1,
+        ..target
+    };
+    assert_eq!(
+        control.terminate(&target, Instant::now()),
+        Err(SourceError::Timeout)
+    );
+    assert_eq!(
+        control.terminate(&stale, deadline),
+        Ok(Termination::Skipped)
+    );
+    assert!(child.0.try_wait().unwrap().is_none());
+    assert_eq!(
+        control.terminate(&target, deadline),
+        Ok(Termination::Exited)
+    );
+    assert!(!child.0.wait().unwrap().success());
+}
+
+#[cfg(windows)]
+#[test]
+fn scm_enumeration_only_offers_actions_for_stable_service_states() {
+    use crate::core::{EntryStatus, ServiceState};
+    let rows = Native.services().expect("enumerate local SCM services");
+    assert!(!rows.is_empty());
+    for row in rows {
+        assert!(!row.name.is_empty());
+        let EntryStatus::Service { state, .. } = row.status else {
+            panic!("expected service status");
+        };
+        let expected = match state {
+            ServiceState::Running => Some(false),
+            ServiceState::Stopped => Some(true),
+            _ => None,
+        };
+        assert_eq!(
+            row.change,
+            expected.map(|start| Change::Service {
+                name: row.name,
+                start
+            })
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn wts_enumeration_never_exposes_session_actions() {
+    // A non-interactive CI runner may have no signed-in users.
+    let sessions = Native.sessions().expect("enumerate local WTS sessions");
+    for row in sessions {
+        assert!(!row.name.is_empty());
+        assert!(matches!(row.status, crate::core::EntryStatus::Session(_)));
+        assert!(row.change.is_none());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn storage_queries_keep_system_volume_links_resolvable() {
+    let drive = std::env::var("SystemDrive").expect("Windows system drive");
+    let mut layout = windows_storage::Layout::read();
+    let (parent, links) = layout.mount(std::path::Path::new(&format!("{drive}\\")));
+    let rows = layout.combine(Vec::new());
+    if let Some(parent) = parent {
+        assert!(links.is_empty());
+        assert!(rows.iter().any(|row| row.id == parent));
+    }
+    for row in &rows {
+        assert!(row.total > 0);
+        if let Some(parent) = &row.layout.parent {
+            assert!(rows.iter().any(|d| &d.id == parent));
+        }
+    }
+}
