@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.2.1...v0.3.0) - 2026-12-21
+
+### Added
+
+- [**breaking**] 展示 Linux 磁盘与分区层级，录制和回放仅支持 JSONL v2
+
+### Other
+
+- 按单调时钟逐列刷新性能曲线并保留峰谷
+- 复用性能页设备列表并补充输入延迟基准
+
 ## [0.2.1](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.2.0...v0.2.1) - 2026-12-21
 
 ### Added
