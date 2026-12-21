@@ -2,6 +2,7 @@ mod diff;
 pub mod history;
 mod sampler;
 mod store;
+mod worker;
 
 pub use sampler::Sampler;
 pub(crate) use store::same_data;
