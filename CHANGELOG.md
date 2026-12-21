@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.0...v0.3.1) - 2026-12-21
+
+### Added
+
+- 展示 Windows 磁盘分区层级、卷区段映射与设备级 I/O
+
+### Other
+
+- 补强查询、磁盘、曲线与回放的回归测试并精简重复代码
+- 更新 0.3.0 发布进度与后续里程碑规划
+
 ## [0.3.0](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.2.1...v0.3.0) - 2026-12-21
 
 ### Added
