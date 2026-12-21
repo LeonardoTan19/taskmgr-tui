@@ -82,6 +82,8 @@ impl DiskSource for Disks {
         let stats = disk_stats(&std::fs::read_to_string("/proc/diskstats").unwrap_or_default());
         #[cfg(target_os = "linux")]
         let layout = super::storage::Layout::read();
+        #[cfg(windows)]
+        let mut layout = super::windows_storage::Layout::read();
         let volumes = s
             .iter()
             .map(|d| {
@@ -91,10 +93,13 @@ impl DiskSource for Disks {
                 let io = disk_io(d);
                 #[cfg(target_os = "linux")]
                 let parent = layout.parent(d.mount_point(), d.id());
+                #[cfg(windows)]
+                let (parent, backing) = layout.mount(d.mount_point());
                 DiskCounters {
                     layout: crate::core::DiskLayout {
-                        #[cfg(target_os = "linux")]
                         parent,
+                        #[cfg(windows)]
+                        backing,
                         filesystem: d.file_system().to_string_lossy().into_owned(),
                         ..Default::default()
                     },
@@ -113,6 +118,8 @@ impl DiskSource for Disks {
             .collect::<Vec<_>>();
         #[cfg(target_os = "linux")]
         let volumes = layout.combine(volumes, &stats);
+        #[cfg(windows)]
+        let volumes = layout.combine(volumes);
         Ok(volumes)
     }
 }
@@ -189,9 +196,39 @@ fn disk_io(d: &sysinfo::Disk) -> Option<(u64, u64)> {
     Some((u.total_read_bytes, u.total_written_bytes))
 }
 
+// Partition gaps include alignment and partition-table metadata. A raw disk
+// may itself hold a filesystem, so do not report it as entirely unallocated.
+pub(super) fn gaps(size: u64, mut parts: Vec<(Option<u64>, u64)>) -> Option<u64> {
+    if parts.is_empty() {
+        return None;
+    }
+    parts.sort_unstable();
+    let mut end = 0;
+    let mut free = 0;
+    for (start, len) in parts {
+        let start = start?;
+        free += start.checked_sub(end)?;
+        end = start.checked_add(len)?;
+        if end > size {
+            return None;
+        }
+    }
+    Some(free + (size - end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partition_gaps_reject_missing_overlapping_and_out_of_bounds_extents() {
+        assert_eq!(gaps(100, vec![(Some(60), 25), (Some(5), 50)]), Some(25));
+        assert_eq!(gaps(100, vec![]), None);
+        assert_eq!(gaps(100, vec![(None, 10)]), None);
+        assert_eq!(gaps(100, vec![(Some(5), 50), (Some(30), 20)]), None);
+        assert_eq!(gaps(100, vec![(Some(75), 40)]), None);
+        assert_eq!(gaps(u64::MAX, vec![(Some(u64::MAX), 1)]), None);
+    }
+
     #[test]
     fn errors_preserve_categories() {
         assert_eq!(error(sysinfo::Error::Unsupported), SourceError::Unsupported);

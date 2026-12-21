@@ -1,4 +1,5 @@
 //! Join sysfs block devices, mount namespace entries and diskstats by dev_t.
+use super::performance::gaps;
 use crate::core::{DiskCounters, DiskKind, DiskLayout};
 use std::{
     collections::HashMap,
@@ -97,26 +98,6 @@ impl Block {
     }
 }
 
-// Partition gaps include alignment and partition-table metadata. A raw disk
-// may itself hold a filesystem, so do not report it as entirely unallocated.
-fn gaps(size: u64, mut parts: Vec<(Option<u64>, u64)>) -> Option<u64> {
-    if parts.is_empty() {
-        return None;
-    }
-    parts.sort_unstable();
-    let mut end = 0;
-    let mut free = 0;
-    for (start, len) in parts {
-        let start = start?;
-        free += start.checked_sub(end)?;
-        end = start.checked_add(len)?;
-        if end > size {
-            return None;
-        }
-    }
-    Some(free + (size - end))
-}
-
 pub(super) struct Layout {
     blocks: Vec<Block>,
     mounts: HashMap<PathBuf, u64>,
@@ -189,16 +170,6 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn partition_gaps_reject_missing_overlapping_and_out_of_bounds_extents() {
-        assert_eq!(gaps(100, vec![(Some(60), 25), (Some(5), 50)]), Some(25));
-        assert_eq!(gaps(100, vec![]), None);
-        assert_eq!(gaps(100, vec![(None, 10)]), None);
-        assert_eq!(gaps(100, vec![(Some(5), 50), (Some(30), 20)]), None);
-        assert_eq!(gaps(100, vec![(Some(75), 40)]), None);
-        assert_eq!(gaps(u64::MAX, vec![(Some(u64::MAX), 1)]), None);
-    }
 
     #[test]
     fn mount_aliases_and_stacked_devices_keep_their_links() {

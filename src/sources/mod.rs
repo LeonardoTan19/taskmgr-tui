@@ -232,6 +232,9 @@ mod performance;
 #[cfg(target_os = "linux")]
 #[path = "linux/storage.rs"]
 mod storage;
+#[cfg(any(windows, test))]
+#[path = "windows/storage.rs"]
+mod windows_storage;
 pub use performance::{
     DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
     system_source,

@@ -5,25 +5,27 @@ use crate::ui::theme::palette;
 
 fn summary(v: &DiskInfo) -> String {
     let device = clean_name(&v.name);
-    if v.layout.kind == DiskKind::Volume {
+    let mut text = if v.layout.kind == DiskKind::Volume {
         let device = format!("{device}  {}", clean_name(&v.layout.filesystem));
-        return msg!(
+        msg!(
             "perf.capacity",
             device = device.trim_end(),
             used = bytes(v.total.saturating_sub(v.available)),
             total = bytes(v.total),
             free = bytes(v.available)
-        );
-    }
-    let kind = tr(match v.layout.kind {
-        DiskKind::Partition => "perf.partition",
-        DiskKind::Virtual => "perf.virtual",
-        _ => "perf.device",
-    });
-    let mut text = format!("{kind} · {device}\n{}", bytes(v.total));
-    if let Some(free) = v.layout.unallocated {
-        text.push_str(&msg!("perf.unallocated", size = bytes(free)));
-    }
+        )
+    } else {
+        let kind = tr(match v.layout.kind {
+            DiskKind::Partition => "perf.partition",
+            DiskKind::Virtual => "perf.virtual",
+            _ => "perf.device",
+        });
+        let mut text = format!("{kind} · {device}\n{}", bytes(v.total));
+        if let Some(free) = v.layout.unallocated {
+            text.push_str(&msg!("perf.unallocated", size = bytes(free)));
+        }
+        text
+    };
     if !v.layout.backing.is_empty() {
         text.push_str(&format!(
             "\n{} {}",
@@ -96,5 +98,26 @@ pub(super) fn metric(
             }),
         ],
         unit: Unit::Rate,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spanned_volume_shows_filesystem_and_backing_disks() {
+        let volume = DiskInfo {
+            name: "D:\\".into(),
+            layout: crate::core::DiskLayout {
+                filesystem: "NTFS".into(),
+                backing: vec!["PhysicalDrive0".into(), "PhysicalDrive2".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let text = summary(&volume);
+        assert!(text.contains("NTFS"));
+        assert!(text.contains("PhysicalDrive0, PhysicalDrive2"));
     }
 }
