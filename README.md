@@ -26,6 +26,7 @@
   <summary>目录</summary>
   <ol>
     <li><a href="#关于项目">关于项目</a></li>
+    <li><a href="#界面预览">界面预览</a></li>
     <li><a href="#安装">安装</a></li>
     <li><a href="#使用">使用</a>
       <ul>
@@ -44,6 +45,27 @@
 `taskmgr-tui` 是一款面向 Windows 和 Linux 的终端任务管理器。
 你可以按 CPU 或内存占用查找进程，展开进程树查看父子关系，或在性能页查看整机资源的历史曲线。
 它也支持管理服务和启动项、查看登录会话，以及在没有交互式终端时录制性能数据。
+
+<p align="right">(<a href="#readme-top">返回顶部</a>)</p>
+
+<!-- SCREENSHOTS -->
+## 界面预览
+
+![进程页](docs/screenshots/processes.png)
+
+*进程页：按 CPU 或内存查找进程，展开进程树查看父子关系。*
+
+![性能页](docs/screenshots/performance.png)
+
+*性能页：查看整机与各核心的历史曲线。*
+
+![设置：采样周期](docs/screenshots/settings-intervals.png)
+
+*设置：调整各页面的采样间隔。*
+
+![设置：快捷键](docs/screenshots/settings-keybindings.png)
+
+*设置：查看和自定义快捷键。*
 
 <p align="right">(<a href="#readme-top">返回顶部</a>)</p>
 
