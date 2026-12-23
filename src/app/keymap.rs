@@ -126,6 +126,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),
         Kill => Action::Navigate(Processes(ProcessAction::Kill)),
         KillTree => Action::Navigate(Processes(ProcessAction::KillTree)),
+        ShowOwner | ShowNetwork => Action::Navigate(PageAction::Related),
         Detail => Action::Navigate(Processes(ProcessAction::Detail)),
         Fold => Action::Navigate(Processes(ProcessAction::Fold)),
         FoldAll => Action::Navigate(Processes(ProcessAction::FoldAll)),

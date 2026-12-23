@@ -46,8 +46,10 @@ impl State {
             Action::Refresh => Effect::Refresh,
             Action::SwitchTab | Action::PreviousTab => {
                 if self.pending.is_none() {
-                    self.pages.active =
-                        super::tabs::next(self.pages.active, action == Action::PreviousTab);
+                    self.pages.switch_to(super::tabs::next(
+                        self.pages.active,
+                        action == Action::PreviousTab,
+                    ));
                 }
                 Effect::Redraw
             }

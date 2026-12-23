@@ -30,10 +30,11 @@ pub fn health<T, H>(domain: &DomainView<T, H>) -> Option<String> {
     Some(format!("{reason}{age}"))
 }
 
-pub fn filter(value: &str, empty: bool) -> String {
+pub fn filter(value: &str, empty: bool, returning: bool) -> String {
     msg!(
         "filter.list",
         clear = B::Clear.label(),
+        action = tr(if returning { "key.back" } else { "key.clear" }),
         filter = value,
         result = if empty { tr("listing.no_match") } else { "" }
     )

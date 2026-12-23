@@ -5,7 +5,7 @@ use crate::{
 };
 #[derive(Default)]
 pub(super) struct NetworkPage {
-    list: EntryList<EndpointRow>,
+    pub(super) list: EntryList<EndpointRow>,
 }
 
 impl Page for NetworkPage {
@@ -19,7 +19,7 @@ impl Page for NetworkPage {
         self.list.mouse(event)
     }
     fn focus(&self) -> Focus {
-        Focus::ReadOnlyList
+        Focus::Network
     }
     fn editing(&self) -> bool {
         self.list.filter.draft.is_some()
@@ -35,8 +35,13 @@ impl Page for NetworkPage {
         None
     }
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
-        self.list
-            .draw(frame, ctx, &ctx.snapshot.endpoints, (), None);
+        self.list.draw(
+            frame,
+            ctx,
+            &ctx.snapshot.endpoints,
+            (),
+            Some((crate::config::keys::Binding::ShowOwner, "key.detail")),
+        );
     }
 }
 

@@ -9,6 +9,7 @@ use crate::{
 pub enum PageAction {
     Filter(FilterAction),
     Toggle,
+    Related,
     Up,
     Down,
     PageUp,

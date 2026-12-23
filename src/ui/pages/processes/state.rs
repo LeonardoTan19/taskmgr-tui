@@ -41,6 +41,7 @@ pub struct ProcessPage {
     pub(super) last_column: usize,
     pub(super) visible: Vec<Visible>,
     pub(super) detail: bool,
+    pub(super) returning: bool,
     tree: OnceCell<ProcessTree>,
     rows: Option<Weak<Vec<ProcessRow>>>,
     selection: Option<Selection>,
@@ -69,6 +70,15 @@ impl Visible {
 }
 
 impl ProcessPage {
+    pub(in crate::ui::pages) fn for_owner(pid: u32) -> Self {
+        let mut page = Self {
+            returning: true,
+            ..Self::default()
+        };
+        page.view.filter.set(format!("pid={pid}"));
+        page
+    }
+
     pub fn applications(&self) -> bool {
         self.view.mode == ProcessMode::Apps
     }
@@ -86,19 +96,18 @@ impl ProcessPage {
 
     pub fn on_snapshot(&mut self, snapshot: &Snapshot) {
         let Some(rows) = &snapshot.processes.data else {
-            let mode = self.view.mode;
-            *self = Self {
-                shortcuts: std::mem::take(&mut self.shortcuts),
-                ..Self::default()
-            };
-            self.view.mode = mode;
+            // A tab switch can briefly leave the frame without data. Keep the
+            // selection identity, but never use indices from the old frame.
+            self.rows = None;
+            self.visible.clear();
+            self.tree.take();
             return;
         };
         let weak = Arc::downgrade(rows);
         if self.rows.as_ref().is_some_and(|old| weak.ptr_eq(old)) {
             return;
         }
-        let initial = self.rows.replace(weak).is_none();
+        let initial = self.rows.replace(weak).is_none() && self.selection.is_none();
         self.tree.take();
         let mut retained = std::collections::HashSet::new();
         for row in rows.iter() {
@@ -112,6 +121,13 @@ impl ProcessPage {
             self.view.folded_apps.retain(|id| live.contains(id));
         }
         self.rebuild(rows, initial);
+        if initial && self.returning {
+            self.selection = None;
+            if let Some(index) = self.visible.iter().position(|v| !rows[v.index].exited) {
+                self.select(index, rows);
+            }
+            self.detail = self.selection.is_some();
+        }
     }
 
     fn rebuild(&mut self, rows: &[ProcessRow], select_first: bool) {
@@ -352,6 +368,9 @@ impl ProcessPage {
 
     pub(super) fn viewport(&mut self, len: usize, height: usize) -> (usize, Option<usize>) {
         self.height = height;
+        if len == 0 {
+            return (0, None);
+        }
         if self.header.is_some() {
             self.offset = 0;
             return (0, None);

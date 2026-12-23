@@ -20,7 +20,6 @@ impl<R> Default for FilterState<R> {
 }
 
 impl<R: Searchable> FilterState<R> {
-    #[cfg(any(test, feature = "bench"))]
     pub fn set(&mut self, text: String) {
         self.draft = Some(text);
         self.update(FilterAction::Apply);

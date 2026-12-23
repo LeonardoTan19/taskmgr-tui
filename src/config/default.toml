@@ -58,11 +58,15 @@ descendants = "d"
 kill = ["x", "Delete"]
 kill_tree = "X"
 detail = "Enter"
+network = "n"
 fold = "Space"
 fold_all = "Ctrl+Space"
 left = "Left"
 right = "Right"
 sort = "Space"
+
+[keybindings.network]
+detail = "Enter"
 
 [keybindings.performance]
 left = "Left"

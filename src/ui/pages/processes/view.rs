@@ -161,11 +161,20 @@ impl ProcessPage {
             }
             if !self.view.filter.is_empty() {
                 if self.view.mode != ProcessMode::Tree {
-                    return status_bar::filter(self.view.filter.text(), self.visible.is_empty());
+                    return status_bar::filter(
+                        self.view.filter.text(),
+                        self.visible.is_empty(),
+                        self.returning,
+                    );
                 }
                 return msg!(
                     "filter.descendants",
                     clear = B::Clear.label(),
+                    action = tr(if self.returning {
+                        "key.back"
+                    } else {
+                        "key.clear"
+                    }),
                     key = B::Descendants.label(),
                     state = if self.view.descendants {
                         tr("process.on")
@@ -215,7 +224,9 @@ impl ProcessPage {
                     (B::Filter, tr("key.filter")),
                     (
                         B::Clear,
-                        if self.view.filter.is_empty() {
+                        if self.returning {
+                            tr("key.back")
+                        } else if self.view.filter.is_empty() {
                             ""
                         } else {
                             tr("key.clear")
@@ -264,6 +275,14 @@ impl ProcessPage {
                             ""
                         } else {
                             tr("key.detail")
+                        },
+                    ),
+                    (
+                        B::ShowNetwork,
+                        if self.on_group() {
+                            ""
+                        } else {
+                            tr("tab.network")
                         },
                     ),
                     (

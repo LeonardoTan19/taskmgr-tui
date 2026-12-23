@@ -310,7 +310,10 @@ impl PerformancePage {
                     }
                 }
             }
-            PageAction::Filter(_) | PageAction::Toggle | PageAction::Processes(_) => return,
+            PageAction::Related
+            | PageAction::Filter(_)
+            | PageAction::Toggle
+            | PageAction::Processes(_) => return,
         };
     }
 }

@@ -33,7 +33,7 @@ pub(super) fn reload(
 
             apply_ui(state, &next);
             if settings.process_view != next.process_view {
-                state.pages.processes.set_mode(next.process_view);
+                state.pages.set_process_mode(next.process_view);
             }
             let restart =
                 settings.log_dir != next.log_dir || settings.retain_days != next.retain_days;

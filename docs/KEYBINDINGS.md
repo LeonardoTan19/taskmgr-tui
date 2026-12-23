@@ -122,6 +122,7 @@
 | `Space` | 折叠 / 展开 | 清空过滤后可切换树分支或应用组的折叠状态 |
 | `Ctrl+Space` | 展开 / 折叠全部 | 清空过滤后，当前视图有折叠项时全部展开，否则全部折叠 |
 | `d` | 包含后代 | 仅在进程树模式且已应用过滤词时有效：切换是否同时显示匹配进程的整棵后代子树 |
+| `n` | 网络端点 | 按选中进程的 PID 查看网络端点，按 `Esc` 返回 |
 | `Enter` | 进程详情 | 显示或隐藏选中进程的详情面板（PID、父 PID、启动时间、内存、CPU 等）；未选中进程时无效 |
 | `x` | 结束进程 | 结束选中的单个进程，见下文 |
 | `X` | 结束进程树 | 结束选中进程及其全部后代，见下文 |
@@ -220,6 +221,10 @@
 
 在进程页按 `Shift+Tab` 进入网络页。按 `f` 输入 `:8080`、进程名、PID、地址或 `LISTEN`，按 `Enter` 应用文本过滤，按 `Esc` 清除。过滤按子串匹配本地与远端信息。
 
+选中端点按 `Enter` 打开所属进程的详情。归属未知时留在网络页。也可以在进程列表或详情面板按 `n` 查看该进程的端点。跳转按采样时的 PID 精确匹配（例如 `pid=42`），无法仅凭 PID 核实进程实例。
+
+跳转后在列表按 `Esc` 返回，恢复原来的过滤词和选中行。列表刷新后会按端点或进程身份重新定位。直接切换标签也会结束临时查看，保留各页原有的过滤和选择。
+
 宽窗口分别显示协议、本地地址、远端地址、TCP 状态、PID 和进程名。地址包含端口，例如 `127.0.0.1:8080` 和 `[::1]:443`。窗口变窄时自动隐藏部分列，隐藏字段仍可过滤。多个可见进程持有同一套接字时分别列出。问号表示未能确认归属或名称。此页只读，网卡吞吐曲线仍在性能页。
 
 ## 过滤编辑与确认弹窗
@@ -279,6 +284,7 @@
 | `global` | 全局，所有页面焦点都生效（受编辑与弹窗优先级约束） |
 | `list` | 列表通用按键：进程列表（不含表头）、性能、服务、启动项、登录会话；`filter` 与 `clear` 在性能页不生效 |
 | `processes` | 进程页列表焦点；`left`、`right`、`sort` 仅在表头焦点生效，`header` 在列表焦点和表头焦点都生效 |
+| `network` | 网络页列表焦点 |
 | `performance` | 性能页焦点 |
 | `services` | 服务页焦点 |
 | `startup` | 启动项页焦点 |
@@ -317,11 +323,15 @@ descendants = "d"
 kill = ["x", "Delete"]
 kill_tree = "X"
 detail = "Enter"
+network = "n"
 fold = "Space"
 fold_all = "Ctrl+Space"
 left = "Left"
 right = "Right"
 sort = "Space"
+
+[keybindings.network]
+detail = "Enter"
 
 [keybindings.performance]
 left = "Left"
@@ -366,6 +376,8 @@ reset = "Delete"
 | `processes.descendants` | 过滤时包含/排除后代 | `d` |
 | `processes.kill` / `processes.kill_tree` | 结束进程 / 结束进程树 | `x`、`Delete` / `X` |
 | `processes.detail` | 显示/隐藏详情 | `Enter` |
+| `processes.network` | 查看选中进程的网络端点 | `n` |
+| `network.detail` | 查看端点所属进程的详情 | `Enter` |
 | `processes.fold` / `processes.fold_all` | 折叠或展开分支 / 展开或折叠全部 | `Space` / `Ctrl+Space` |
 | `processes.left` / `processes.right` | 表头选择排序列 | `Left` / `Right` |
 | `processes.sort` | 表头排序 / 反向 | `Space` |

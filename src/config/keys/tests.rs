@@ -25,6 +25,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Services,
         Focus::Startup,
         Focus::ReadOnlyList,
+        Focus::Network,
         Focus::Settings,
         Focus::SettingsOption,
     ];
@@ -53,9 +54,9 @@ fn every_default_alias_resolves_in_its_own_context() {
                     Focus::Performance | Focus::Settings | Focus::SettingsOption
                 ),
                 Header => matches!(focus, Focus::Processes | Focus::Header),
-                RecordProcess | Tree | Descendants | Kill | KillTree | Detail | Fold | FoldAll => {
-                    focus == Focus::Processes
-                }
+                ShowOwner => focus == Focus::Network,
+                ShowNetwork | RecordProcess | Tree | Descendants | Kill | KillTree | Detail
+                | Fold | FoldAll => focus == Focus::Processes,
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
                 Left | Right | Toggle => focus == Focus::Performance,
                 Service => focus == Focus::Services,
@@ -81,6 +82,7 @@ fn ctrl_arrows_page_every_list() {
         Focus::Services,
         Focus::Startup,
         Focus::ReadOnlyList,
+        Focus::Network,
     ] {
         assert_eq!(lookup("Ctrl+Up", focus), Some(Binding::PageUp));
         assert_eq!(lookup("Ctrl+Down", focus), Some(Binding::PageDown));

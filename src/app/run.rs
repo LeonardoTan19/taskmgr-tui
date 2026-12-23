@@ -58,7 +58,7 @@ fn run_loop(
 ) -> io::Result<()> {
     let mut state = State::default();
     apply_ui(&mut state, &settings);
-    state.pages.processes.set_mode(settings.process_view);
+    state.pages.set_process_mode(settings.process_view);
     let invalid = settings.invalid.join(", ");
     let mut warnings = Vec::new();
     if let Some(key) = settings.warning {

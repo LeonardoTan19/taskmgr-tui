@@ -569,3 +569,137 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     assert!(!pages.mouse(mouse(Down(Left), 14, 0)));
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 11);
 }
+
+#[test]
+fn network_round_trips_restore_both_pages_after_refresh() {
+    use crate::core::{EndpointRow, Owner, Protocol};
+    use crate::ui::{FilterAction, Pages, ProcessAction, Tab};
+
+    let endpoint = |port, pid: Option<u32>| EndpointRow {
+        protocol: Protocol::Tcp,
+        local: ([127, 0, 0, 1], port).into(),
+        remote: None,
+        tcp_state: Some("LISTEN"),
+        owner: pid.map(|pid| Owner { pid, name: None }),
+    };
+    let mut data = snapshot(vec![row(7, 1), row(70, 2), row(8, 3)]);
+    data.endpoints.state = SampleState::Ready;
+    data.endpoints.data = Some(
+        vec![
+            endpoint(80, Some(70)),
+            endpoint(81, Some(7)),
+            endpoint(82, None),
+        ]
+        .into(),
+    );
+    let ctx = PageCtx {
+        snapshot: &data,
+        readonly: true,
+        confirm: None,
+        termination: "",
+        message: None,
+    };
+    let mut pages = Pages::default();
+    let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
+    let mut show = |pages: &mut Pages, ctx: &PageCtx<'_>| {
+        term.draw(|frame| pages.draw(frame, ctx)).unwrap();
+    };
+    let filter = |pages: &mut Pages, text: &str| {
+        for edit in std::iter::once(FilterAction::Begin)
+            .chain(text.chars().map(FilterAction::Input))
+            .chain([FilterAction::Apply])
+        {
+            pages.handle(PageAction::Filter(edit), &ctx);
+        }
+    };
+    show(&mut pages, &ctx);
+    filter(&mut pages, "进程");
+    pages.handle(PageAction::Down, &ctx);
+    pages.handle(PageAction::Processes(ProcessAction::Detail), &ctx);
+    assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 8);
+    pages.switch_to(Tab::Network);
+    show(&mut pages, &ctx);
+    filter(&mut pages, "LISTEN");
+    pages.handle(PageAction::End, &ctx);
+    assert!(matches!(
+        pages.handle(PageAction::Related, &ctx),
+        Some(crate::ui::PageIntent::Notice(_))
+    ));
+    assert_eq!(pages.active, Tab::Network);
+    pages.handle(PageAction::Up, &ctx);
+    pages.handle(PageAction::Related, &ctx);
+    assert_eq!(pages.active, Tab::Processes);
+    show(
+        &mut pages,
+        &PageCtx {
+            snapshot: &Snapshot::default(),
+            confirm: None,
+            ..ctx
+        },
+    );
+    show(&mut pages, &ctx);
+    assert!(pages.processes.detail);
+    assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 7);
+    assert_eq!(pages.processes.visible.len(), 1);
+
+    let mut refreshed = snapshot(vec![row(8, 3), row(70, 2)]);
+    refreshed.endpoints.state = SampleState::Ready;
+    refreshed.endpoints.data = Some(
+        vec![
+            endpoint(81, Some(7)),
+            endpoint(80, Some(70)),
+            endpoint(83, Some(8)),
+            endpoint(84, Some(8)),
+        ]
+        .into(),
+    );
+    let next = PageCtx {
+        snapshot: &refreshed,
+        confirm: None,
+        ..ctx
+    };
+    pages.handle(PageAction::Processes(ProcessAction::Clear), &ctx);
+    let pending = PageCtx {
+        snapshot: &Snapshot::default(),
+        confirm: None,
+        ..ctx
+    };
+    show(&mut pages, &pending);
+    show(&mut pages, &next);
+    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.network.list.filter.text(), "LISTEN");
+    assert_eq!(
+        pages
+            .network
+            .list
+            .selected(&refreshed.endpoints)
+            .unwrap()
+            .local
+            .port(),
+        81
+    );
+    pages.switch_to(Tab::Processes);
+    show(&mut pages, &next);
+    pages.handle(PageAction::Related, &next);
+    show(&mut pages, &next);
+    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.network.list.filter.text(), "pid=8");
+    assert_eq!(
+        pages
+            .network
+            .list
+            .selected(&refreshed.endpoints)
+            .unwrap()
+            .local
+            .port(),
+        83
+    );
+    pages.handle(PageAction::Filter(FilterAction::Clear), &next);
+    show(&mut pages, &pending);
+    show(&mut pages, &next);
+    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.processes.view.filter.text(), "进程");
+    assert_eq!(pages.processes.selected(&refreshed).unwrap().key.pid, 8);
+    assert!(pages.processes.detail);
+    assert_eq!(pages.network.list.filter.text(), "LISTEN");
+}

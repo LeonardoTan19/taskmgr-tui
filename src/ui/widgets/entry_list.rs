@@ -84,6 +84,7 @@ impl ListRow for Entry {
 
 pub struct EntryList<T = Entry> {
     pub filter: FilterState<T>,
+    pub returning: bool,
     visible: Vec<usize>,
     locale: &'static str,
     cached: Option<std::sync::Weak<Vec<T>>>,
@@ -98,6 +99,7 @@ impl<T> Default for EntryList<T> {
     fn default() -> Self {
         Self {
             filter: Default::default(),
+            returning: false,
             visible: Vec::new(),
             locale: "",
             cached: None,
@@ -134,7 +136,7 @@ impl<T: ListRow> EntryList<T> {
         let Some(data) = &view.data else {
             self.visible.clear();
             self.cached = None;
-            self.select(0, &[]);
+            // Keep the last identity until a new sample can reconcile it.
             return;
         };
         let key = std::sync::Arc::downgrade(data);
@@ -207,7 +209,10 @@ impl<T: ListRow> EntryList<T> {
     ) {
         self.height = body.height.saturating_sub(1) as usize;
         self.offset = selection::offset(self.offset, self.index, self.visible.len(), self.height);
-        let selected = self.selected.as_ref().map(|_| self.index - self.offset);
+        let selected = self
+            .visible
+            .get(self.index)
+            .map(|_| self.index - self.offset);
         T::render(
             frame,
             super::scroll::ScrollArea::table(body, self.visible.len()),
@@ -241,7 +246,7 @@ impl<T: ListRow> EntryList<T> {
         let [title, body, status, footer] = layout::regions(area);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
-        let position = self.selected.as_ref().map_or(0, |_| self.index + 1);
+        let position = self.visible.get(self.index).map_or(0, |_| self.index + 1);
         chrome::tabs(
             frame,
             title,
@@ -262,19 +267,24 @@ impl<T: ListRow> EntryList<T> {
                 return text;
             }
             if !self.filter.is_empty() {
-                return status_bar::filter(self.filter.text(), self.visible.is_empty());
+                return status_bar::filter(
+                    self.filter.text(),
+                    self.visible.is_empty(),
+                    self.returning,
+                );
             }
             selected.map_or_else(|| tr("listing.empty").into(), ListRow::summary)
         });
         if ctx.confirm.is_none() {
             let mut hints = vec![(B::Filter, tr("key.filter"))];
 
-            if !self.filter.is_empty() {
+            if self.returning {
+                hints.push((B::Clear, tr("key.back")));
+            } else if !self.filter.is_empty() {
                 hints.push((B::Clear, tr("key.clear")));
             }
-            if !ctx.readonly
-                && view.state == SampleState::Ready
-                && let Some((key, hint)) = action
+            if let Some((key, hint)) = action
+                && (key == B::ShowOwner || (!ctx.readonly && view.state == SampleState::Ready))
             {
                 hints.push((key, tr(hint)));
             }

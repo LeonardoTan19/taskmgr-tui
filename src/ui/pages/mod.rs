@@ -21,6 +21,7 @@ macro_rules! register_pages {
             pub(crate) settings: Option<SettingsPage>,
             pub active: Tab,
             entered: Option<Tab>,
+            saved: Option<Box<SavedPage>>,
             screen: ratatui::layout::Rect,
             readonly: bool,
         }
@@ -56,7 +57,65 @@ register_pages! {
     Network => network: NetworkPage, "tab.network", "tab.net";
 }
 
+// A linked view temporarily replaces the destination. The source page stays
+// intact and reconciles its selection against the latest rows on re-entry.
+enum SavedPage {
+    Processes(processes::ProcessPage),
+    Network(network::NetworkPage),
+}
+
 impl Pages {
+    pub(crate) fn set_process_mode(&mut self, mode: crate::config::ProcessMode) {
+        // Configuration applies to the regular tab, even while inspecting an owner.
+        match self.saved.as_deref_mut() {
+            Some(SavedPage::Processes(page)) => page.set_mode(mode),
+            _ => self.processes.set_mode(mode),
+        }
+    }
+
+    pub(crate) fn switch_to(&mut self, tab: Tab) {
+        if tab != self.active {
+            if let Some(saved) = self.saved.take() {
+                match *saved {
+                    SavedPage::Processes(page) => self.processes = page,
+                    SavedPage::Network(page) => self.network = page,
+                }
+            }
+            self.active = tab;
+        }
+    }
+
+    fn related(&mut self, ctx: &PageCtx<'_>) -> Option<PageIntent> {
+        use std::mem::replace;
+        let saved = match self.active {
+            Tab::Network => {
+                let row = self.network.list.selected(&ctx.snapshot.endpoints)?;
+                let Some(owner) = &row.owner else {
+                    return Some(PageIntent::Notice(crate::i18n::tr("network.unknown")));
+                };
+                self.active = Tab::Processes;
+                SavedPage::Processes(replace(
+                    &mut self.processes,
+                    processes::ProcessPage::for_owner(owner.pid),
+                ))
+            }
+            Tab::Processes => {
+                let row = self
+                    .processes
+                    .selected(ctx.snapshot)
+                    .filter(|row| !row.exited)?;
+                let mut page = network::NetworkPage::default();
+                page.list.returning = true;
+                page.list.filter.set(format!("pid={}", row.key.pid));
+                self.active = Tab::Network;
+                SavedPage::Network(replace(&mut self.network, page))
+            }
+            _ => return None,
+        };
+        self.saved = Some(Box::new(saved));
+        None
+    }
+
     pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
         use crate::collect::{DomainView, SampleState};
         fn stale<T>(view: &DomainView<T>) -> Option<u64> {
@@ -104,6 +163,26 @@ impl Pages {
         self.current().focus()
     }
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
+        use crate::ui::{FilterAction, ProcessAction};
+        if self.saved.is_some()
+            && matches!(
+                action,
+                PageAction::Related
+                    | PageAction::Filter(FilterAction::Clear)
+                    | PageAction::Processes(ProcessAction::Clear)
+            )
+            && self.focus() != crate::config::keys::Focus::Header
+        {
+            self.switch_to(if self.active == Tab::Network {
+                Tab::Processes
+            } else {
+                Tab::Network
+            });
+            return None;
+        }
+        if action == PageAction::Related {
+            return self.related(ctx);
+        }
         self.current_mut().handle(action, ctx)
     }
     fn accepts_mouse(&self) -> bool {
@@ -156,7 +235,7 @@ impl Pages {
                 crate::ui::widgets::chrome::tab_at(self.screen.width, self.readonly, event.column)
         {
             let changed = self.active != tab;
-            self.active = tab;
+            self.switch_to(tab);
             return changed;
         }
         self.current_mut().mouse(event)
