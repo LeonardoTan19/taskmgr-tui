@@ -7,30 +7,22 @@ use crate::{
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::mpsc,
     thread,
     time::Duration,
 };
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// 写入和采样间隔，如 100ms、1s 或 1m
-    #[arg(long,value_parser=positive)]
+    #[arg(long, value_parser = positive)]
     interval: Option<Duration>,
-    /// 输出到指定的新文件
     #[arg(long)]
     output: Option<PathBuf>,
-    /// 录制时长，默认手动停止
-    #[arg(long,value_parser=positive)]
+    #[arg(long, value_parser = positive)]
     duration: Option<Duration>,
-    /// 附加指定 PID 的当前实例
     #[arg(long, conflicts_with = "process_name")]
     process: Option<u32>,
-    /// 精确匹配进程名或可执行文件名，选择最新实例
-    #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     process_name: Option<String>,
 }
 fn positive(s: &str) -> Result<Duration, String> {
@@ -39,29 +31,6 @@ fn positive(s: &str) -> Result<Duration, String> {
         .ok_or_else(|| "expected a positive duration (ms, s, m)".to_owned())
 }
 
-#[cfg(target_os = "linux")]
-fn interrupt() -> io::Result<impl Fn() -> bool> {
-    let stop = std::sync::Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
-    Ok(move || stop.load(Ordering::Relaxed))
-}
-#[cfg(windows)]
-fn interrupt() -> io::Result<impl Fn() -> bool> {
-    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
-    static STOP: AtomicBool = AtomicBool::new(false);
-    unsafe extern "system" fn handler(event: u32) -> i32 {
-        if event != CTRL_C_EVENT {
-            return 0;
-        }
-        STOP.store(true, Ordering::Relaxed);
-        1
-    }
-    // SAFETY: the callback has static lifetime and only touches an atomic.
-    if unsafe { SetConsoleCtrlHandler(Some(handler), 1) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(|| STOP.load(Ordering::Relaxed))
-}
 impl Options {
     fn select(&self, rows: &[ProcessRow]) -> io::Result<Target> {
         let row = rows
@@ -83,12 +52,16 @@ impl Options {
         Target::bind(row).ok_or_else(|| io::Error::other("Cannot verify process instance"))
     }
 }
-pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
+pub fn run(
+    settings: &Settings,
+    options: Options,
+    interrupted: impl Fn() -> bool,
+) -> io::Result<()> {
     if let Some(reason) = settings.warning {
         eprintln!(
             "{} · {}",
             crate::i18n::tr(reason),
-            crate::i18n::tr("config.safe")
+            crate::i18n::tr("config.readonly_enforced")
         );
     }
     if !settings.invalid.is_empty() {
@@ -98,10 +71,9 @@ pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
             settings.invalid.join(", ")
         );
     }
-    let interrupted = interrupt()?;
     let mut intervals = settings.intervals;
     if let Some(interval) = options.interval {
-        intervals[..5].fill(interval);
+        intervals = crate::common::Intervals::from_keys(|_| interval);
     }
     let process = options.process.is_some() || options.process_name.is_some();
     let (tx, rx) = mpsc::sync_channel(1);
@@ -135,14 +107,14 @@ pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
         )?;
         eprintln!(
             "{} · {}",
-            crate::i18n::tr("record.start"),
+            crate::i18n::tr("recording.active"),
             crate::common::clean_name(&rec.path.to_string_lossy())
         );
         while !rec.finished() && !interrupted() {
             thread::sleep(Duration::from_millis(25));
         }
         rec.stop()?;
-        eprintln!("{}", msg!("record.done", count = rec.samples()));
+        eprintln!("{}", msg!("recording.samples_saved", count = rec.samples()));
         Ok(())
     })();
     sampler.stop();

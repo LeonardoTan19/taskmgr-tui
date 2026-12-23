@@ -1,8 +1,10 @@
+mod network;
 pub mod page;
 pub(super) mod performance;
 pub(super) mod processes;
 mod services;
 mod settings;
+pub(crate) use settings::{Outcome as SettingsIntent, SettingsPage};
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -11,73 +13,129 @@ pub use crate::core::Domain as Tab;
 
 use page::{Page, PageAction, PageCtx, PageIntent};
 
-#[derive(Default)]
-pub struct Pages {
-    pub processes: processes::ProcessPage,
-    performance: performance::PerformancePage,
-    services: services::ServicesPage,
-    startup: startup::StartupPage,
-    users: users::UsersPage,
-    settings: Option<settings::SettingsPage>,
-    pub active: Tab,
-    entered: Option<Tab>,
-    screen: ratatui::layout::Rect,
-    readonly: bool,
-}
+macro_rules! register_pages {
+    ($($tab:ident => $vis:vis $field:ident: $page:ident, $full:literal, $short:literal;)+) => {
+        #[derive(Default)]
+        pub struct Pages {
+            $($vis $field: $field::$page,)+
+            pub(crate) settings: Option<SettingsPage>,
+            pub active: Tab,
+            entered: Option<Tab>,
+            saved: Option<Box<SavedPage>>,
+            screen: ratatui::layout::Rect,
+            readonly: bool,
+        }
 
-macro_rules! dispatch {
-    ($pages:ident $($borrow:ident)?, $method:ident $(, $arg:expr)*) => {
-        match $pages.active {
-            Tab::Processes => Page::$method(&$($borrow)? $pages.processes $(, $arg)*),
-            Tab::Performance => Page::$method(&$($borrow)? $pages.performance $(, $arg)*),
-            Tab::Services => Page::$method(&$($borrow)? $pages.services $(, $arg)*),
-            Tab::Startup => Page::$method(&$($borrow)? $pages.startup $(, $arg)*),
-            Tab::Sessions => Page::$method(&$($borrow)? $pages.users $(, $arg)*),
+        impl Tab {
+            pub const ORDER: [Self; [$(Self::$tab),+].len()] = [$(Self::$tab),+];
+
+            pub(in crate::ui) fn labels(self) -> (&'static str, &'static str) {
+                use crate::i18n::tr;
+                match self {
+                    $(Self::$tab => (tr($full), tr($short)),)+
+                }
+            }
+        }
+
+        impl Pages {
+            fn current(&self) -> &dyn Page {
+                match self.active { $(Tab::$tab => &self.$field,)+ }
+            }
+            fn current_mut(&mut self) -> &mut dyn Page {
+                match self.active { $(Tab::$tab => &mut self.$field,)+ }
+            }
         }
     };
 }
 
+register_pages! {
+    Processes => pub processes: ProcessPage, "tabs.processes", "tabs.processes_short";
+    Performance => performance: PerformancePage, "tabs.performance", "tabs.performance_short";
+    Services => services: ServicesPage, "tabs.services", "tabs.services_short";
+    Startup => startup: StartupPage, "tabs.startup", "tabs.startup_short";
+    Sessions => users: UsersPage, "tabs.sessions", "tabs.sessions_short";
+    Network => network: NetworkPage, "tabs.network", "tabs.network_short";
+}
+
+// A linked view temporarily replaces the destination. The source page stays
+// intact and reconciles its selection against the latest rows on re-entry.
+enum SavedPage {
+    Processes(processes::ProcessPage),
+    Network(network::NetworkPage),
+}
+
 impl Pages {
-    // Settings overlays the current page without changing the sampled domain.
-    pub fn open_settings(&mut self, path: Option<&std::path::Path>) -> Result<(), &'static str> {
-        let editor = crate::config::editor::Editor::open(path)?;
-        self.settings = Some(settings::SettingsPage::new(editor));
-        Ok(())
-    }
-    pub fn settings_open(&self) -> bool {
-        self.settings.is_some()
-    }
-    /// Returns true when a saved change needs to be reloaded.
-    pub fn handle_settings(&mut self, key: crossterm::event::KeyEvent) -> bool {
-        let Some(page) = self.settings.as_mut() else {
-            return false;
-        };
-        let outcome = page.handle(key);
-        self.finish_settings(outcome)
-    }
-
-    pub fn click_settings(&mut self, control: crate::ui::Control) -> bool {
-        let Some(page) = self.settings.as_mut() else {
-            return false;
-        };
-        let outcome = page.click(control);
-        self.finish_settings(outcome)
-    }
-
-    fn finish_settings(&mut self, outcome: settings::Outcome) -> bool {
-        match outcome {
-            settings::Outcome::Close => self.settings = None,
-            settings::Outcome::Saved => return true,
-            settings::Outcome::Stay => {}
+    pub(crate) fn set_process_mode(&mut self, mode: crate::config::ProcessMode) {
+        // Configuration applies to the regular tab, even while inspecting an owner.
+        match self.saved.as_deref_mut() {
+            Some(SavedPage::Processes(page)) => page.set_mode(mode),
+            _ => self.processes.set_mode(mode),
         }
-        false
     }
 
-    pub(crate) fn performance_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
-        if self.active == Tab::Performance && self.settings.is_none() && !self.screen.is_empty() {
-            self.performance.status_age(snapshot)
-        } else {
-            None
+    pub(crate) fn switch_to(&mut self, tab: Tab) {
+        if tab != self.active {
+            if let Some(saved) = self.saved.take() {
+                match *saved {
+                    SavedPage::Processes(page) => self.processes = page,
+                    SavedPage::Network(page) => self.network = page,
+                }
+            }
+            self.active = tab;
+        }
+    }
+
+    fn related(&mut self, ctx: &PageCtx<'_>) -> Option<PageIntent> {
+        use std::mem::replace;
+        let saved = match self.active {
+            Tab::Network => {
+                let row = self.network.list.selected(&ctx.snapshot.endpoints)?;
+                let Some(owner) = &row.owner else {
+                    return Some(PageIntent::Notice(crate::i18n::tr("network.unknown_owner")));
+                };
+                self.active = Tab::Processes;
+                SavedPage::Processes(replace(
+                    &mut self.processes,
+                    processes::ProcessPage::for_owner(owner.pid),
+                ))
+            }
+            Tab::Processes => {
+                let row = self
+                    .processes
+                    .selected(ctx.snapshot)
+                    .filter(|row| !row.exited)?;
+                let mut page = network::NetworkPage::default();
+                page.list.returning = true;
+                page.list.filter.set(format!("pid={}", row.key.pid));
+                self.active = Tab::Network;
+                SavedPage::Network(replace(&mut self.network, page))
+            }
+            _ => return None,
+        };
+        self.saved = Some(Box::new(saved));
+        None
+    }
+
+    pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
+        use crate::collect::{DomainView, SampleState};
+        fn stale<T>(view: &DomainView<T>) -> Option<u64> {
+            match view.state {
+                SampleState::Failed(_) | SampleState::Stopped => {
+                    view.sampled_instant.map(|t| t.elapsed().as_secs())
+                }
+                _ => None,
+            }
+        }
+        if self.settings.is_some() || self.screen.is_empty() {
+            return None;
+        }
+        match self.active {
+            Tab::Performance => self.performance.status_age(snapshot),
+            Tab::Processes => stale(&snapshot.processes),
+            Tab::Services => stale(&snapshot.services),
+            Tab::Startup => stale(&snapshot.startup),
+            Tab::Sessions => stale(&snapshot.sessions),
+            Tab::Network => stale(&snapshot.endpoints),
         }
     }
 
@@ -96,16 +154,36 @@ impl Pages {
         self.performance.window = Some(window);
     }
     pub fn editing(&self) -> bool {
-        dispatch!(self, editing)
+        self.current().editing()
     }
     pub fn confirm_visible(&self) -> bool {
-        dispatch!(self, confirm_visible)
+        self.current().confirm_visible()
     }
     pub fn focus(&self) -> crate::config::keys::Focus {
-        dispatch!(self, focus)
+        self.current().focus()
     }
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
-        dispatch!(self mut, handle, action, ctx)
+        use crate::ui::{FilterAction, ProcessAction};
+        if self.saved.is_some()
+            && matches!(
+                action,
+                PageAction::Related
+                    | PageAction::Filter(FilterAction::Clear)
+                    | PageAction::Processes(ProcessAction::Clear)
+            )
+            && self.focus() != crate::config::keys::Focus::Header
+        {
+            self.switch_to(if self.active == Tab::Network {
+                Tab::Processes
+            } else {
+                Tab::Network
+            });
+            return None;
+        }
+        if action == PageAction::Related {
+            return self.related(ctx);
+        }
+        self.current_mut().handle(action, ctx)
     }
     fn accepts_mouse(&self) -> bool {
         !self.screen.is_empty() && !self.editing() && self.entered == Some(self.active)
@@ -126,7 +204,7 @@ impl Pages {
         {
             return None;
         }
-        let control = dispatch!(self, shortcut, event.column, event.row)?;
+        let control = self.current().shortcut(event.column, event.row)?;
         let modal = self.editing() || self.confirm_visible();
         (modal != matches!(control, crate::ui::Control::Key(_))).then_some(control)
     }
@@ -144,7 +222,7 @@ impl Pages {
         }
         if !self.screen.is_empty()
             && self.entered == Some(self.active)
-            && dispatch!(self mut, advance_footer, event)
+            && self.current_mut().advance_footer(event)
         {
             return true;
         }
@@ -157,10 +235,10 @@ impl Pages {
                 crate::ui::widgets::chrome::tab_at(self.screen.width, self.readonly, event.column)
         {
             let changed = self.active != tab;
-            self.active = tab;
+            self.switch_to(tab);
             return changed;
         }
-        dispatch!(self mut, mouse, event)
+        self.current_mut().mouse(event)
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         if let Some(page) = self.settings.as_mut() {
@@ -175,6 +253,6 @@ impl Pages {
         };
         self.readonly = ctx.readonly;
         let enter = self.entered.replace(self.active) != Some(self.active);
-        dispatch!(self mut, render, enter, frame, ctx)
+        self.current_mut().render(enter, frame, ctx)
     }
 }

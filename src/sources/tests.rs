@@ -42,6 +42,23 @@ fn self_is_visible_but_never_a_target() {
 }
 
 #[test]
+fn discovery_metrics_and_cpu_baseline_do_not_carry_over_to_the_list() {
+    let mut source = process_source();
+    source.sample(ProcessDemand::List).unwrap();
+    let discovered = source.sample(ProcessDemand::Discover).unwrap();
+    let me = discovered
+        .iter()
+        .find(|r| r.key.pid == std::process::id())
+        .unwrap();
+    assert!(me.metrics.is_some());
+    let rows = source.sample(ProcessDemand::List).unwrap();
+    assert!(
+        rows.iter()
+            .all(|r| r.cpu_percent.is_none() && r.metrics.is_none())
+    );
+}
+
+#[test]
 fn extended_metrics_follow_the_verified_instance_only() {
     let mut source = process_source();
     let pid = std::process::id();
@@ -183,24 +200,5 @@ fn wts_enumeration_never_exposes_session_actions() {
         assert!(!row.name.is_empty());
         assert!(matches!(row.status, crate::core::EntryStatus::Session(_)));
         assert!(row.change.is_none());
-    }
-}
-
-#[cfg(windows)]
-#[test]
-fn storage_queries_keep_system_volume_links_resolvable() {
-    let drive = std::env::var("SystemDrive").expect("Windows system drive");
-    let mut layout = windows_storage::Layout::read();
-    let (parent, links) = layout.mount(std::path::Path::new(&format!("{drive}\\")));
-    let rows = layout.combine(Vec::new());
-    if let Some(parent) = parent {
-        assert!(links.is_empty());
-        assert!(rows.iter().any(|row| row.id == parent));
-    }
-    for row in &rows {
-        assert!(row.total > 0);
-        if let Some(parent) = &row.layout.parent {
-            assert!(rows.iter().any(|d| &d.id == parent));
-        }
     }
 }

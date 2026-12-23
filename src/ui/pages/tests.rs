@@ -15,7 +15,13 @@ fn filter_editor_owns_the_entire_status_line() {
     };
     let mut pages = Pages::default();
     let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
-    for tab in [Tab::Processes, Tab::Services, Tab::Startup, Tab::Sessions] {
+    for tab in [
+        Tab::Processes,
+        Tab::Services,
+        Tab::Startup,
+        Tab::Sessions,
+        Tab::Network,
+    ] {
         pages.active = tab;
         let mut status = |pages: &mut Pages| {
             terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
@@ -67,6 +73,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                     Tab::Performance => set_state(&mut snapshot.system, state),
                     Tab::Services => set_state(&mut snapshot.services, state),
                     Tab::Startup => set_state(&mut snapshot.startup, state),
+                    Tab::Network => set_state(&mut snapshot.endpoints, state),
                     Tab::Sessions => set_state(&mut snapshot.sessions, state),
                 }
                 pages.active = tab;
@@ -79,6 +86,9 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                         message,
                     };
                     terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+                    if state != SampleState::Ready {
+                        assert!(pages.status_age(&snapshot).is_some(), "{tab:?}");
+                    }
                     let buf = terminal.backend().buffer();
                     let first = &buf[(0, 10)];
                     assert_eq!(
@@ -371,9 +381,10 @@ fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
     pages.active = Tab::Performance;
     assert!(!pages.prepare_chart_tick(now - Duration::from_millis(1)));
     assert!(pages.prepare_chart_tick(now));
-    pages
-        .open_settings(Some(std::path::Path::new("src/config/default.toml")))
-        .unwrap();
+    let path = std::path::Path::new("src/config/default.toml");
+    pages.settings = Some(SettingsPage::new(
+        crate::config::editor::Editor::open(Some(path)).unwrap(),
+    ));
     assert!(!pages.prepare_chart_tick(now));
 }
 
@@ -425,7 +436,7 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
     let original = crate::i18n::locale();
     crate::i18n::select("zh-CN");
     render(&mut pages);
-    for query in ["活动中", "运行中", "active/running"] {
+    let apply = |pages: &mut Pages, query: &str| {
         for edit in [FilterAction::Clear, FilterAction::Begin]
             .into_iter()
             .chain(query.chars().map(FilterAction::Input))
@@ -433,9 +444,28 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
         {
             pages.handle(PageAction::Filter(edit), &ctx);
         }
-        let screen = render(&mut pages);
-        assert_eq!(screen.contains("demo.service"), query != "活动中");
+    };
+    for query in [
+        "活动中",
+        "运行中",
+        "status=running",
+        "status:ACTIVE",
+        "active/running",
+    ] {
+        apply(&mut pages, query);
+        assert_eq!(
+            render(&mut pages).contains("demo.service"),
+            query != "活动中",
+            "{query}"
+        );
     }
+    apply(&mut pages, "status=运行中");
+    assert!(render(&mut pages).contains("demo.service"));
+    crate::i18n::select("en-US");
+    assert!(!render(&mut pages).contains("demo.service"));
+    crate::i18n::select("zh-CN");
+    assert!(render(&mut pages).contains("demo.service"));
+    pages.handle(PageAction::Filter(FilterAction::Clear), &ctx);
     crate::i18n::select("en-US");
     let screen = render(&mut pages);
     assert!(screen.contains("Running"));

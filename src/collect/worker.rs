@@ -16,6 +16,9 @@ pub(super) struct Worker {
     thread: JoinHandle<()>,
     settings: Arc<std::sync::Mutex<(Duration, usize)>>,
 }
+/// Park the worker until a configuration change or shutdown.
+pub(super) const PAUSED: Duration = Duration::MAX;
+
 impl Worker {
     pub(super) fn refresh(&self) {
         // One pending wake already guarantees a refresh.
@@ -95,6 +98,12 @@ impl Worker {
                     let mut last_slow = None;
                     loop {
                         let (interval, capacity) = *control.lock().unwrap();
+                        if interval == PAUSED {
+                            if rx.recv().is_err() {
+                                break;
+                            }
+                            continue;
+                        }
                         publisher.update(domain, |v| {
                             v.interval = interval;
                             let extra = v.history.len().saturating_sub(capacity);
@@ -126,9 +135,10 @@ impl Worker {
                             );
                             last_slow = Some(started);
                         }
+                        let success = result.is_ok();
                         publisher.publish_domain(domain, result, capacity, &mut ids);
-                        // Capture the exact first publication even if the CLI is delayed.
-                        if let Some(tx) = first.take() {
+                        // Capture the first successful publication even if the CLI is delayed.
+                        if success && let Some(tx) = first.take() {
                             let view = publisher.view();
                             let _ = tx.try_send(view);
                         }
@@ -158,6 +168,9 @@ fn wait_for_next(
     let mut refresh = false;
     loop {
         let period = if refresh { MIN_INTERVAL } else { interval() };
+        if period == PAUSED {
+            return requests.recv().is_ok();
+        }
         let remaining = period.saturating_sub(started.elapsed());
         match requests.recv_timeout(remaining) {
             Ok(()) => refresh = true,
@@ -178,6 +191,43 @@ mod tests {
         core::{Domain, ProcessRow},
         sources::{ProcessDemand, ProcessSource},
     };
+    #[test]
+    fn paused_worker_ignores_refresh_until_enabled_and_shuts_down() {
+        let store = Arc::new(Store::default());
+        let (tx, rx) = sync_channel(2);
+        let worker = Worker::spawn(
+            &store,
+            "endpoints",
+            PAUSED,
+            0,
+            |s| &mut s.endpoints,
+            None,
+            move || {
+                move |_| {
+                    tx.try_send(()).unwrap();
+                    Ok(Vec::new())
+                }
+            },
+        )
+        .unwrap();
+        worker.refresh();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        worker.configure(MIN_INTERVAL, 0, true);
+        rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        worker.configure(PAUSED, 0, false);
+        assert_eq!(
+            rx.recv_timeout(MIN_INTERVAL * 2),
+            Err(RecvTimeoutError::Timeout)
+        );
+        worker.configure(MIN_INTERVAL, 0, true);
+        rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        worker.configure(PAUSED, 0, false);
+        worker.disconnect().join().unwrap();
+    }
+
     #[test]
     fn first_publication_shares_data_but_only_the_frame_includes_history() {
         use crate::{core::SystemInfo, sources::SystemSource};

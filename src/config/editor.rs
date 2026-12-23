@@ -13,7 +13,7 @@ pub enum CaptureMode {
 }
 
 pub enum CaptureError {
-    Conflict(&'static str),
+    Conflict(Chord, &'static str),
     Invalid(&'static str),
 }
 
@@ -199,16 +199,16 @@ impl Editor {
     ) -> Result<(), CaptureError> {
         let name = chord
             .config_name()
-            .ok_or(CaptureError::Invalid("settings.unsupported"))?;
+            .ok_or(CaptureError::Invalid("settings.shortcuts.unsupported"))?;
         let section = &self.groups[group];
         let field = &section.fields[row];
         let scope = section
             .name
             .strip_prefix("keybindings.")
-            .ok_or(CaptureError::Invalid("settings.invalid"))?;
+            .ok_or(CaptureError::Invalid("settings.invalid_value"))?;
         let settings = Settings::parse(self.original.as_deref().unwrap_or_default());
         if let Some(other) = settings.keys.conflict(scope, &field.key, chord) {
-            return Err(CaptureError::Conflict(other));
+            return Err(CaptureError::Conflict(chord, other));
         }
 
         let mut aliases = match field.parse(&field.text) {
@@ -223,7 +223,7 @@ impl Editor {
         let matches = |v: &Value| v.as_str().and_then(Chord::parse) == Some(chord);
         let input = if mode == CaptureMode::Append {
             if aliases.iter().any(matches) {
-                return Err(CaptureError::Invalid("settings.duplicate"));
+                return Err(CaptureError::Invalid("settings.shortcuts.duplicate"));
             }
             aliases.push(name);
             aliases.to_string()
@@ -245,16 +245,16 @@ impl Editor {
         let section = &self.groups[group];
         let key = &section.fields[row].key;
         let [root, scope] = section.path.as_slice() else {
-            return Err("settings.invalid");
+            return Err("settings.invalid_value");
         };
         if !section.is_keybindings() {
-            return Err("settings.invalid");
+            return Err("settings.invalid_value");
         }
         let defaults: DocumentMut = include_str!("default.toml").parse().unwrap();
         let default = defaults[root][scope]
             .get(key)
             .and_then(Item::as_value)
-            .ok_or("settings.invalid")?;
+            .ok_or("settings.invalid_value")?;
         let mut next = self.document.clone();
         let Some(table) = next
             .get_mut(root)
@@ -274,7 +274,7 @@ impl Editor {
         let section = &self.groups[group];
         let field = &section.fields[row];
         let key = field.key.as_str();
-        let mut value = field.parse(input).ok_or("settings.invalid")?;
+        let mut value = field.parse(input).ok_or("settings.invalid_value")?;
         let mut next = self.document.clone();
         let mut table: &mut dyn TableLike = next.as_table_mut();
         for segment in &section.path {
@@ -286,13 +286,13 @@ impl Editor {
             table = table
                 .get_mut(segment)
                 .and_then(Item::as_table_like_mut)
-                .ok_or("settings.invalid")?;
+                .ok_or("settings.invalid_value")?;
         }
         if table
             .get(key)
             .is_some_and(|item| item.is_table_like() || item.is_array_of_tables())
         {
-            return Err("settings.invalid");
+            return Err("settings.invalid_value");
         }
         // Validate the edited field in isolation so another table's invalid
         // field with the same name cannot block an extension.
@@ -301,7 +301,7 @@ impl Editor {
             single[&section.name][key] = Item::Value(value.clone());
             let checked = Settings::parse(&single.to_string());
             if !checked.invalid.is_empty() {
-                return Err("settings.invalid");
+                return Err("settings.invalid_value");
             }
         }
         if let Some(old) = table.get(key).and_then(Item::as_value) {
@@ -330,12 +330,12 @@ impl Editor {
                 .iter()
                 .any(|s| s.contains('.') || *s == "keybindings")
         {
-            return Err("settings.shortcut_invalid");
+            return Err("settings.shortcuts.invalid");
         }
         if read(&self.path)? != self.original {
-            return Err("settings.changed");
+            return Err("settings.file_changed");
         }
-        replace(&self.path, &text).map_err(|_| "settings.write")?;
+        replace(&self.path, &text).map_err(|_| "settings.save_failed")?;
         self.groups[group].fields[row].text = input.to_owned();
         self.document = next;
         self.original = Some(text);
@@ -433,7 +433,7 @@ theme = 'violet'
         );
         assert_eq!(
             save(&mut editor, "plugin.a.b", "ids", "bad"),
-            Err("settings.invalid")
+            Err("settings.invalid_value")
         );
         for (key, input) in [
             ("enabled", "false"),
@@ -470,11 +470,11 @@ theme = 'violet'
         assert_eq!(editor.groups[g].fields[r].text, "10");
         assert_eq!(
             save(&mut editor, "intervals", "system", "249ms"),
-            Err("settings.invalid")
+            Err("settings.invalid_value")
         );
         assert_eq!(
             save(&mut editor, "history", "points", "0"),
-            Err("settings.invalid")
+            Err("settings.invalid_value")
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         save(&mut editor, "history", "points", "25").unwrap();
@@ -486,7 +486,7 @@ theme = 'violet'
         fs::write(&path, original).unwrap();
         assert_eq!(
             save(&mut editor, "ui", "theme", "amber"),
-            Err("settings.changed")
+            Err("settings.file_changed")
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         fs::remove_file(path).unwrap();

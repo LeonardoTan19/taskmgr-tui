@@ -14,13 +14,21 @@ mod logging;
 mod query;
 #[cfg(feature = "query")]
 pub mod query;
+#[cfg(feature = "query")]
+pub use crate::{
+    collect::{DomainView, Snapshot},
+    core::{
+        Endpoint, EndpointRow, Entry, EntryStatus, Owner, ProcessField, ProcessKey, ProcessRow,
+        Protocol, ServiceState, SessionState,
+    },
+    sources::endpoints::sample as sample_endpoints,
+};
 mod record;
 mod replay;
 mod sources;
 mod terminal;
 mod ui;
 
-use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
 
 /// Unstable adapters for this repository's Criterion targets.
@@ -47,7 +55,11 @@ pub fn run() -> Result<()> {
     }
 
     if let Some(cli::Command::Record(options)) = cli.command {
-        return Ok(record::headless::run(&settings, options)?);
+        return Ok(record::headless::run(
+            &settings,
+            options,
+            sources::interrupt()?,
+        )?);
     }
 
     let mut playback = match &cli.command {

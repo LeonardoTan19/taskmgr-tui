@@ -8,3 +8,6 @@ mod settings;
 mod tabs;
 
 pub use run::run;
+
+#[cfg(test)]
+pub(crate) use settings::save as save_setting;

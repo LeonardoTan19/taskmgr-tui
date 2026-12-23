@@ -2,7 +2,7 @@ use super::{CaptureMode, Category, Draft, Editor, ListState, Outcome, SettingsPa
 use crate::{
     config::{
         editor::CaptureError,
-        keys::{self, Binding, Chord, Focus},
+        keys::{Binding, Chord, Focus},
     },
     i18n::tr,
 };
@@ -84,19 +84,43 @@ impl SettingsPage {
         true
     }
 
-    pub fn click(&mut self, control: crate::ui::Control) -> Outcome {
+    pub fn control(&mut self, control: crate::ui::Control) -> Outcome {
         use crate::ui::Control::*;
         self.error = None;
         match control {
             Cancel => self.draft = None,
-            Accept => return self.handle(KeyCode::Enter.into()),
+            Accept => return self.input(KeyCode::Enter.into(), None),
             Key(binding) if self.draft.is_none() => return self.command(Some(binding), true),
             Key(binding) => self.choose(Some(binding)),
         }
         Outcome::Stay
     }
 
-    pub fn handle(&mut self, key: KeyEvent) -> Outcome {
+    pub fn focus(&self) -> Option<Focus> {
+        match self.draft {
+            None => Some(Focus::Settings),
+            Some(Draft::Choice(_)) => Some(Focus::SettingsOption),
+            _ => None,
+        }
+    }
+
+    pub fn saved(&mut self) {
+        self.draft = None;
+        self.error = None;
+    }
+
+    pub fn save_error(&mut self, error: CaptureError) {
+        self.error = Some(match error {
+            CaptureError::Conflict(chord, path) => msg!(
+                "settings.shortcuts.conflict",
+                key = chord.label(),
+                action = super::field_label(&format!("keybindings.{path}"))
+            ),
+            CaptureError::Invalid(reason) => tr(reason).to_owned(),
+        });
+    }
+
+    pub fn input(&mut self, key: KeyEvent, binding: Option<Binding>) -> Outcome {
         if key.kind == KeyEventKind::Release {
             return Outcome::Stay;
         }
@@ -128,21 +152,7 @@ impl SettingsPage {
                 (true, _, _) => return Outcome::Stay,
                 _ => chord,
             };
-            match self.editor.capture(group, field_index, chord, mode) {
-                Ok(()) => {
-                    self.draft = None;
-                    return Outcome::Saved;
-                }
-                Err(CaptureError::Conflict(path)) => {
-                    self.error = Some(msg!(
-                        "settings.conflict",
-                        key = chord.label(),
-                        action = super::field_label(&format!("keybindings.{path}"))
-                    ));
-                }
-                Err(CaptureError::Invalid(reason)) => self.error = Some(tr(reason).to_owned()),
-            }
-            return Outcome::Stay;
+            return Outcome::Capture(group, field_index, chord, mode);
         }
         self.error = None;
         if let Some(Draft::Text(input) | Draft::Choice(input)) = &mut self.draft {
@@ -153,15 +163,9 @@ impl SettingsPage {
             }
             let choices = field.choices();
             if plain && key.code == KeyCode::Enter && press {
-                match self.editor.save(group, field_index, input) {
-                    Ok(()) => {
-                        self.draft = None;
-                        return Outcome::Saved;
-                    }
-                    Err(reason) => self.error = Some(tr(reason).to_owned()),
-                }
+                return Outcome::Save(group, field_index, input.clone());
             } else if !choices.is_empty() {
-                self.choose(keys::resolve(chord, Focus::SettingsOption));
+                self.choose(binding);
             } else if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
                 match key.code {
                     KeyCode::Backspace => {
@@ -173,7 +177,7 @@ impl SettingsPage {
             }
             return Outcome::Stay;
         }
-        self.command(keys::resolve(chord, Focus::Settings), press)
+        self.command(binding, press)
     }
 
     fn choose(&mut self, binding: Option<Binding>) {
@@ -206,11 +210,7 @@ impl SettingsPage {
                 self.draft = Some(Draft::Capture(CaptureMode::Append))
             }
             Some(ResetShortcut) if shortcut && press => {
-                match self.editor.reset_shortcut(group, field_index) {
-                    Ok(true) => return Outcome::Saved,
-                    Ok(false) => return Outcome::Stay,
-                    Err(reason) => self.error = Some(tr(reason).to_owned()),
-                }
+                return Outcome::Reset(group, field_index);
             }
             Some(BackSetting | Settings | Quit) if press => return Outcome::Close,
             Some(action @ (PrevCategory | NextCategory | PrevTab | NextTab)) if press => {

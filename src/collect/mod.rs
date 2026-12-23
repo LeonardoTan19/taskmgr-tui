@@ -1,4 +1,5 @@
 mod diff;
+mod endpoints;
 pub mod history;
 mod sampler;
 mod store;

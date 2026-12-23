@@ -28,7 +28,7 @@ impl PerformancePage {
         let reuse = std::mem::take(&mut self.reuse_metric);
         let area = frame.area();
         if !layout::fits(area, Tab::Performance) {
-            frame.render_widget(tr("dialog.small"), area);
+            frame.render_widget(tr("app.terminal_too_small"), area);
             return;
         }
         self.update(ctx.snapshot);
@@ -84,7 +84,7 @@ impl PerformancePage {
         let mut viewport = list;
         let mut menu_area = list;
         if list.height >= 3 {
-            let block = Block::bordered().title(tr("perf.title"));
+            let block = Block::bordered().title(tr("performance.title"));
             viewport = block.inner(list);
             viewport.width += 1; // Draw the track on the right border.
             menu = menu.block(block);
@@ -102,9 +102,9 @@ impl PerformancePage {
             frame,
             keys,
             &[
-                (B::Toggle, tr("key.toggle")),
-                (B::Left, tr("key.level")),
-                (B::PageUp, tr("key.category")),
+                (B::Toggle, tr("actions.toggle")),
+                (B::Left, tr("performance.actions.level")),
+                (B::PageUp, tr("performance.actions.category")),
             ],
             true,
         );
@@ -124,7 +124,7 @@ pub(super) fn draw_metric(
     .areas(area);
     frame.render_widget(
         Paragraph::new(metric.detail.clone())
-            .block(Block::bordered().title(tr("perf.current")))
+            .block(Block::bordered().title(tr("performance.current")))
             .fg(palette().accent),
         summary,
     );
@@ -137,7 +137,7 @@ pub(super) fn draw_metric(
         legend.push_span(Span::styled(format!("●{} ", series.name), series.color));
     }
     if legend.width() + 10 <= chart.width as usize {
-        legend.spans.insert(0, Span::raw(tr("perf.history")));
+        legend.spans.insert(0, Span::raw(tr("performance.history")));
     }
     let block = Block::bordered().title(legend);
     let inner = block.inner(chart);
@@ -181,7 +181,7 @@ pub(super) fn draw_metric(
         Line::from(format!("-{}s", window.span.as_secs_f64())).dark_gray(),
         left,
     );
-    frame.render_widget(Line::from(tr("perf.now")).dark_gray(), right);
+    frame.render_widget(Line::from(tr("performance.now")).dark_gray(), right);
     draw_bars(frame, plot, &metric.series, window, max)
 }
 

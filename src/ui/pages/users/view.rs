@@ -3,7 +3,11 @@ use crate::ui::{PageCtx, Tab, widgets::entry_list::Columns};
 
 const COLUMNS: Columns = Columns {
     tab: Tab::Sessions,
-    labels: ["column.user", "column.terminal", "column.session"],
+    labels: [
+        "table.columns.user",
+        "sessions.columns.terminal",
+        "sessions.columns.session",
+    ],
     status_width: 12,
 };
 

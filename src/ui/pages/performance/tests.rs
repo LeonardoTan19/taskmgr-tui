@@ -41,6 +41,7 @@ fn render(page: &mut PerformancePage, s: &Snapshot, width: u16, height: u16) -> 
 }
 #[test]
 fn handles_empty_failed_and_tiny_views() {
+    crate::i18n::select("zh-CN");
     let mut s = Snapshot::default();
     let mut page = PerformancePage::default();
     let empty = render(&mut page, &s, 100, 24);
@@ -121,6 +122,7 @@ fn memory_chart_scales_to_capacity_for_combined_and_individual_views() {
 
 #[test]
 fn disk_rates_and_swap_fit_summary() {
+    crate::i18n::select("zh-CN");
     let mut s = Snapshot::default();
     s.system.data = Some(Arc::new(SystemInfo {
         swap_used: 1024,
@@ -171,6 +173,7 @@ fn category_navigation_skips_many_cpu_cores() {
 
 #[test]
 fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
+    crate::i18n::select("zh-CN");
     use PerformanceAction::*;
     let mut s = Snapshot::default();
     s.system.data = Some(Arc::new(SystemInfo {
@@ -379,6 +382,7 @@ fn mouse_selects_devices_and_toggles_groups_inside_list_only() {
 
 #[test]
 fn menu_reuses_core_labels_until_structure_or_language_changes() {
+    crate::i18n::select("zh-CN");
     let mut s = Snapshot::default();
     let mut page = PerformancePage::default();
     let sample = |cores| {
@@ -513,6 +517,7 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
 
 #[test]
 fn disk_tree_separates_device_totals_partitions_and_mounts() {
+    crate::i18n::select("zh-CN");
     use crate::core::{DiskKind::*, DiskLayout};
     use crate::ui::{Page, pages::tests::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};

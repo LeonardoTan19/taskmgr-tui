@@ -1,3 +1,4 @@
+use super::Category;
 use crate::common::clean_name;
 use crate::core::{DiskInfo, GpuInfo, NetworkInfo};
 use crate::i18n::tr;
@@ -12,15 +13,6 @@ pub enum PerformanceAction {
     Toggle,
     Left,
     Right,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Category {
-    Cpu,
-    Memory,
-    Disk,
-    Network,
-    Gpu,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -81,10 +73,9 @@ impl PerformancePage {
     fn group(
         &mut self,
         category: Category,
-        name: &str,
         children: impl ExactSizeIterator<Item = (Item, String)>,
     ) {
-        if self.header(category, name, children.len()) {
+        if self.header(category, children.len()) {
             self.rows.extend(children.map(|(item, name)| Row {
                 category,
                 item: Some(item),
@@ -95,7 +86,8 @@ impl PerformancePage {
         }
     }
 
-    fn header(&mut self, category: Category, name: &str, count: usize) -> bool {
+    fn header(&mut self, category: Category, count: usize) -> bool {
+        let name = category.title();
         let open = self.expanded.contains(&category);
         let label = if count == 0 {
             format!("  {name}")
@@ -124,7 +116,7 @@ impl PerformancePage {
         }
         self.expanded_disks
             .retain(|id| children.contains_key(id.as_str()));
-        if !self.header(Category::Disk, tr("perf.disk"), roots.len()) {
+        if !self.header(Category::Disk, roots.len()) {
             return;
         }
         for disk in roots {
@@ -186,40 +178,44 @@ impl PerformancePage {
             gpus: s.gpus.data.clone(),
         });
         let old = std::mem::take(&mut self.rows);
-        self.group(
-            Cpu,
-            "CPU",
-            (0..cores).map(|i| (Item::Core(i), msg!("perf.core", i = i))),
-        );
-        self.group(
-            Memory,
-            tr("column.memory"),
-            [
-                (Item::Ram, tr("perf.ram").into()),
-                (Item::Swap, tr("perf.swap").into()),
-            ]
-            .into_iter(),
-        );
-        let disks = s.disks.data.as_deref().map_or(&[][..], Vec::as_slice);
-        self.disk_rows(disks);
-        let nets = s.networks.data.as_deref().map_or(&[][..], Vec::as_slice);
-        self.group(
-            Network,
-            tr("perf.network"),
-            nets.iter()
-                .map(|v| (Item::Device(v.id.clone()), clean_name(&v.name).into_owned())),
-        );
-        let gpus = s.gpus.data.as_deref().map_or(&[][..], Vec::as_slice);
-        self.group(
-            Gpu,
-            "GPU",
-            gpus.iter().enumerate().map(|(i, v)| {
-                (
-                    Item::Device(v.id.clone()),
-                    format!("{i} · {}", clean_name(&v.name)),
-                )
-            }),
-        );
+        for &category in Category::ORDER {
+            match category {
+                Cpu => self.group(
+                    category,
+                    (0..cores).map(|i| (Item::Core(i), msg!("performance.cpu.core", i = i))),
+                ),
+                Memory => self.group(
+                    category,
+                    [
+                        (Item::Ram, tr("performance.memory.ram").into()),
+                        (Item::Swap, tr("performance.memory.swap").into()),
+                    ]
+                    .into_iter(),
+                ),
+                Disk => self.disk_rows(s.disks.data.as_deref().map_or(&[], Vec::as_slice)),
+                Network => {
+                    let nets = s.networks.data.as_deref().map_or(&[][..], Vec::as_slice);
+                    self.group(
+                        category,
+                        nets.iter().map(|v| {
+                            (Item::Device(v.id.clone()), clean_name(&v.name).into_owned())
+                        }),
+                    );
+                }
+                Gpu => {
+                    let gpus = s.gpus.data.as_deref().map_or(&[][..], Vec::as_slice);
+                    self.group(
+                        category,
+                        gpus.iter().enumerate().map(|(i, v)| {
+                            (
+                                Item::Device(v.id.clone()),
+                                format!("{i} · {}", clean_name(&v.name)),
+                            )
+                        }),
+                    );
+                }
+            }
+        }
         if let Some(previous) = old.get(self.selected) {
             self.selected = self
                 .rows
@@ -314,7 +310,10 @@ impl PerformancePage {
                     }
                 }
             }
-            PageAction::Filter(_) | PageAction::Toggle | PageAction::Processes(_) => return,
+            PageAction::Related
+            | PageAction::Filter(_)
+            | PageAction::Toggle
+            | PageAction::Processes(_) => return,
         };
     }
 }

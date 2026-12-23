@@ -1,7 +1,7 @@
 use super::history::{Project, Rates, SystemPoint, Usage};
 use std::{
     collections::VecDeque,
-    sync::{Arc, RwLock},
+    sync::{Arc, RwLock, Weak},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -37,6 +37,16 @@ impl<T, H> Default for DomainView<T, H> {
         }
     }
 }
+#[cfg(feature = "query")]
+impl<R: crate::query::field::Searchable, H> DomainView<Vec<R>, H> {
+    pub fn query<'a>(&'a self, query: &'a crate::query::Query<R>) -> impl Iterator<Item = &'a R> {
+        self.data
+            .iter()
+            .flat_map(|rows| rows.iter())
+            .filter(|row| query.matches(row))
+    }
+}
+
 impl<T, H> DomainView<T, H> {
     fn changed(&self, old: &Self) -> bool {
         self.interval != old.interval
@@ -96,14 +106,15 @@ pub struct Snapshot {
     pub gpus: DomainView<Vec<GpuInfo>, Usage>,
     pub services: DomainView<Vec<Entry>>,
     pub startup: DomainView<Vec<Entry>>,
+    pub endpoints: DomainView<Vec<crate::core::EndpointRow>>,
     pub sessions: DomainView<Vec<Entry>>,
-    pub processes: crate::query::ProcessSnapshot,
+    pub processes: DomainView<Vec<crate::core::ProcessRow>>,
 }
 
 #[derive(Default)]
 pub struct Store {
     snapshot: RwLock<Snapshot>,
-    pub(crate) subscriptions: crate::query::Subscriptions,
+    pub(crate) subscriptions: Subscriptions,
 }
 
 impl Store {
@@ -211,6 +222,7 @@ impl Store {
             Domain::Services => latest!(services),
             Domain::Startup => latest!(startup),
             Domain::Sessions => latest!(sessions),
+            Domain::Network => latest!(endpoints),
         }
     }
 
@@ -253,9 +265,47 @@ impl Store {
     }
 }
 
+#[derive(Default, Clone)]
+pub(crate) struct Subscriptions(Arc<()>);
+
+/// Keep this guard alive while application metadata is needed.
+#[must_use]
+pub struct ApplicationSubscription {
+    _request: Weak<()>,
+}
+
+impl Store {
+    pub fn subscribe_applications(&self) -> Option<ApplicationSubscription> {
+        cfg!(windows).then(|| self.subscriptions.subscribe())
+    }
+}
+
+impl Subscriptions {
+    fn subscribe(&self) -> ApplicationSubscription {
+        ApplicationSubscription {
+            _request: Arc::downgrade(&self.0),
+        }
+    }
+
+    pub(crate) fn applications(&self) -> bool {
+        Arc::weak_count(&self.0) > 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscriptions_are_independent() {
+        let requests = Subscriptions::default();
+        let a = requests.subscribe();
+        let b = requests.subscribe();
+        drop(a);
+        assert!(requests.applications());
+        drop(b);
+        assert!(!requests.applications());
+    }
 
     #[test]
     fn domain_history_is_bounded_and_failures_keep_last_success() {

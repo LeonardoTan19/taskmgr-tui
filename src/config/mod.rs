@@ -1,9 +1,10 @@
+use crate::common::{Intervals, LANGUAGE_CHOICES};
 pub mod editor;
 pub mod keys;
 use std::{fs, io, path::Path, time::Duration};
 use toml::{Table, Value};
 
-const LANGUAGES: &[&str] = &["auto", "zh-CN", "en-US"];
+const LANGUAGES: &[&str] = LANGUAGE_CHOICES;
 const THEMES: &[&str] = &["default", "amber", "violet"];
 const PROCESS_VIEWS: &[&str] = if cfg!(windows) {
     &["list", "tree", "apps"]
@@ -28,7 +29,7 @@ pub struct Settings {
     explicit_writable: bool,
     pub history_window: Duration,
     pub history_points: usize,
-    pub intervals: [Duration; 8],
+    pub intervals: Intervals,
     pub language: String,
     pub process_view: ProcessMode,
     pub theme: String,
@@ -89,17 +90,13 @@ impl Settings {
             }
             defaults[section][key].clone()
         };
-        let mut intervals = [
-            "system",
-            "processes",
-            "disks",
-            "networks",
-            "gpus",
-            "services",
-            "startup",
-            "sessions",
-        ]
-        .map(|key| duration(&get("intervals", key, |v| duration(v).is_some())).unwrap());
+        let mut clamped = 0;
+        let intervals = Intervals::from_keys(|key| {
+            let value = duration(&get("intervals", key, |v| duration(v).is_some())).unwrap();
+            let min = Duration::from_millis(250);
+            clamped += usize::from(value < min);
+            value.max(min)
+        });
         let record_interval = duration(&get("record", "interval", |v| {
             duration(v).is_some_and(|d| !d.is_zero())
         }))
@@ -151,12 +148,7 @@ impl Settings {
         .as_str()
         .unwrap()
         .to_owned();
-        for interval in &mut intervals {
-            if *interval < Duration::from_millis(250) {
-                invalid.push("intervals");
-                *interval = Duration::from_millis(250)
-            }
-        }
+        invalid.extend(std::iter::repeat_n("intervals", clamped));
         let keys = keys::Keys::parse(config.get("keybindings"), &mut invalid);
         let safety = config.get("safety");
         let unsafe_config = safety.is_some_and(|s| {
@@ -236,8 +228,17 @@ mod tests {
             "[intervals]\nsystem='10ms'\nprocesses='500ms'\ndisks='bad'\nnetworks='1m'\n[history]\npoints=12\n[safety]\nreadonly=true",
         );
         assert_eq!(
-            settings.intervals.map(|d| d.as_millis()),
-            [250, 500, 2000, 60_000, 1000, 10000, 60000, 30000]
+            settings.intervals,
+            Intervals {
+                system: Duration::from_millis(250),
+                processes: Duration::from_millis(500),
+                disks: Duration::from_secs(2),
+                networks: Duration::from_secs(60),
+                gpus: Duration::from_secs(1),
+                services: Duration::from_secs(10),
+                startup: Duration::from_secs(60),
+                sessions: Duration::from_secs(30)
+            }
         );
         assert_eq!(settings.history_points, 12);
         assert!(settings.readonly && !settings.invalid.is_empty());

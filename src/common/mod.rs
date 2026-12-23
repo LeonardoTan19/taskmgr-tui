@@ -1,6 +1,8 @@
 mod local_time;
+mod locales;
 
 pub use local_time::local_time;
+pub use locales::{DEFAULT_LOCALE, LANGUAGE_CHOICES, LOCALES};
 
 use std::{
     borrow::Cow,
@@ -41,4 +43,57 @@ pub fn bytes(bytes: u64) -> String {
         value /= 1024.;
     }
     unreachable!("all u64 byte counts fit into EiB")
+}
+
+macro_rules! sampling_intervals {
+    ($($kind:ident => $key:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Sampling { $($kind,)+ Endpoints }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Intervals { $(pub $key: Duration,)+ }
+
+        impl Intervals {
+            pub fn from_keys(mut read: impl FnMut(&'static str) -> Duration) -> Self {
+                Self { $($key: read(stringify!($key)),)+ }
+            }
+
+            pub fn get(&self, kind: Sampling) -> Duration {
+                match kind {
+                    $(Sampling::$kind => self.$key,)+
+                    Sampling::Endpoints => self.networks,
+                }
+            }
+        }
+    };
+}
+
+sampling_intervals! {
+    System => system, Processes => processes, Disks => disks, Networks => networks,
+    Gpus => gpus, Services => services, Startup => startup, Sessions => sessions,
+}
+
+/// Per-user application data, separate from configuration and logs.
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    #[cfg(windows)]
+    let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(target_os = "linux")]
+    let root = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::home_dir().map(|p| p.join(".local/share")));
+    Some(root?.join("taskmgr-tui"))
+}
+
+/// Never truncate existing data or expose new files to other users on Unix.
+pub fn private_file_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
 }

@@ -6,30 +6,7 @@ use std::{
     ops::RangeInclusive,
 };
 
-const SYSTEM: &[(&str, &str)] = &[
-    ("cpu", "%"),
-    ("memory_used", "B"),
-    ("memory_total", "B"),
-    ("memory_available", "B"),
-    ("swap_used", "B"),
-    ("swap_total", "B"),
-];
-const PROCESS: &[(&str, &str)] = &[
-    ("cpu", "%"),
-    ("memory", "B"),
-    ("virtual_memory", "B"),
-    ("read_bps", "B/s"),
-    ("write_bps", "B/s"),
-];
-const DISKS: &[(&str, &str)] = &[
-    ("read_bps", "B/s"),
-    ("write_bps", "B/s"),
-    ("total", "B"),
-    ("available", "B"),
-    ("unallocated", "B"),
-];
-const NETWORKS: &[(&str, &str)] = &[("rx_bps", "B/s"), ("tx_bps", "B/s")];
-const GPUS: &[(&str, &str)] = &[("usage", "%"), ("memory_used", "B"), ("memory_total", "B")];
+use crate::record::metrics::{CORE, DOMAINS};
 
 pub struct Point<'a> {
     pub domain: &'static str,
@@ -66,13 +43,7 @@ fn state_of(meta: &Value) -> &'static str {
 
 pub fn points<'a>(row: &'a Value) -> Vec<Point<'a>> {
     let mut out = vec![];
-    for (domain, fields) in [
-        ("system", SYSTEM),
-        ("process", PROCESS),
-        ("disks", DISKS),
-        ("networks", NETWORKS),
-        ("gpus", GPUS),
-    ] {
+    for &(domain, fields) in DOMAINS {
         let key = if domain == "process" {
             "process_meta"
         } else {
@@ -86,16 +57,12 @@ pub fn points<'a>(row: &'a Value) -> Vec<Point<'a>> {
             state_of(meta)
         };
         let mut emit = |id, data: &'a Value| {
-            for &(metric, unit) in fields {
-                if domain == "disks"
-                    && match metric {
-                        "available" => data["kind"] != "volume",
-                        "unallocated" => data["kind"] != "device" && data["kind"] != "virtual",
-                        _ => false,
-                    }
-                {
+            for field in fields {
+                if !field.applies(data) {
                     continue;
                 }
+                let metric = field.name;
+                let unit = field.unit.symbol();
                 out.push(Point {
                     domain,
                     id: std::borrow::Cow::Borrowed(id),
@@ -135,8 +102,8 @@ pub fn points<'a>(row: &'a Value) -> Vec<Point<'a>> {
             out.push(Point {
                 domain: "cores",
                 id: std::borrow::Cow::Owned(index.to_string()),
-                metric: "cpu",
-                unit: "%",
+                metric: CORE.name,
+                unit: CORE.unit.symbol(),
                 state: state_of(meta),
                 source: meta["source_t"].as_u64(),
                 value,

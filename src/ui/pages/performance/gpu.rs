@@ -12,7 +12,7 @@ pub(super) fn metric(
     };
 
     let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
-        return empty("GPU", d);
+        return empty(Category::Gpu.title(), d);
     };
     let usage = |r: &[crate::core::GpuInfo]| {
         r.iter()
@@ -27,7 +27,7 @@ pub(super) fn metric(
         .or_else(|| (rows.len() == 1).then(|| &rows[0]))
     {
         msg!(
-            "perf.vram",
+            "performance.gpu.vram",
             device = clean_name(&v.name),
             id = clean_name(&v.id),
             usage = pct(v.usage),
@@ -35,14 +35,22 @@ pub(super) fn metric(
             total = v.memory_total.map(bytes).unwrap_or_else(|| "—".into())
         )
     } else {
-        msg!("perf.gpus", count = rows.len(), usage = pct(usage(rows)))
+        msg!(
+            "performance.gpu.peak_usage",
+            count = rows.len(),
+            usage = pct(usage(rows))
+        )
     };
     Metric {
         detail,
         status: health(d),
-        series: vec![series(window, d, "GPU", palette().accent, |r| {
-            r.selected(id).filter_map(|v| v.get()).reduce(f64::max)
-        })],
+        series: vec![series(
+            window,
+            d,
+            Category::Gpu.title(),
+            palette().accent,
+            |r| r.selected(id).filter_map(|v| v.get()).reduce(f64::max),
+        )],
         unit: Unit::Percent,
     }
 }

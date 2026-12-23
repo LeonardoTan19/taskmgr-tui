@@ -19,6 +19,7 @@ use crate::{
 use super::{CommandDone, Request, SubmitError, policy::Policy};
 
 const CAPACITY: usize = 8;
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 struct Command {
@@ -77,8 +78,8 @@ impl Executor {
     ) -> CommandDone {
         let executor = Self::spawn(false, factory).unwrap();
         executor.submit(targets).unwrap();
-        let done = executor.results.recv_timeout(TIMEOUT).unwrap();
-        executor.stop();
+        let done = executor.wait_result();
+        executor.stop().unwrap();
         done
     }
 
@@ -179,7 +180,7 @@ impl Executor {
         let request = request.into();
         let timeout = match request {
             Request::Processes(_) => TIMEOUT,
-            Request::Change(_) => Duration::from_secs(10),
+            Request::Change(_) => CHANGE_TIMEOUT,
         };
         let command = Command {
             epoch,
@@ -197,15 +198,38 @@ impl Executor {
         Ok(())
     }
 
+    #[cfg(test)]
+    fn wait_result(&self) -> CommandDone {
+        let result = self.results.recv_timeout(TIMEOUT).unwrap();
+        self.outstanding.set(self.outstanding.get() - 1);
+        result
+    }
+
     pub fn try_result(&self) -> Option<CommandDone> {
         let result = self.results.try_recv().ok()?;
         self.outstanding.set(self.outstanding.get() - 1);
         Some(result)
     }
 
-    pub fn stop(self) {
+    pub fn stop(self) -> io::Result<()> {
         drop(self.dispatch);
-        join_until(self.worker, Instant::now() + TIMEOUT);
+        // Closing the policy cancels queued work. Allow the in-flight operation
+        // its full budget, then a short grace period to publish all replies.
+        let deadline = Instant::now() + CHANGE_TIMEOUT + Duration::from_millis(250);
+        for _ in 0..self.outstanding.get() {
+            self.results
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|error| match error {
+                    std::sync::mpsc::RecvTimeoutError::Timeout => {
+                        io::Error::new(io::ErrorKind::TimedOut, "command shutdown timed out")
+                    }
+                    std::sync::mpsc::RecvTimeoutError::Disconnected => {
+                        io::Error::other("command worker exited without a result")
+                    }
+                })?;
+        }
+        join_until(self.worker, deadline);
+        Ok(())
     }
 }
 
@@ -254,7 +278,7 @@ mod tests {
             Err(SubmitError::ReadOnly)
         );
         assert!(executor.try_result().is_none());
-        executor.stop();
+        executor.stop().unwrap();
     }
 
     #[test]
@@ -262,11 +286,26 @@ mod tests {
         let executor =
             Executor::spawn::<MockControl>(false, || panic!("controller fault")).unwrap();
         executor.submit(vec![target(9)]).unwrap();
-        let reply = executor.results.recv_timeout(TIMEOUT).unwrap();
+        let reply = executor.wait_result();
         assert_eq!(reply.results()[0].0, target(9));
         assert_eq!(reply.results()[0].1, Err(SourceError::Unavailable));
         assert_eq!(executor.submit(vec![target(10)]), Err(SubmitError::Closed));
-        executor.stop();
+        executor.stop().unwrap();
+    }
+
+    #[test]
+    fn stop_drains_outstanding_results_and_reports_a_missing_reply() {
+        let (begin, _started) = sync_channel(1);
+        let executor = Executor::spawn(false, move || MockControl(begin.clone())).unwrap();
+        for pid in 1..=CAPACITY {
+            executor.submit(vec![target(pid as u32)]).unwrap();
+        }
+        executor.stop().unwrap();
+
+        let executor = Executor::spawn::<MockControl>(false, || unreachable!()).unwrap();
+        // Simulate a worker exiting without its final reply.
+        executor.outstanding.set(1);
+        assert!(executor.stop().is_err());
     }
 
     #[test]
@@ -331,14 +370,7 @@ mod tests {
         executor.submit(vec![target(14)]).unwrap();
         resume.send(()).unwrap();
         let results: Vec<_> = (0..3)
-            .flat_map(|_| {
-                executor
-                    .results
-                    .recv_timeout(TIMEOUT)
-                    .unwrap()
-                    .results()
-                    .to_vec()
-            })
+            .flat_map(|_| executor.wait_result().results().to_vec())
             .collect();
         assert_eq!(
             results,
@@ -349,6 +381,6 @@ mod tests {
                 (target(14), Ok(Termination::Exited))
             ]
         );
-        executor.stop();
+        executor.stop().unwrap();
     }
 }

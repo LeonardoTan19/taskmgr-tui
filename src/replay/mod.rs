@@ -14,21 +14,15 @@ use std::{
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// JSONL v2 录制文件
     file: PathBuf,
-    /// 按首个有效样本对齐第二份录制，比较区间统计
     #[arg(long)]
     compare: Option<PathBuf>,
-    /// 区间起点（相对毫秒，含）
     #[arg(long, default_value_t = 0)]
     from_ms: u64,
-    /// 区间终点（相对毫秒，含）
     #[arg(long)]
     to_ms: Option<u64>,
-    /// 输出区间统计后退出
     #[arg(long, conflicts_with = "csv")]
     pub summary: bool,
-    /// 将区间样本导出到新 CSV 文件后退出
     #[arg(long)]
     pub csv: Option<PathBuf>,
 }
@@ -44,12 +38,12 @@ impl Recording {
         let dropped = self
             .dropped
             .map(|d| format!("dropped={d}"))
-            .unwrap_or_else(|| tr("replay.footer").into());
+            .unwrap_or_else(|| tr("replay.warnings.invalid_footer").into());
         let mut status = format!("{name}  {} ms  {dropped}", self.duration);
         for (label, count) in [
-            (tr("replay.damage"), self.damaged),
-            (tr("replay.clock"), self.rollbacks),
-            (tr("replay.gap"), self.gaps),
+            (tr("replay.warnings.corrupt_lines"), self.damaged),
+            (tr("replay.warnings.clock_rollback"), self.rollbacks),
+            (tr("replay.warnings.gap"), self.gaps),
         ] {
             if count > 0 {
                 status.push_str(&format!("  {label}={count}"))

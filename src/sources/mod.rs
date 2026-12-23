@@ -1,19 +1,33 @@
 mod change;
-pub use change::apply;
+mod interrupt;
+mod performance;
+mod process;
+mod storage;
+
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(windows, path = "windows/mod.rs")]
+mod platform;
+
 #[cfg(test)]
 mod tests;
 
+// Exercise Windows layout parsing on Linux as well.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "windows/storage.rs"]
+mod windows_storage;
+
+pub use change::apply;
+pub use interrupt::interrupt;
+pub use performance::{
+    DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
+    system_source,
+};
+pub use platform::config_path;
+pub(crate) use platform::endpoints;
+use platform::{service, session, startup};
+
 use crate::core::{Change, Entry, ProcessRow, ProcessTarget, SourceError, Termination};
 use std::time::Instant;
-
-#[cfg(target_os = "linux")]
-#[path = "linux/process.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "windows/process.rs"]
-mod native;
-#[path = "sysinfo/process.rs"]
-mod process;
 
 #[derive(Clone, Copy, Default)]
 pub enum ProcessDemand {
@@ -40,7 +54,7 @@ pub trait ProcessControl {
 }
 
 pub fn process_source() -> impl ProcessSource {
-    process::Sampler::default()
+    platform::process::Sampler::default()
 }
 
 pub fn process_control() -> impl ProcessControl {
@@ -65,7 +79,7 @@ impl ProcessControl for Control {
         if Instant::now() >= deadline {
             return Err(SourceError::Timeout);
         }
-        native::terminate(target, deadline)
+        platform::process::terminate(target, deadline)
     }
 }
 
@@ -77,37 +91,6 @@ fn remaining_ms(deadline: Instant) -> Result<u32, SourceError> {
     }
     Ok(remaining.as_millis().clamp(1, i32::MAX as u128) as u32)
 }
-
-#[path = "sysinfo/performance.rs"]
-mod performance;
-#[cfg(target_os = "linux")]
-#[path = "linux/storage.rs"]
-mod storage;
-#[cfg(any(windows, test))]
-#[path = "windows/storage.rs"]
-mod windows_storage;
-pub use performance::{
-    DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
-    system_source,
-};
-
-pub fn config_path() -> Option<std::path::PathBuf> {
-    #[cfg(target_os = "linux")]
-    let dir = std::env::home_dir()?.join(".config");
-    #[cfg(windows)]
-    let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?);
-    Some(dir.join("taskmgr-tui").join("config.toml"))
-}
-
-#[cfg_attr(windows, path = "windows/service.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/service.rs")]
-mod service;
-#[cfg_attr(windows, path = "windows/session.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/session.rs")]
-mod session;
-#[cfg_attr(windows, path = "windows/startup.rs")]
-#[cfg_attr(target_os = "linux", path = "linux/startup.rs")]
-mod startup;
 
 type Entries = Result<Vec<Entry>, SourceError>;
 pub trait ServiceSource {
@@ -162,15 +145,4 @@ fn revision(value: impl std::hash::Hash) -> u64 {
     let mut hash = DefaultHasher::new();
     value.hash(&mut hash);
     hash.finish()
-}
-
-#[cfg(windows)]
-fn win_error(error: windows::core::Error) -> SourceError {
-    use windows::Win32::Foundation::*;
-    match error.code() {
-        E_ACCESSDENIED => SourceError::Denied,
-        c if c == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => SourceError::Changed,
-        c if c == ERROR_SERVICE_REQUEST_TIMEOUT.to_hresult() => SourceError::Timeout,
-        _ => SourceError::Io,
-    }
 }

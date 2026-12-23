@@ -17,16 +17,16 @@ fn settings_preserve_monitoring_tab_and_capture_navigation() {
     let path = std::env::temp_dir().join(format!("taskmgr-overlay-{}.toml", std::process::id()));
     let action = lookup(&state, F(3)).unwrap();
     assert_eq!(state.dispatch(action, false), Effect::Settings);
-    state.pages.open_settings(Some(&path)).unwrap();
+    state.open_settings(Some(&path)).unwrap();
     for code in [Tab, Enter, Char('q'), Esc] {
         let action = lookup(&state, code).unwrap();
         assert_eq!(state.dispatch(action, false), Effect::Redraw);
-        assert!(state.pages.settings_open());
+        assert!(state.pages.settings.is_some());
         assert_eq!(state.pages.active, crate::ui::Tab::Services);
     }
     let back = lookup(&state, Esc).unwrap();
     assert_eq!(state.dispatch(back, false), Effect::Redraw);
-    assert!(!state.pages.settings_open());
+    assert!(state.pages.settings.is_none());
     assert_eq!(state.pages.active, crate::ui::Tab::Services);
     assert_eq!(lookup(&state, Tab), Some(Action::SwitchTab));
 }
@@ -34,6 +34,32 @@ fn settings_preserve_monitoring_tab_and_capture_navigation() {
 fn kill(state: &State) -> Action {
     lookup(state, crossterm::event::KeyCode::Char('x')).unwrap()
 }
+#[test]
+fn settings_write_only_after_dispatch_and_reload_only_on_success() {
+    use crossterm::event::KeyCode::*;
+    let path = std::env::temp_dir().join(format!("taskmgr-dispatch-{}.toml", std::process::id()));
+    let mut state = State::default();
+    state.open_settings(Some(&path)).unwrap();
+    for code in [Right, Right, Right, Right, Down, Enter, Right] {
+        let action = lookup(&state, code).unwrap();
+        assert_eq!(state.dispatch(action, false), Effect::Redraw);
+    }
+    let action = lookup(&state, Enter).unwrap();
+    assert!(!path.exists());
+    assert_eq!(state.dispatch(action, false), Effect::Reload);
+    assert_eq!(
+        crate::config::Settings::load(Some(&path), true).theme,
+        "amber"
+    );
+    std::fs::write(&path, "# external change").unwrap();
+    for code in [Enter, Right, Enter] {
+        let action = lookup(&state, code).unwrap();
+        assert_eq!(state.dispatch(action, false), Effect::Redraw);
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# external change");
+    std::fs::remove_file(path).unwrap();
+}
+
 fn process(instance: u64) -> ProcessRow {
     let key = ProcessKey {
         pid: 100,
@@ -284,7 +310,7 @@ fn filter_captures_global_and_destructive_shortcuts() {
 }
 
 #[test]
-fn five_tabs_cycle_both_ways_and_sessions_are_read_only() {
+fn tabs_cycle_both_ways_and_network_and_sessions_are_read_only() {
     use crossterm::event::KeyCode;
     let mut state = State::default();
     for tab in [
@@ -292,11 +318,15 @@ fn five_tabs_cycle_both_ways_and_sessions_are_read_only() {
         Tab::Services,
         Tab::Startup,
         Tab::Sessions,
+        Tab::Network,
         Tab::Processes,
     ] {
         press(&mut state, KeyCode::Tab);
         assert_eq!(state.pages.active, tab);
     }
+    press(&mut state, KeyCode::BackTab);
+    assert_eq!(state.pages.active, Tab::Network);
+    assert!(lookup(&state, KeyCode::Char(' ')).is_none());
     press(&mut state, KeyCode::BackTab);
     assert_eq!(state.pages.active, Tab::Sessions);
     assert!(lookup(&state, KeyCode::Char(' ')).is_none());
@@ -374,6 +404,7 @@ fn listing_actions_require_ready_data_and_visible_frozen_target() {
 
 #[test]
 fn shared_tabs_and_filters_keep_the_visible_target() {
+    crate::i18n::select("zh-CN");
     use crate::core::Entry;
     use crossterm::event::KeyCode::{Char, Enter, Esc};
     let mut state = State::default();
@@ -503,6 +534,7 @@ fn disabled_confirmation_still_validates_targets_and_readonly() {
 
 #[test]
 fn remapped_keys_drive_hints_header_filter_and_modal() {
+    crate::i18n::select("zh-CN");
     use crate::config::keys::Keys;
     use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
     let config = r#"

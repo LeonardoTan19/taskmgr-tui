@@ -1,4 +1,5 @@
-use super::{Entries, Entry, win_error};
+use super::win_error;
+use crate::sources::{Entries, Entry};
 use windows::{Win32::System::RemoteDesktop::*, core::PWSTR};
 
 struct Buffer(*mut std::ffi::c_void);

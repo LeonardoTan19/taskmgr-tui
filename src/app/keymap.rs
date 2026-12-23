@@ -11,7 +11,7 @@ pub enum Action {
     Record { process: bool },
     Language,
     Settings,
-    SettingsKey(KeyEvent),
+    SettingsKey(KeyEvent, Option<Binding>),
     SettingsClick(crate::ui::Control),
     Click(PageAction),
     Reload,
@@ -31,8 +31,9 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
     if chord.emergency() {
         return Some(Action::Quit);
     }
-    if pages.settings_open() {
-        return Some(Action::SettingsKey(key));
+    if let Some(page) = &pages.settings {
+        let binding = page.focus().and_then(|focus| keys::resolve(chord, focus));
+        return Some(Action::SettingsKey(key, binding));
     }
     if pages.editing() {
         if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
@@ -62,9 +63,8 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         }
         return (binding == Some(Binding::Reload)).then_some(Action::Reload);
     }
-    use Binding::*;
     let binding = binding?;
-    if !press && !matches!(binding, Up | Down | PageUp | PageDown | Home | End) {
+    if !press && !binding.repeatable() {
         return None;
     }
     action_for(binding, pages)
@@ -79,7 +79,7 @@ pub fn click(control: crate::ui::Control, confirming: bool, pages: &Pages) -> Op
             _ => None,
         };
     }
-    if pages.settings_open() {
+    if pages.settings.is_some() {
         return Some(Action::SettingsClick(control));
     }
     if pages.editing() {
@@ -126,6 +126,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),
         Kill => Action::Navigate(Processes(ProcessAction::Kill)),
         KillTree => Action::Navigate(Processes(ProcessAction::KillTree)),
+        ShowOwner | ShowNetwork => Action::Navigate(PageAction::Related),
         Detail => Action::Navigate(Processes(ProcessAction::Detail)),
         Fold => Action::Navigate(Processes(ProcessAction::Fold)),
         FoldAll => Action::Navigate(Processes(ProcessAction::FoldAll)),

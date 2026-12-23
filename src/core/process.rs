@@ -1,3 +1,6 @@
+use crate::query::field::{Accessor, Field, Searchable, Unit, Value};
+use std::cmp::Ordering;
+
 /// Used for presentation only. Two successive instances may share a start second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProcessKey {
@@ -60,4 +63,55 @@ pub struct Application {
     pub owner_sid: String,
     pub id: Option<String>,
     pub window: bool,
+}
+
+// Generate typed keys and searchable fields from the same declaration.
+macro_rules! process_fields {
+    ($($(#[$attr:meta])* $key:ident => $id:literal, $get:expr;)+
+        @named $($named:ident => $name:literal, $extra:expr;)* ) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+        pub enum ProcessField { $($(#[$attr])* $key,)+ $($named,)* }
+
+        impl ProcessField {
+            const fn field(self) -> Field<ProcessRow> {
+                match self {
+                    $(Self::$key => ($id, $get),)+
+                    $(Self::$named => ($name, $extra),)*
+                }
+            }
+            pub fn id(self) -> &'static str { self.field().0 }
+            fn accessor(self) -> Accessor<ProcessRow> { self.field().1 }
+        }
+        impl Searchable for ProcessRow {
+            const FIELDS: &'static [Field<Self>] = &[$(ProcessField::$key.field(),)+];
+            const NAMED_ONLY: &'static [Field<Self>] = &[$(ProcessField::$named.field(),)*];
+        }
+    };
+}
+
+process_fields! {
+    #[default] Pid => "pid", Accessor::Identifier(|r| Some(r.key.pid));
+    Name => "name", Accessor::Text(|r| Some(r.name.as_str().into()));
+    Cpu => "cpu", Accessor::Percent(|r| r.cpu_percent);
+    Memory => "memory", Accessor::Bytes(|r| Some(r.memory_bytes));
+    User => "user", Accessor::Text(|r| r.user.as_deref().map(Into::into));
+    @named
+    ParentPid => "ppid", Accessor::Identifier(|r| r.parent);
+}
+
+impl ProcessField {
+    pub fn unit(self) -> Unit {
+        self.accessor().unit()
+    }
+    pub fn value(self, row: &ProcessRow) -> Option<Value<'_>> {
+        self.accessor().value(row)
+    }
+    pub fn descending(self, reversed: bool) -> bool {
+        matches!(self.unit(), Unit::Percent | Unit::Bytes) ^ reversed
+    }
+    pub fn compare(self, a: &ProcessRow, b: &ProcessRow, reversed: bool) -> Ordering {
+        self.accessor()
+            .compare(a, b, self.descending(reversed))
+            .then_with(|| a.key.pid.cmp(&b.key.pid))
+    }
 }

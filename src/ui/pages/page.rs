@@ -9,6 +9,7 @@ use crate::{
 pub enum PageAction {
     Filter(FilterAction),
     Toggle,
+    Related,
     Up,
     Down,
     PageUp,
@@ -28,11 +29,11 @@ pub enum PageIntent {
 impl PageIntent {
     pub(super) fn change(state: SampleState, target: Option<&Change>) -> Self {
         if state != SampleState::Ready {
-            return Self::Notice(crate::i18n::tr("listing.wait"));
+            return Self::Notice(crate::i18n::tr("table.wait_for_refresh"));
         }
         match target {
             Some(change) => Self::Change(change.clone()),
-            None => Self::Notice(crate::i18n::tr("listing.locked")),
+            None => Self::Notice(crate::i18n::tr("table.cannot_toggle")),
         }
     }
 }

@@ -1,4 +1,4 @@
-use super::tree::{Sort, View, Visible};
+use super::tree::{COLUMNS, View, Visible};
 use crate::config::ProcessMode;
 use crate::core::process_tree::ProcessTree;
 use std::cell::OnceCell;
@@ -41,6 +41,7 @@ pub struct ProcessPage {
     pub(super) last_column: usize,
     pub(super) visible: Vec<Visible>,
     pub(super) detail: bool,
+    pub(super) returning: bool,
     tree: OnceCell<ProcessTree>,
     rows: Option<Weak<Vec<ProcessRow>>>,
     selection: Option<Selection>,
@@ -69,6 +70,15 @@ impl Visible {
 }
 
 impl ProcessPage {
+    pub(in crate::ui::pages) fn for_owner(pid: u32) -> Self {
+        let mut page = Self {
+            returning: true,
+            ..Self::default()
+        };
+        page.view.filter.set(format!("pid={pid}"));
+        page
+    }
+
     pub fn applications(&self) -> bool {
         self.view.mode == ProcessMode::Apps
     }
@@ -86,19 +96,18 @@ impl ProcessPage {
 
     pub fn on_snapshot(&mut self, snapshot: &Snapshot) {
         let Some(rows) = &snapshot.processes.data else {
-            let mode = self.view.mode;
-            *self = Self {
-                shortcuts: std::mem::take(&mut self.shortcuts),
-                ..Self::default()
-            };
-            self.view.mode = mode;
+            // A tab switch can briefly leave the frame without data. Keep the
+            // selection identity, but never use indices from the old frame.
+            self.rows = None;
+            self.visible.clear();
+            self.tree.take();
             return;
         };
         let weak = Arc::downgrade(rows);
         if self.rows.as_ref().is_some_and(|old| weak.ptr_eq(old)) {
             return;
         }
-        let initial = self.rows.replace(weak).is_none();
+        let initial = self.rows.replace(weak).is_none() && self.selection.is_none();
         self.tree.take();
         let mut retained = std::collections::HashSet::new();
         for row in rows.iter() {
@@ -112,6 +121,13 @@ impl ProcessPage {
             self.view.folded_apps.retain(|id| live.contains(id));
         }
         self.rebuild(rows, initial);
+        if initial && self.returning {
+            self.selection = None;
+            if let Some(index) = self.visible.iter().position(|v| !rows[v.index].exited) {
+                self.select(index, rows);
+            }
+            self.detail = self.selection.is_some();
+        }
     }
 
     fn rebuild(&mut self, rows: &[ProcessRow], select_first: bool) {
@@ -197,7 +213,7 @@ impl ProcessPage {
     }
 
     fn sort_by(&mut self, column: usize, rows: &[ProcessRow]) {
-        let sort = Sort::COLUMNS[column];
+        let sort = COLUMNS[column].field;
         self.view.reversed = self.view.sort == sort && !self.view.reversed;
         self.view.sort = sort;
         self.rebuild(rows, false);
@@ -241,9 +257,9 @@ impl ProcessPage {
             self.header = Some(if action == PageAction::Up {
                 0
             } else {
-                Sort::COLUMNS
+                COLUMNS
                     .iter()
-                    .position(|&s| s == self.view.sort)
+                    .position(|c| c.field == self.view.sort)
                     .unwrap_or(0)
                     .min(self.last_column)
             });
@@ -264,7 +280,7 @@ impl ProcessPage {
                 Header | Sort | Left | Right => return,
                 Descendants => self.view.descendants = !self.view.descendants,
                 Fold | FoldAll if self.applications() => {
-                    if !self.view.filter.query.is_empty() {
+                    if !self.view.filter.is_empty() {
                         return;
                     }
                     let folded = &mut self.view.folded_apps;
@@ -291,7 +307,7 @@ impl ProcessPage {
                         return;
                     };
                     if self.view.mode != ProcessMode::Tree
-                        || !self.view.filter.query.is_empty()
+                        || !self.view.filter.is_empty()
                         || self.tree.get_or_init(|| ProcessTree::new(&rows)).children
                             [self.visible[self.cursor].index]
                             .is_empty()
@@ -303,7 +319,7 @@ impl ProcessPage {
                     }
                 }
                 FoldAll => {
-                    if self.view.mode != ProcessMode::Tree || !self.view.filter.query.is_empty() {
+                    if self.view.mode != ProcessMode::Tree || !self.view.filter.is_empty() {
                         return;
                     }
                     if self.view.collapsed.is_empty() {
@@ -322,7 +338,7 @@ impl ProcessPage {
                     return;
                 }
                 Clear => {
-                    self.view.filter.query.clear();
+                    self.view.filter.update(crate::ui::FilterAction::Clear);
                     self.detail = false;
                 }
                 Kill | KillTree => return,
@@ -352,6 +368,9 @@ impl ProcessPage {
 
     pub(super) fn viewport(&mut self, len: usize, height: usize) -> (usize, Option<usize>) {
         self.height = height;
+        if len == 0 {
+            return (0, None);
+        }
         if self.header.is_some() {
             self.offset = 0;
             return (0, None);

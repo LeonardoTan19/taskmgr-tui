@@ -1,6 +1,7 @@
 use crate::common::{bytes, clean_name, local_time};
 use crate::config::keys::Binding as B;
 use crate::i18n::tr;
+use crate::query::field::{Unit, Value};
 use crate::ui::{
     Tab, layout,
     widgets::{chrome, status_bar},
@@ -10,7 +11,6 @@ use crate::ui::theme::palette;
 use ratatui::{
     Frame,
     layout::{
-        Constraint,
         Constraint::{Fill, Length},
         Flex, Layout, Rect,
     },
@@ -19,7 +19,10 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Row, Table, TableState},
 };
 
-use super::{ProcessPage, tree::Sort};
+use super::{
+    ProcessPage,
+    tree::{COLUMNS, Sort},
+};
 use crate::config::ProcessMode;
 use crate::{collect::SampleState, core::ProcessRow, ui::PageCtx};
 
@@ -30,7 +33,7 @@ impl ProcessPage {
         self.confirm_visible = false;
         let area = frame.area();
         if !layout::fits(area, Tab::Processes) {
-            frame.render_widget(tr("dialog.small"), area);
+            frame.render_widget(tr("app.terminal_too_small"), area);
             return;
         }
         let detail_height = if self.detail && area.height >= 8 {
@@ -48,12 +51,7 @@ impl ProcessPage {
             .map_or(&[][..], Vec::as_slice);
         let table = crate::ui::widgets::scroll::ScrollArea::table(outer, self.visible.len());
         self.table = table;
-        self.last_column = match table.width {
-            0..32 => 1,
-            32..46 => 2,
-            46..64 => 3,
-            _ => 4,
-        };
+        self.last_column = COLUMNS.partition_point(|c| c.min_width <= table.width) - 1;
         self.header = self.header.map(|i| i.min(self.last_column));
         let (start, selected) = self.viewport(self.visible.len(), usize::from(table.height - 1));
         let position = selected.map_or(0, |index| start + index + 1);
@@ -65,9 +63,9 @@ impl ProcessPage {
             format!(
                 "  {}{position}/{}  {}",
                 if self.applications() {
-                    tr("process.apps")
+                    tr("processes.apps")
                 } else if self.view.mode == ProcessMode::Tree {
-                    tr("process.tree")
+                    tr("processes.tree")
                 } else {
                     ""
                 },
@@ -104,17 +102,17 @@ impl ProcessPage {
                 Line::from(format!(
                     " PID {}  {} {}  {}",
                     r.key.pid,
-                    tr("column.user"),
+                    tr("table.columns.user"),
                     clean_name(r.user.as_deref().unwrap_or("—")),
                     clean_name(&r.name)
                 )),
                 Line::from(msg!(
-                    "process.started",
+                    "processes.started",
                     parent = r.parent.map_or_else(|| "—".into(), |p| p.to_string()),
                     start = local_time(r.key.start_time).unwrap_or_else(|| "—".into())
                 )),
                 Line::from(msg!(
-                    "process.detail",
+                    "processes.detail",
                     bytes = r.memory_bytes,
                     cpu = r
                         .cpu_percent
@@ -123,17 +121,17 @@ impl ProcessPage {
             ];
             if ctx.readonly || r.target().is_none() {
                 lines[2].push_span(
-                    Span::from(format!("  {}", tr("process.view"))).fg(palette().secondary),
+                    Span::from(format!("  {}", tr("processes.view_only"))).fg(palette().secondary),
                 );
             }
             frame.render_widget(Paragraph::new(lines).fg(palette().accent), detail);
         }
         if self.visible.is_empty() {
             let text = match ctx.snapshot.processes.state {
-                SampleState::Pending => tr("process.loading"),
-                SampleState::Ready if !rows.is_empty() => tr("process.no_match"),
-                SampleState::Ready => tr("process.empty"),
-                _ => tr("process.no_data"),
+                SampleState::Pending => tr("processes.loading"),
+                SampleState::Ready if !rows.is_empty() => tr("processes.no_match"),
+                SampleState::Ready => tr("processes.empty"),
+                _ => tr("processes.no_data"),
             };
             let center = Rect::new(table.x, table.y + table.height / 2, table.width, 1);
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
@@ -148,49 +146,58 @@ impl ProcessPage {
                 return text;
             }
             if let Some(index) = self.header {
-                let column = Sort::COLUMNS[index];
+                let column = COLUMNS[index].field;
                 let reversed = self.view.sort == column && !self.view.reversed;
                 let order = if column.descending(reversed) {
-                    "sort.descending"
+                    "table.sort.descending"
                 } else {
-                    "sort.ascending"
+                    "table.sort.ascending"
                 };
                 return msg!(
-                    "process.sort_hint",
-                    column = column.name(),
+                    "processes.sort_hint",
+                    column = (COLUMNS[index].label)(),
                     order = tr(order)
                 );
             }
-            if !self.view.filter.query.is_empty() {
+            if !self.view.filter.is_empty() {
                 if self.view.mode != ProcessMode::Tree {
-                    return status_bar::filter(&self.view.filter.query, self.visible.is_empty());
+                    return status_bar::filter(
+                        self.view.filter.text(),
+                        self.visible.is_empty(),
+                        self.returning,
+                    );
                 }
                 return msg!(
-                    "filter.descendants",
+                    "processes.filter.descendants",
                     clear = B::Clear.label(),
+                    action = tr(if self.returning {
+                        "actions.back"
+                    } else {
+                        "actions.clear"
+                    }),
                     key = B::Descendants.label(),
                     state = if self.view.descendants {
-                        tr("process.on")
+                        tr("processes.filter.descendants_on")
                     } else {
-                        tr("process.off")
+                        tr("processes.filter.descendants_off")
                     },
-                    filter = self.view.filter.query
+                    filter = self.view.filter.text()
                 );
             }
             if rows.is_empty() {
-                return tr("process.empty").into();
+                return tr("processes.empty").into();
             }
             if self.on_group() {
-                return tr("process.sum").into();
+                return tr("processes.group_memory_hint").into();
             }
             self.selected(ctx.snapshot).map_or_else(
-                || msg!("process.select", keys = B::Up.pair(B::Down)),
+                || msg!("processes.reselect_hint", keys = B::Up.hint_label()),
                 process_status,
             )
         });
         if let Some(crate::ui::Dialog::Process(target, count)) = ctx.confirm {
             if count.is_some() && area.width < 36 {
-                frame.render_widget(tr("dialog.resize"), keys);
+                frame.render_widget(tr("confirmation.resize_or_cancel"), keys);
                 return;
             }
             confirm(frame, target, ctx.termination, count, &mut self.shortcuts);
@@ -202,10 +209,10 @@ impl ProcessPage {
                 frame,
                 keys,
                 &[
-                    (B::Sort, tr("key.sort")),
-                    (B::ColumnLeft, tr("key.column")),
-                    (B::Down, tr("key.first")),
-                    (B::Clear, tr("key.back")),
+                    (B::Sort, tr("processes.actions.sort")),
+                    (B::ColumnLeft, tr("processes.actions.column")),
+                    (B::Down, tr("processes.actions.first_row")),
+                    (B::Clear, tr("actions.back")),
                 ],
                 false,
             );
@@ -214,20 +221,21 @@ impl ProcessPage {
                 frame,
                 keys,
                 &[
-                    (B::Filter, tr("key.filter")),
+                    (B::Filter, tr("actions.filter")),
                     (
                         B::Clear,
-                        if self.view.filter.query.is_empty() {
+                        if self.returning {
+                            tr("actions.back")
+                        } else if self.view.filter.is_empty() {
                             ""
                         } else {
-                            tr("key.clear")
+                            tr("actions.clear")
                         },
                     ),
                     (
                         B::Descendants,
-                        if !self.view.filter.query.is_empty() && self.view.mode == ProcessMode::Tree
-                        {
-                            tr("key.descendants")
+                        if !self.view.filter.is_empty() && self.view.mode == ProcessMode::Tree {
+                            tr("processes.actions.descendants")
                         } else {
                             ""
                         },
@@ -235,19 +243,19 @@ impl ProcessPage {
                     (
                         B::Tree,
                         tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
-                            "key.apps"
+                            "processes.actions.apps"
                         } else if self.view.mode != ProcessMode::List {
-                            "key.list"
+                            "processes.actions.list"
                         } else {
-                            "key.tree"
+                            "processes.actions.tree"
                         }),
                     ),
                     (
                         B::Fold,
                         if (self.view.mode == ProcessMode::Tree || self.on_group())
-                            && self.view.filter.query.is_empty()
+                            && self.view.filter.is_empty()
                         {
-                            tr("key.toggle")
+                            tr("actions.toggle")
                         } else {
                             ""
                         },
@@ -257,16 +265,24 @@ impl ProcessPage {
                         if self.on_group() {
                             ""
                         } else {
-                            tr("key.record_process")
+                            tr("processes.actions.record_process")
                         },
                     ),
-                    (B::Header, tr("key.header")),
+                    (B::Header, tr("processes.actions.header")),
                     (
                         B::Detail,
                         if self.on_group() {
                             ""
                         } else {
-                            tr("key.detail")
+                            tr("actions.detail")
+                        },
+                    ),
+                    (
+                        B::ShowNetwork,
+                        if self.on_group() {
+                            ""
+                        } else {
+                            tr("processes.actions.network")
                         },
                     ),
                     (
@@ -274,7 +290,7 @@ impl ProcessPage {
                         if ctx.readonly || self.on_group() {
                             ""
                         } else {
-                            tr("key.kill")
+                            tr("processes.actions.kill")
                         },
                     ),
                     (
@@ -282,7 +298,7 @@ impl ProcessPage {
                         if ctx.readonly || self.on_group() {
                             ""
                         } else {
-                            tr("key.family")
+                            tr("processes.actions.kill_tree")
                         },
                     ),
                 ],
@@ -294,7 +310,7 @@ impl ProcessPage {
 
 fn process_status(row: &ProcessRow) -> String {
     msg!(
-        "process.status",
+        "processes.status",
         name = clean_name(&row.name),
         pid = row.key.pid,
         cpu = row
@@ -304,8 +320,6 @@ fn process_status(row: &ProcessRow) -> String {
     )
 }
 
-const WIDTHS: [Constraint; 5] = [Fill(1), Length(10), Length(7), Length(11), Length(16)];
-
 pub(super) fn indent(table: Rect, depth: usize) -> usize {
     (depth * 2).min(usize::from(table.width.saturating_sub(40)).max(6) / 2)
 }
@@ -313,7 +327,7 @@ pub(super) fn indent(table: Rect, depth: usize) -> usize {
 pub(super) fn column_at(table: Rect, last: usize, x: u16) -> Option<usize> {
     // Account for the two cells reserved for the selection symbol.
     let [_, columns] = Layout::horizontal([Length(2), Fill(1)]).areas(table);
-    Layout::horizontal(&WIDTHS[..=last])
+    Layout::horizontal(COLUMNS[..=last].iter().map(|c| c.width))
         .flex(Flex::Start)
         .spacing(1)
         .split(columns)
@@ -328,16 +342,16 @@ fn draw_table<'a>(
     selected: Option<usize>,
     page: &ProcessPage,
 ) {
-    let labels = Sort::COLUMNS[..=page.last_column]
+    let labels = COLUMNS[..=page.last_column]
         .iter()
         .enumerate()
-        .map(|(i, &column)| {
-            let text = if column == page.view.sort {
+        .map(|(i, column)| {
+            let text = if column.field == page.view.sort {
                 page.view.sort_label()
             } else {
-                column.name().to_string()
+                (column.label)().to_string()
             };
-            let line = if matches!(column, Sort::Name | Sort::User) {
+            let line = if column.field.unit() == Unit::Text {
                 Line::from(text)
             } else {
                 Line::from(text).right_aligned()
@@ -350,33 +364,32 @@ fn draw_table<'a>(
             }
         });
     let body = rows.map(|(row, group, mut name)| {
-        let pid = if let Some(g) = group {
+        if let Some(g) = group {
             name.push_str(&format!(" ({})", g.count));
-            String::new()
-        } else {
-            row.key.pid.to_string()
-        };
-        let mut cells = vec![Line::from(name), Line::from(pid).right_aligned()];
-        if page.last_column >= 2 {
-            let cpu = row
-                .cpu_percent
-                .map_or_else(|| "—".into(), |cpu| format!("{cpu:.1}%"));
-            let cpu = if group.is_some_and(|g| g.partial) {
-                format!("~{cpu}")
+        }
+        let mut cells = vec![Line::from(name)];
+        for column in &COLUMNS[1..=page.last_column] {
+            let value = column.field.value(row).map(|value| match value {
+                Value::Text(s) => clean_name(&s).into_owned(),
+                Value::Identifier(_) if group.is_some() => String::new(),
+                Value::Identifier(id) => id.to_string(),
+                Value::Percent(v) => format!("{v:.1}%"),
+                Value::Bytes(v) => bytes(v),
+            });
+            let mut text = value.unwrap_or_else(|| "—".into());
+            if column.field == Sort::Cpu && group.is_some_and(|g| g.partial) {
+                text.insert(0, '~');
+            }
+            let line = Line::from(text);
+            cells.push(if column.field.unit() == Unit::Text {
+                line
             } else {
-                cpu
-            };
-            cells.push(Line::from(cpu).right_aligned());
-        }
-        if page.last_column >= 3 {
-            cells.push(Line::from(bytes(row.memory_bytes)).right_aligned());
-        }
-        if page.last_column >= 4 {
-            cells.push(Line::from(clean_name(row.user.as_deref().unwrap_or("—"))));
+                line.right_aligned()
+            });
         }
         Row::new(cells)
     });
-    let table = Table::new(body, &WIDTHS[..=page.last_column])
+    let table = Table::new(body, COLUMNS[..=page.last_column].iter().map(|c| c.width))
         .header(Row::new(labels).fg(MUTED).bg(Color::Indexed(238)).bold())
         .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
         .highlight_symbol("› ")
@@ -413,18 +426,22 @@ fn confirm(
     frame.render_widget(panel, area);
     let lines = vec![
         Line::from(if count.is_some() {
-            msg!("dialog.tree", termination = termination)
+            msg!("processes.confirmation.tree", termination = termination)
         } else {
-            msg!("dialog.process", termination = termination)
+            msg!("processes.confirmation.process", termination = termination)
         })
         .yellow()
         .bold(),
         Line::from(clean_name(&target.name)).bold(),
         Line::from(match count {
-            Some(n) => msg!("dialog.root", pid = target.key.pid, n = n),
+            Some(n) => msg!(
+                "processes.confirmation.tree_summary",
+                pid = target.key.pid,
+                n = n
+            ),
             None => format!("PID {}", target.key.pid),
         }),
-        Line::from(tr("dialog.loss")).fg(MUTED),
+        Line::from(tr("processes.confirmation.unsaved_warning")).fg(MUTED),
     ];
     frame.render_widget(Paragraph::new(lines).centered(), inner);
     shortcuts.confirmation(frame, Rect::new(inner.x, inner.y + 4, inner.width, 1));

@@ -100,6 +100,7 @@ fn tracks_instances_across_reorders_but_clears_on_pid_reuse() {
 
 #[test]
 fn scrolls_by_the_visible_height_and_fits_after_resize() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let data = snapshot((11..50).map(|pid| row(pid, 1)).collect());
     draw(&mut page, &data, 80, 10, None);
@@ -115,6 +116,7 @@ fn scrolls_by_the_visible_height_and_fits_after_resize() {
 
 #[test]
 fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let data = snapshot(vec![row(2, 3)]);
     let mut target = row(u32::MAX, 2);
@@ -130,6 +132,7 @@ fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
 
 #[test]
 fn stale_data_keeps_metrics_and_error() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let mut data = snapshot(vec![row(100, 2)]);
     data.processes.state = SampleState::Failed(SourceError::Denied);
@@ -141,6 +144,7 @@ fn stale_data_keeps_metrics_and_error() {
 
 #[test]
 fn status_bar_summarizes_the_selected_process() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let mut selected = row(2, 1);
     selected.cpu_percent = Some(12.5);
@@ -236,6 +240,7 @@ fn fold_all_toggles_every_branch_in_tree_view() {
 
 #[test]
 fn header_focus_sort_direction_and_visible_columns() {
+    crate::i18n::select("zh-CN");
     use super::ProcessAction::{Right, Sort};
     let mut a = row(2, 1);
     a.cpu_percent = Some(10.);
@@ -288,6 +293,7 @@ fn header_focus_sort_direction_and_visible_columns() {
 
 #[test]
 fn user_column_sorts_filters_and_survives_in_narrow_details() {
+    crate::i18n::select("zh-CN");
     use super::super::page::FilterAction;
     use super::ProcessAction::*;
     let mut a = row(2, 1);
@@ -350,7 +356,7 @@ fn filters_case_insensitive_names_and_partial_pids() {
     let mut view = super::tree::View::default();
     let tree = std::cell::OnceCell::new();
     for (query, index) in [("kWorK", 0), ("程-éD", 1), ("234", 0)] {
-        view.filter.query = query.into();
+        view.filter.set(query.into());
         let visible = view.flatten(&rows, &tree);
         assert_eq!(visible.len(), 1, "{query}");
         assert_eq!(visible[0].index, index, "{query}");
@@ -562,4 +568,138 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     assert!(!pages.mouse(mouse(Down(Left), 12, 2)));
     assert!(!pages.mouse(mouse(Down(Left), 14, 0)));
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 11);
+}
+
+#[test]
+fn network_round_trips_restore_both_pages_after_refresh() {
+    use crate::core::{EndpointRow, Owner, Protocol};
+    use crate::ui::{FilterAction, Pages, ProcessAction, Tab};
+
+    let endpoint = |port, pid: Option<u32>| EndpointRow {
+        protocol: Protocol::Tcp,
+        local: ([127, 0, 0, 1], port).into(),
+        remote: None,
+        tcp_state: Some("LISTEN"),
+        owner: pid.map(|pid| Owner { pid, name: None }),
+    };
+    let mut data = snapshot(vec![row(7, 1), row(70, 2), row(8, 3)]);
+    data.endpoints.state = SampleState::Ready;
+    data.endpoints.data = Some(
+        vec![
+            endpoint(80, Some(70)),
+            endpoint(81, Some(7)),
+            endpoint(82, None),
+        ]
+        .into(),
+    );
+    let ctx = PageCtx {
+        snapshot: &data,
+        readonly: true,
+        confirm: None,
+        termination: "",
+        message: None,
+    };
+    let mut pages = Pages::default();
+    let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
+    let mut show = |pages: &mut Pages, ctx: &PageCtx<'_>| {
+        term.draw(|frame| pages.draw(frame, ctx)).unwrap();
+    };
+    let filter = |pages: &mut Pages, text: &str| {
+        for edit in std::iter::once(FilterAction::Begin)
+            .chain(text.chars().map(FilterAction::Input))
+            .chain([FilterAction::Apply])
+        {
+            pages.handle(PageAction::Filter(edit), &ctx);
+        }
+    };
+    show(&mut pages, &ctx);
+    filter(&mut pages, "进程");
+    pages.handle(PageAction::Down, &ctx);
+    pages.handle(PageAction::Processes(ProcessAction::Detail), &ctx);
+    assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 8);
+    pages.switch_to(Tab::Network);
+    show(&mut pages, &ctx);
+    filter(&mut pages, "LISTEN");
+    pages.handle(PageAction::End, &ctx);
+    assert!(matches!(
+        pages.handle(PageAction::Related, &ctx),
+        Some(crate::ui::PageIntent::Notice(_))
+    ));
+    assert_eq!(pages.active, Tab::Network);
+    pages.handle(PageAction::Up, &ctx);
+    pages.handle(PageAction::Related, &ctx);
+    assert_eq!(pages.active, Tab::Processes);
+    show(
+        &mut pages,
+        &PageCtx {
+            snapshot: &Snapshot::default(),
+            confirm: None,
+            ..ctx
+        },
+    );
+    show(&mut pages, &ctx);
+    assert!(pages.processes.detail);
+    assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 7);
+    assert_eq!(pages.processes.visible.len(), 1);
+
+    let mut refreshed = snapshot(vec![row(8, 3), row(70, 2)]);
+    refreshed.endpoints.state = SampleState::Ready;
+    refreshed.endpoints.data = Some(
+        vec![
+            endpoint(81, Some(7)),
+            endpoint(80, Some(70)),
+            endpoint(83, Some(8)),
+            endpoint(84, Some(8)),
+        ]
+        .into(),
+    );
+    let next = PageCtx {
+        snapshot: &refreshed,
+        confirm: None,
+        ..ctx
+    };
+    pages.handle(PageAction::Processes(ProcessAction::Clear), &ctx);
+    let pending = PageCtx {
+        snapshot: &Snapshot::default(),
+        confirm: None,
+        ..ctx
+    };
+    show(&mut pages, &pending);
+    show(&mut pages, &next);
+    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.network.list.filter.text(), "LISTEN");
+    assert_eq!(
+        pages
+            .network
+            .list
+            .selected(&refreshed.endpoints)
+            .unwrap()
+            .local
+            .port(),
+        81
+    );
+    pages.switch_to(Tab::Processes);
+    show(&mut pages, &next);
+    pages.handle(PageAction::Related, &next);
+    show(&mut pages, &next);
+    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.network.list.filter.text(), "pid=8");
+    assert_eq!(
+        pages
+            .network
+            .list
+            .selected(&refreshed.endpoints)
+            .unwrap()
+            .local
+            .port(),
+        83
+    );
+    pages.handle(PageAction::Filter(FilterAction::Clear), &next);
+    show(&mut pages, &pending);
+    show(&mut pages, &next);
+    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.processes.view.filter.text(), "进程");
+    assert_eq!(pages.processes.selected(&refreshed).unwrap().key.pid, 8);
+    assert!(pages.processes.detail);
+    assert_eq!(pages.network.list.filter.text(), "LISTEN");
 }

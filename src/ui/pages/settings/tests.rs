@@ -2,8 +2,54 @@ use super::*;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 
+enum ResultState {
+    Stay,
+    Close,
+    Saved,
+}
+
+impl SettingsPage {
+    fn handle(&mut self, key: KeyEvent) -> ResultState {
+        use crate::config::keys::{self, Chord};
+        let binding = self
+            .focus()
+            .and_then(|focus| keys::resolve(Chord::event(key), focus));
+        let intent = self.input(key, binding);
+        self.finish(intent)
+    }
+
+    fn click(&mut self, control: crate::ui::Control) -> ResultState {
+        let intent = self.control(control);
+        self.finish(intent)
+    }
+
+    fn finish(&mut self, intent: Outcome) -> ResultState {
+        if matches!(intent, Outcome::Close) {
+            ResultState::Close
+        } else if crate::app::save_setting(self, intent) {
+            ResultState::Saved
+        } else {
+            ResultState::Stay
+        }
+    }
+}
+
+#[test]
+fn save_intent_leaves_the_file_and_draft_untouched() {
+    use KeyCode::*;
+    let path = std::env::temp_dir().join(format!("taskmgr-intent-{}.toml", std::process::id()));
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    for code in [Right, Right, Right, Right, Down, Enter, Right] {
+        page.handle(code.into());
+    }
+    assert!(matches!(page.input(Enter.into(), None), Outcome::Save(..)));
+    assert!(page.draft.is_some());
+    assert!(!path.exists());
+}
+
 #[test]
 fn cancel_save_and_scroll() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     let dir = std::env::temp_dir().join(format!("taskmgr-page-{}", std::process::id()));
     let path = dir.join("config.toml");
@@ -16,7 +62,7 @@ fn cancel_save_and_scroll() {
     for code in [Enter, Right] {
         page.handle(key(code));
     }
-    assert!(matches!(page.handle(key(Enter)), Outcome::Saved));
+    assert!(matches!(page.handle(key(Enter)), ResultState::Saved));
     assert_eq!(
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"
@@ -35,13 +81,14 @@ fn cancel_save_and_scroll() {
             );
         }
     }
-    assert!(matches!(page.handle(key(Esc)), Outcome::Close));
+    assert!(matches!(page.handle(key(Esc)), ResultState::Close));
     std::fs::remove_file(path).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
 fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     use crossterm::event::KeyEventKind;
     let path = std::env::temp_dir().join(format!("taskmgr-capture-{}.toml", std::process::id()));
@@ -55,14 +102,14 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
     ));
     for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
         let event = KeyEvent::new_with_kind(F(10), KeyModifiers::NONE, kind);
-        assert!(matches!(page.handle(event), Outcome::Stay));
+        assert!(matches!(page.handle(event), ResultState::Stay));
     }
     for (code, path_name) in [
         (Char('q'), "全局 › 退出"),
         (Char('k'), "列表 › 上移"),
         (Delete, "进程 › 结束进程"),
     ] {
-        assert!(matches!(page.handle(code.into()), Outcome::Stay));
+        assert!(matches!(page.handle(code.into()), ResultState::Stay));
         assert!(page.error.as_deref().unwrap().contains(path_name));
         assert!(matches!(
             page.draft,
@@ -71,7 +118,7 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
         assert!(!path.exists());
     }
     let combo = KeyEvent::new(Left, KeyModifiers::ALT);
-    assert!(matches!(page.handle(combo), Outcome::Saved));
+    assert!(matches!(page.handle(combo), ResultState::Saved));
     assert!(page.draft.is_none() && page.error.is_none());
     let saved = std::fs::read_to_string(&path)
         .unwrap()
@@ -85,6 +132,7 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
 
 #[test]
 fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     let path =
         std::env::temp_dir().join(format!("taskmgr-capture-local-{}.toml", std::process::id()));
@@ -122,7 +170,7 @@ fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
         .position(|&(g, _)| page.editor.groups[g].name == "keybindings.startup")
         .unwrap();
     page.handle(Enter.into());
-    assert!(matches!(page.handle(Char('t').into()), Outcome::Saved));
+    assert!(matches!(page.handle(Char('t').into()), ResultState::Saved));
     let saved = std::fs::read_to_string(&path)
         .unwrap()
         .parse::<toml::Table>()
@@ -136,26 +184,27 @@ fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
 
 #[test]
 fn insert_appends_and_delete_removes_only_the_current_override() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     let path = std::env::temp_dir().join(format!("taskmgr-append-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(Left.into());
-    assert!(matches!(page.handle(Delete.into()), Outcome::Stay));
+    assert!(matches!(page.handle(Delete.into()), ResultState::Stay));
     assert!(!path.exists());
     page.handle(Insert.into());
     page.handle(Char('q').into());
     assert_eq!(
         page.error.as_deref(),
-        Some(crate::i18n::tr("settings.duplicate"))
+        Some(crate::i18n::tr("settings.shortcuts.duplicate"))
     );
     page.handle(F(5).into());
     assert!(page.error.as_deref().unwrap().contains("全局 › 刷新"));
     assert!(!path.exists());
-    assert!(matches!(page.handle(F(8).into()), Outcome::Saved));
+    assert!(matches!(page.handle(F(8).into()), ResultState::Saved));
     page.handle(Insert.into());
-    assert!(matches!(page.handle(Insert.into()), Outcome::Stay));
+    assert!(matches!(page.handle(Insert.into()), ResultState::Stay));
     assert!(page.error.as_deref().unwrap().contains("设置 › 添加按键"));
-    assert!(matches!(page.handle(F(9).into()), Outcome::Saved));
+    assert!(matches!(page.handle(F(9).into()), ResultState::Saved));
     let read = || {
         std::fs::read_to_string(&path)
             .unwrap()
@@ -173,8 +222,8 @@ fn insert_appends_and_delete_removes_only_the_current_override() {
     page.handle(Down.into());
     page.handle(Down.into());
     page.handle(Insert.into());
-    assert!(matches!(page.handle(F(7).into()), Outcome::Saved));
-    assert!(matches!(page.handle(Delete.into()), Outcome::Saved));
+    assert!(matches!(page.handle(F(7).into()), ResultState::Saved));
+    assert!(matches!(page.handle(Delete.into()), ResultState::Saved));
     let stored = read();
     let global = &stored["keybindings"]["global"];
     assert!(global.get("refresh").is_none());
@@ -242,8 +291,8 @@ fn remapped_settings_actions_drive_hints_and_capture_preview() {
         page.handle(Esc.into());
     }
     page.handle(F(7).into());
-    assert!(matches!(page.handle(F(9).into()), Outcome::Saved));
-    assert!(matches!(page.handle(F(8).into()), Outcome::Saved));
+    assert!(matches!(page.handle(F(9).into()), ResultState::Saved));
+    assert!(matches!(page.handle(F(8).into()), ResultState::Saved));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -284,7 +333,7 @@ next_option = ["l", "Ctrl+n"]
     assert!(matches!(&page.draft,Some(Draft::Choice(text)) if text=="amber"));
     page.handle(Char('h').into());
     page.handle(KeyEvent::new(Char('n'), KeyModifiers::CONTROL));
-    assert!(matches!(page.handle(Enter.into()), Outcome::Saved));
+    assert!(matches!(page.handle(Enter.into()), ResultState::Saved));
     assert_eq!(
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"
@@ -302,7 +351,7 @@ next_option = ["l", "Ctrl+n"]
     assert!(matches!(page.draft, Some(Draft::Capture(_))));
     page.handle(Esc.into());
     page.handle(Esc.into());
-    assert!(matches!(page.handle(Char('b').into()), Outcome::Close));
+    assert!(matches!(page.handle(Char('b').into()), ResultState::Close));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -324,7 +373,7 @@ fn confirm_escape_appends_to_an_independent_binding() {
         page.handle(code.into());
     }
     assert!(!path.exists());
-    assert!(matches!(page.handle(Enter.into()), Outcome::Saved));
+    assert!(matches!(page.handle(Enter.into()), ResultState::Saved));
     let saved = std::fs::read_to_string(&path)
         .unwrap()
         .parse::<toml::Table>()
@@ -413,7 +462,7 @@ fn click_choice_then_save_from_footer() {
     let save = (0..100)
         .find_map(|x| page.shortcuts.at(x, 17).filter(|c| *c == Control::Accept))
         .unwrap();
-    assert!(matches!(page.click(save), Outcome::Saved));
+    assert!(matches!(page.click(save), ResultState::Saved));
     assert_eq!(
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"

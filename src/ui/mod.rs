@@ -6,6 +6,7 @@ pub use pages::{
     performance::PerformanceAction,
     processes::ProcessAction,
 };
+pub(crate) use pages::{SettingsIntent, SettingsPage};
 #[cfg(feature = "bench")]
 pub use pages::{
     performance::chart_points,

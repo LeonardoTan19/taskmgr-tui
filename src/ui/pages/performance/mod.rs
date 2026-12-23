@@ -13,7 +13,7 @@ use crate::{
     ui::{PageAction, PageCtx, widgets::status_bar},
 };
 use ratatui::{Frame, style::Color};
-use state::{Category, Item, Row};
+use state::{Item, Row};
 pub use state::{PerformanceAction, PerformancePage};
 use std::time::{Duration, Instant};
 
@@ -41,15 +41,46 @@ fn visible_age<T, H>(domain: &DomainView<T, H>) -> Option<Duration> {
     })
 }
 
+macro_rules! categories {
+    ($($category:ident => $module:ident($domain:ident), $label:expr;)+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        enum Category { $($category,)+ }
+
+        impl Category {
+            const ORDER: &[Self] = &[$(Self::$category,)+];
+
+            fn title(self) -> &'static str {
+                match self { $(Self::$category => $label,)+ }
+            }
+
+            fn age(self, s: &crate::collect::Snapshot) -> Option<Duration> {
+                match self { $(Self::$category => visible_age(&s.$domain),)+ }
+            }
+        }
+
+        fn metric(s: &crate::collect::Snapshot, row: &Row, window: Window) -> Metric {
+            match row.category {
+                $(Category::$category => $module::metric(&s.$domain, row.item.as_ref(), window),)+
+            }
+        }
+    };
+}
+
+categories! {
+    Cpu => cpu(system), "CPU";
+    Memory => memory(system), tr("performance.memory.label");
+    Disk => disk(disks), tr("performance.disk.label");
+    Network => network(networks), tr("performance.network.label");
+    Gpu => gpu(gpus), "GPU";
+}
+
 impl PerformancePage {
     pub(in crate::ui) fn status_age(&self, s: &crate::collect::Snapshot) -> Option<u64> {
-        let age = match self.rows.get(self.selected)?.category {
-            Category::Cpu | Category::Memory => visible_age(&s.system),
-            Category::Disk => visible_age(&s.disks),
-            Category::Network => visible_age(&s.networks),
-            Category::Gpu => visible_age(&s.gpus),
-        };
-        age.map(|age| age.as_secs())
+        self.rows
+            .get(self.selected)?
+            .category
+            .age(s)
+            .map(|age| age.as_secs())
     }
 }
 
@@ -57,12 +88,15 @@ fn health<T, H>(domain: &DomainView<T, H>) -> String {
     if let Some(text) = status_bar::health(domain) {
         return text;
     }
-    let state = tr("health.ready");
+    let state = tr("sampling.ready");
     if let Some(age) = visible_age(domain) {
-        return format!("{state}{}", msg!("health.age", seconds = age.as_secs()));
+        return format!(
+            "{state}{}",
+            msg!("sampling.last_updated", seconds = age.as_secs())
+        );
     }
     msg!(
-        "health.period",
+        "sampling.interval",
         state = state,
         interval = format!("{:?}", domain.interval)
     )
@@ -117,21 +151,12 @@ fn peak<T: Ord>(values: impl Iterator<Item = Option<T>>) -> Option<T> {
     values.flatten().max()
 }
 
-fn metric(s: &crate::collect::Snapshot, row: &Row, window: Window) -> Metric {
-    match row.category {
-        Category::Cpu => cpu::metric(&s.system, row.item.as_ref(), window),
-        Category::Memory => memory::metric(&s.system, row.item.as_ref(), window),
-        Category::Disk => disk::metric(&s.disks, row.item.as_ref(), window),
-        Category::Network => network::metric(&s.networks, row.item.as_ref(), window),
-        Category::Gpu => gpu::metric(&s.gpus, row.item.as_ref(), window),
-    }
-}
 fn empty<T, H>(name: &str, d: &DomainView<Vec<T>, H>) -> Metric {
     Metric {
         detail: if matches!(d.state, SampleState::Ready) {
-            msg!("perf.missing", name = name)
+            msg!("performance.no_devices", name = name)
         } else {
-            msg!("perf.empty", name = name)
+            msg!("performance.empty", name = name)
         },
         status: health(d),
         series: vec![],

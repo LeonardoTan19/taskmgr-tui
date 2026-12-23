@@ -38,26 +38,18 @@ impl State {
             Action::Reload => Effect::Reload,
             Action::Language => Effect::Language,
             Action::Settings => Effect::Settings,
-            Action::SettingsClick(control) => {
-                if self.pages.click_settings(control) {
-                    Effect::Reload
-                } else {
-                    Effect::Redraw
-                }
-            }
-            Action::SettingsKey(key) => {
-                if self.pages.handle_settings(key) {
-                    Effect::Reload
-                } else {
-                    Effect::Redraw
-                }
+            Action::SettingsClick(control) => self.settings_action(|page| page.control(control)),
+            Action::SettingsKey(key, binding) => {
+                self.settings_action(|page| page.input(key, binding))
             }
             Action::Quit => Effect::Quit,
             Action::Refresh => Effect::Refresh,
             Action::SwitchTab | Action::PreviousTab => {
                 if self.pending.is_none() {
-                    self.pages.active =
-                        super::tabs::next(self.pages.active, action == Action::PreviousTab);
+                    self.pages.switch_to(super::tabs::next(
+                        self.pages.active,
+                        action == Action::PreviousTab,
+                    ));
                 }
                 Effect::Redraw
             }

@@ -1,4 +1,4 @@
-use super::{Change, Entries, Entry, SourceError, io_error, remaining_ms};
+use crate::sources::{Change, Entries, Entry, SourceError, io_error, remaining_ms};
 use std::{
     io::{ErrorKind, Read},
     os::fd::AsRawFd,
@@ -117,7 +117,11 @@ pub fn services() -> Entries {
         Instant::now() + Duration::from_secs(5),
     )?)
 }
-pub(super) fn set(name: &str, start: bool, deadline: Instant) -> Result<(), SourceError> {
+pub(in crate::sources) fn set(
+    name: &str,
+    start: bool,
+    deadline: Instant,
+) -> Result<(), SourceError> {
     let state = || {
         systemctl(
             &["show", "--property=ActiveState", "--value", "--", name],

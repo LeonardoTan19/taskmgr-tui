@@ -4,23 +4,42 @@ use crate::i18n::tr;
 use std::collections::HashSet;
 
 use crate::config::ProcessMode;
-pub use crate::query::Field as Sort;
+pub use crate::core::ProcessField as Sort;
+use ratatui::layout::{
+    Constraint,
+    Constraint::{Fill, Length},
+};
 
-impl Sort {
-    pub const COLUMNS: [Self; 5] = [Self::Name, Self::Pid, Self::Cpu, Self::Memory, Self::User];
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Name => tr("column.name"),
-            Self::User => tr("column.user"),
-            Self::Pid => "PID",
-            Self::Cpu => "CPU",
-            Self::Memory => tr("column.memory"),
+pub(super) struct Column {
+    pub field: Sort,
+    pub label: fn() -> &'static str,
+    pub width: Constraint,
+    pub min_width: u16,
+}
+
+impl Column {
+    const fn new(
+        field: Sort,
+        label: fn() -> &'static str,
+        width: Constraint,
+        min_width: u16,
+    ) -> Self {
+        Self {
+            field,
+            label,
+            width,
+            min_width,
         }
     }
-    pub fn descending(self, reversed: bool) -> bool {
-        matches!(self, Self::Cpu | Self::Memory) ^ reversed
-    }
 }
+
+pub(super) const COLUMNS: &[Column] = &[
+    Column::new(Sort::Name, || tr("table.columns.name"), Fill(1), 0),
+    Column::new(Sort::Pid, || "PID", Length(10), 0),
+    Column::new(Sort::Cpu, || "CPU", Length(7), 32),
+    Column::new(Sort::Memory, || tr("table.columns.memory"), Length(11), 46),
+    Column::new(Sort::User, || tr("table.columns.user"), Length(16), 64),
+];
 
 pub struct Visible {
     pub group: Option<Box<super::apps::Summary>>,
@@ -36,7 +55,7 @@ pub struct View {
     pub folded_apps: HashSet<Identity>,
     pub sort: Sort,
     pub reversed: bool,
-    pub filter: crate::ui::widgets::filter::Filter,
+    pub filter: crate::ui::widgets::filter::FilterState<ProcessRow>,
     pub descendants: bool,
     pub collapsed: HashSet<Identity>,
 }
@@ -45,7 +64,10 @@ impl View {
     pub fn sort_label(&self) -> String {
         format!(
             "{}{}",
-            self.sort.name(),
+            COLUMNS
+                .iter()
+                .find(|c| c.field == self.sort)
+                .map_or_else(|| self.sort.id(), |c| (c.label)()),
             if self.sort.descending(self.reversed) {
                 "↓"
             } else {
@@ -54,40 +76,18 @@ impl View {
         )
     }
     pub(super) fn compare(&self, a: &ProcessRow, b: &ProcessRow) -> std::cmp::Ordering {
-        if self.sort == Sort::Cpu && a.cpu_percent.is_some() != b.cpu_percent.is_some() {
-            return b.cpu_percent.is_some().cmp(&a.cpu_percent.is_some());
-        }
-        if self.sort == Sort::User && a.user.is_some() != b.user.is_some() {
-            return b.user.is_some().cmp(&a.user.is_some());
-        }
-        let order = match self.sort {
-            Sort::Pid => a.key.pid.cmp(&b.key.pid),
-            Sort::Cpu => b
-                .cpu_percent
-                .partial_cmp(&a.cpu_percent)
-                .unwrap_or(std::cmp::Ordering::Equal),
-            Sort::Memory => b.memory_bytes.cmp(&a.memory_bytes),
-            Sort::Name => a.name.cmp(&b.name),
-            Sort::User => a.user.cmp(&b.user),
-        };
-        (if self.reversed {
-            order.reverse()
-        } else {
-            order
-        })
-        .then_with(|| a.key.pid.cmp(&b.key.pid))
+        self.sort.compare(a, b, self.reversed)
     }
     pub fn flatten(
         &self,
         rows: &[ProcessRow],
         tree: &std::cell::OnceCell<ProcessTree>,
     ) -> Vec<Visible> {
-        let filter = &self.filter.query;
-        let expression = crate::query::Search::new(filter);
-        let matches_row = |r: &ProcessRow| expression.matches(r);
+        let filter = &self.filter;
+        let matches_row = |r: &ProcessRow| filter.matches(r);
         let compare = |&i: &usize, &j: &usize| self.compare(&rows[i], &rows[j]);
         if self.mode == ProcessMode::Apps {
-            return self.apps(rows, &expression);
+            return self.apps(rows);
         }
         if self.mode == ProcessMode::List {
             let mut indices: Vec<_> = (0..rows.len()).filter(|&i| matches_row(&rows[i])).collect();

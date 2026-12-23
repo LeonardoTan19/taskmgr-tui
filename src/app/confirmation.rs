@@ -39,7 +39,7 @@ impl State {
     pub(super) fn confirm(&mut self, readonly: bool) -> Effect {
         if readonly {
             self.pending = None;
-            return Effect::Notice(tr("error.readonly"));
+            return Effect::Notice(tr("commands.readonly"));
         }
         if !self.pages.confirm_visible() {
             return Effect::Redraw;
@@ -56,7 +56,7 @@ impl State {
         clicked: bool,
     ) -> Effect {
         if readonly {
-            return Effect::Notice(tr("error.readonly"));
+            return Effect::Notice(tr("commands.readonly"));
         }
         let tree = match intent {
             PageIntent::Terminate { tree } => tree,
@@ -66,14 +66,14 @@ impl State {
             }
         };
         if self.displayed.processes.state != SampleState::Ready {
-            return Effect::Notice(tr("process.wait"));
+            return Effect::Notice(tr("processes.wait_for_refresh"));
         }
         let page = &self.pages.processes;
         let Some(row) = page.selected(&self.displayed) else {
-            return Effect::Notice(tr("process.choose"));
+            return Effect::Notice(tr("processes.selection_required"));
         };
         let Some(targets) = page.targets(&self.displayed, tree) else {
-            return Effect::Notice(tr("process.denied"));
+            return Effect::Notice(tr("processes.termination.denied"));
         };
         self.prepare(
             Pending::Process {

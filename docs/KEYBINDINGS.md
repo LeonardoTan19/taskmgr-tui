@@ -17,6 +17,7 @@
   - [服务页](#服务页)
   - [启动项页](#启动项页)
   - [登录会话页](#登录会话页)
+  - [网络页](#网络页)
 - [过滤编辑与确认弹窗](#过滤编辑与确认弹窗)
 - [配置文件的按键设置](#配置文件的按键设置)
   - [配置文件与生效方式](#配置文件与生效方式)
@@ -30,7 +31,7 @@
 
 - 除固定按键（确认弹窗与文本编辑，见后文）外，所有默认按键都可以在配置文件的
   `[keybindings]` 中修改，见[配置文件的按键设置](#配置文件的按键设置)。
-- 页面切换顺序固定为：进程 → 性能 → 服务 → 启动项 → 登录会话 → 进程。
+- 页面切换顺序固定为：进程 → 性能 → 服务 → 启动项 → 登录会话 → 网络 → 进程。
 - 优先级从高到低：`Ctrl+C` 紧急退出 → 过滤编辑 → 确认弹窗 → 页面按键。
   进入编辑或弹窗后，普通全局快捷键不会触发。
 - 只读模式（`--readonly` 或 `[safety] readonly = true`）下，导航、过滤、刷新、录制、
@@ -69,7 +70,7 @@
 | `r` / `F5` | 刷新当前页 | 立即重新采样当前页，后台页仍按各自周期采样 |
 | `F3` | 设置 | 左右或 Tab / Shift+Tab 切换分类，上下选择，Enter 编辑，左右切换选项或直接编辑文本，Enter 保存并重载，Esc 取消或返回 |
 | `R` | 重载配置 | 重新读取配置文件并应用键位、主题、语言、采样间隔等；同时取消待确认操作。文件损坏或无效时保留原配置并提示；日志目录与保留天数在重启后生效 |
-| `L` | 切换界面语言 | 在中文和英文间即时切换，不写入配置文件，重启后仍由配置与环境决定 |
+| `L` | 切换界面语言 | 按语言注册表顺序循环切换全部已注册语言，不写入配置文件，重启后仍由配置与环境决定 |
 | `o` | 开始 / 停止录制 | 启动或停止系统性能录制并保存结果；已有录制进行时再按即停止 |
 | `O` | 录制选中进程 | 仅在进程列表焦点可用，见[进程页](#进程页)；录制进行中按 `o` 或 `O` 均停止当前录制 |
 
@@ -83,13 +84,13 @@
 
 ## 列表通用按键
 
-适用于进程列表（非表头焦点）、性能页、服务页、启动项页和登录会话页：
+适用于进程列表（非表头焦点）、性能页、服务页、启动项页、登录会话页和网络页：
 
 | 按键 | 动作 | 说明 |
 |---|---|---|
 | `↑` / `k` | 上移一行 | 到首行后停止 |
 | `↓` / `j` | 下移一行 | 到末行后停止 |
-| `PgUp` / `Ctrl+↑` | 上一页 | 进程、服务、启动项、登录会话页按可见高度翻页；性能页跳到上一个指标分类 |
+| `PgUp` / `Ctrl+↑` | 上一页 | 进程、服务、启动项、登录会话和网络页按可见高度翻页；性能页跳到上一个指标分类 |
 | `PgDn` / `Ctrl+↓` | 下一页 | 同上，方向相反 |
 | `Home` | 首行 | 直接跳到列表第一项 |
 | `End` | 末行 | 直接跳到列表最后一项 |
@@ -98,7 +99,7 @@
 
 选中项在数据刷新后消失时，光标会保留在原位置，下一次相对移动（`↑`、`↓`、`PgUp`、`PgDn`）
 会重新选中当前光标所在的行；`Home` 和 `End` 始终直接跳转。
-过滤匹配默认不区分大小写，具体匹配字段见各页面。
+按 `f` 输入关键词或字段条件，按 `Enter` 应用。字段清单与示例见[查询与过滤](QUERY.md)。
 
 ## 各页面按键详解
 
@@ -121,6 +122,7 @@
 | `Space` | 折叠 / 展开 | 清空过滤后可切换树分支或应用组的折叠状态 |
 | `Ctrl+Space` | 展开 / 折叠全部 | 清空过滤后，当前视图有折叠项时全部展开，否则全部折叠 |
 | `d` | 包含后代 | 仅在进程树模式且已应用过滤词时有效：切换是否同时显示匹配进程的整棵后代子树 |
+| `n` | 网络端点 | 按选中进程的 PID 查看网络端点，按 `Esc` 返回 |
 | `Enter` | 进程详情 | 显示或隐藏选中进程的详情面板（PID、父 PID、启动时间、内存、CPU 等）；未选中进程时无效 |
 | `x` | 结束进程 | 结束选中的单个进程，见下文 |
 | `X` | 结束进程树 | 结束选中进程及其全部后代，见下文 |
@@ -215,6 +217,16 @@
 - 支持列表通用按键和过滤（匹配用户、终端/状态、会话）。
 - 没有写操作，`Space` 等管理键在该页没有绑定；`f` 过滤、`Esc` 清除过滤仍然可用。
 
+### 网络页
+
+在进程页按 `Shift+Tab` 进入网络页。按 `f` 输入 `:8080`、进程名、PID、地址或 `LISTEN`，按 `Enter` 应用文本过滤，按 `Esc` 清除。过滤按子串匹配本地与远端信息。
+
+选中端点按 `Enter` 打开所属进程的详情。归属未知时留在网络页。也可以在进程列表或详情面板按 `n` 查看该进程的端点。跳转按采样时的 PID 精确匹配（例如 `pid=42`），无法仅凭 PID 核实进程实例。
+
+跳转后在列表按 `Esc` 返回，恢复原来的过滤词和选中行。列表刷新后会按端点或进程身份重新定位。直接切换标签也会结束临时查看，保留各页原有的过滤和选择。
+
+宽窗口分别显示协议、本地地址、远端地址、TCP 状态、PID 和进程名。地址包含端口，例如 `127.0.0.1:8080` 和 `[::1]:443`。窗口变窄时自动隐藏部分列，隐藏字段仍可过滤。多个可见进程持有同一套接字时分别列出。问号表示未能确认归属或名称。此页只读，网卡吞吐曲线仍在性能页。
+
 ## 过滤编辑与确认弹窗
 
 这些按键固定处理，不受 `[keybindings]` 配置影响。
@@ -255,7 +267,7 @@
 
 - 配置文件位置：Linux 为 `~/.config/taskmgr-tui/config.toml`，
   Windows 为 `%APPDATA%\taskmgr-tui\config.toml`；也可用 `--config <路径>` 指定。
-- 内置默认值位于 `src/config/default.toml`，只需在配置文件中写出想修改的字段，其余保持默认。
+- 完整的按键映射见[默认配置文件](../src/config/default.toml)中的 `[keybindings.*]` 各组。只需在个人配置文件中写出想修改的字段。
 - 修改保存后，在界面中按 `R` 重载即可立即生效；重载失败会保留上一份生效配置。
   启动时也会读取一次配置。
 - 单个字段类型或取值非法时，仅该字段回退默认值，并在状态栏提示
@@ -272,71 +284,13 @@
 | `global` | 全局，所有页面焦点都生效（受编辑与弹窗优先级约束） |
 | `list` | 列表通用按键：进程列表（不含表头）、性能、服务、启动项、登录会话；`filter` 与 `clear` 在性能页不生效 |
 | `processes` | 进程页列表焦点；`left`、`right`、`sort` 仅在表头焦点生效，`header` 在列表焦点和表头焦点都生效 |
+| `network` | 网络页列表焦点 |
 | `performance` | 性能页焦点 |
 | `services` | 服务页焦点 |
 | `startup` | 启动项页焦点 |
 | `settings` | 设置页浏览和选项编辑。添加与恢复默认仅在浏览快捷键列表时生效 |
 
 登录会话页没有独立分组，只使用 `global` 和 `list`。
-
-默认配置如下（与 `src/config/default.toml` 保持一致）：
-
-```toml
-[keybindings.global]
-quit = "q"
-record = "o"
-refresh = ["r", "F5"]
-reload = "R"
-language = "L"
-settings = "F3"
-next_tab = "Tab"
-prev_tab = "Shift+Tab"
-
-[keybindings.list]
-up = ["Up", "k"]
-down = ["Down", "j"]
-page_up = ["PageUp", "Ctrl+Up"]
-page_down = ["PageDown", "Ctrl+Down"]
-home = "Home"
-end = "End"
-filter = "f"
-clear = "Esc"
-
-[keybindings.processes]
-record = "O"
-tree = "t"
-header = "s"
-descendants = "d"
-kill = ["x", "Delete"]
-kill_tree = "X"
-detail = "Enter"
-fold = "Space"
-fold_all = "Ctrl+Space"
-left = "Left"
-right = "Right"
-sort = "Space"
-
-[keybindings.performance]
-left = "Left"
-right = "Right"
-toggle = ["Space", "Enter"]
-
-[keybindings.services]
-toggle = "Space"
-
-[keybindings.startup]
-toggle = "Space"
-
-[keybindings.settings]
-prev_category = "Left"
-next_category = "Right"
-edit = "Enter"
-back = "Esc"
-prev_option = "Left"
-next_option = ["Right", "Space"]
-add = "Insert"
-reset = "Delete"
-```
 
 字段含义与对照：
 
@@ -359,6 +313,8 @@ reset = "Delete"
 | `processes.descendants` | 过滤时包含/排除后代 | `d` |
 | `processes.kill` / `processes.kill_tree` | 结束进程 / 结束进程树 | `x`、`Delete` / `X` |
 | `processes.detail` | 显示/隐藏详情 | `Enter` |
+| `processes.network` | 查看选中进程的网络端点 | `n` |
+| `network.detail` | 查看端点所属进程的详情 | `Enter` |
 | `processes.fold` / `processes.fold_all` | 折叠或展开分支 / 展开或折叠全部 | `Space` / `Ctrl+Space` |
 | `processes.left` / `processes.right` | 表头选择排序列 | `Left` / `Right` |
 | `processes.sort` | 表头排序 / 反向 | `Space` |

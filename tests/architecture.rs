@@ -32,3 +32,33 @@ fn architecture_references_existing_files() {
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
+
+#[test]
+fn hidden_rust_i18n_helpers_stay_in_i18n_module() {
+    fn walk(dir: &Path, offenders: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, offenders);
+                continue;
+            }
+            if path.extension().and_then(|extension| extension.to_str()) != Some("rs")
+                || path.ends_with("src/i18n.rs")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            if text.contains("_rust_i18n_") {
+                offenders.push(path.display().to_string());
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut offenders = Vec::new();
+    walk(&root.join("src"), &mut offenders);
+    assert!(
+        offenders.is_empty(),
+        "direct rust-i18n internals outside src/i18n.rs: {}",
+        offenders.join(", ")
+    );
+}

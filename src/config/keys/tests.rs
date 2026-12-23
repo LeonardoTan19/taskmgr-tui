@@ -16,13 +16,6 @@ fn every_default_alias_resolves_in_its_own_context() {
     let config = include_str!("../default.toml")
         .parse::<toml::Table>()
         .unwrap();
-    let count: usize = config["keybindings"]
-        .as_table()
-        .unwrap()
-        .values()
-        .map(|v| v.as_table().unwrap().len())
-        .sum();
-    assert_eq!(count, REGISTRY.len());
     // Expected scopes must not depend on the registry masks used by resolve().
     use Binding::*;
     let focuses = [
@@ -31,7 +24,8 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Performance,
         Focus::Services,
         Focus::Startup,
-        Focus::Sessions,
+        Focus::ReadOnlyList,
+        Focus::Network,
         Focus::Settings,
         Focus::SettingsOption,
     ];
@@ -60,9 +54,9 @@ fn every_default_alias_resolves_in_its_own_context() {
                     Focus::Performance | Focus::Settings | Focus::SettingsOption
                 ),
                 Header => matches!(focus, Focus::Processes | Focus::Header),
-                RecordProcess | Tree | Descendants | Kill | KillTree | Detail | Fold | FoldAll => {
-                    focus == Focus::Processes
-                }
+                ShowOwner => focus == Focus::Network,
+                ShowNetwork | RecordProcess | Tree | Descendants | Kill | KillTree | Detail
+                | Fold | FoldAll => focus == Focus::Processes,
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
                 Left | Right | Toggle => focus == Focus::Performance,
                 Service => focus == Focus::Services,
@@ -87,7 +81,8 @@ fn ctrl_arrows_page_every_list() {
         Focus::Performance,
         Focus::Services,
         Focus::Startup,
-        Focus::Sessions,
+        Focus::ReadOnlyList,
+        Focus::Network,
     ] {
         assert_eq!(lookup("Ctrl+Up", focus), Some(Binding::PageUp));
         assert_eq!(lookup("Ctrl+Down", focus), Some(Binding::PageDown));
@@ -116,7 +111,7 @@ fn swaps_aliases_and_disjoint_scopes() {
     );
     assert!(invalid.is_empty(), "{invalid:?}");
     for (key, focus, id) in [
-        ("r", Focus::Sessions, Quit),
+        ("r", Focus::ReadOnlyList, Quit),
         ("q", Focus::Header, Refresh),
         ("F6", Focus::Services, Refresh),
         ("x", Focus::Processes, Kill),
@@ -129,9 +124,9 @@ fn swaps_aliases_and_disjoint_scopes() {
     ] {
         assert_eq!(lookup(key, focus), Some(id))
     }
-    assert_eq!(lookup("F5", Focus::Sessions), None);
+    assert_eq!(lookup("F5", Focus::ReadOnlyList), None);
     assert_eq!(lookup("Space", Focus::Startup), None);
-    assert_eq!(lookup("Enter", Focus::Sessions), None);
+    assert_eq!(lookup("Enter", Focus::ReadOnlyList), None);
 }
 
 #[test]
@@ -237,4 +232,35 @@ fn settings_options_share_navigation_keys_but_reserve_save_and_cancel() {
             ["settings.next_option"]
         );
     }
+}
+
+#[test]
+fn registry_matches_defaults_without_focus_conflicts() {
+    use std::collections::BTreeSet;
+    let config = include_str!("../default.toml")
+        .parse::<toml::Table>()
+        .unwrap();
+    let mut paths = BTreeSet::new();
+    for (group, fields) in config["keybindings"].as_table().unwrap() {
+        for key in fields.as_table().unwrap().keys() {
+            paths.insert(format!("{group}.{key}"));
+        }
+    }
+    for (i, &(id, path, mask)) in REGISTRY.iter().enumerate() {
+        assert!(
+            paths.remove(path),
+            "missing default or repeated registration: {path}"
+        );
+        for &(other, other_path, other_mask) in &REGISTRY[..i] {
+            if mask & other_mask != 0 {
+                for key in &DEFAULTS.0[&id] {
+                    assert!(
+                        !DEFAULTS.0[&other].contains(key),
+                        "{path} conflicts with {other_path}: {key:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(paths.is_empty(), "unregistered shortcuts: {paths:?}");
 }

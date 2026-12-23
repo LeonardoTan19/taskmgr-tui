@@ -10,15 +10,17 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; 5] {
-    let badge = readonly.then_some(tr("tab.read"));
-    let labels = Tab::ORDER.map(|tab| match tab {
-        Tab::Processes => (tr("tab.processes"), tr("tab.proc")),
-        Tab::Performance => (tr("tab.performance"), tr("tab.perf")),
-        Tab::Services => (tr("tab.services"), tr("tab.svc")),
-        Tab::Startup => (tr("tab.startup"), tr("tab.boot")),
-        Tab::Sessions => (tr("tab.sessions"), tr("tab.login")),
-    });
+fn read_badge(width: usize, readonly: bool) -> Option<&'static str> {
+    readonly.then_some(if width < 24 {
+        tr("app.readonly_badge").trim()
+    } else {
+        tr("app.readonly_badge")
+    })
+}
+
+fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; Tab::ORDER.len()] {
+    let badge = read_badge(width, readonly);
+    let labels = Tab::ORDER.map(Tab::labels);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     let needed = labels
         .iter()
@@ -28,7 +30,7 @@ fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; 5] {
     labels.map(|(full, short)| {
         let label = if width < needed {
             format!(" {short}")
-        } else if width < needed + 5 {
+        } else if width < needed + labels.len() {
             format!(" {full}")
         } else {
             format!(" {full} ")
@@ -51,7 +53,7 @@ pub fn tab_at(width: u16, readonly: bool, column: u16) -> Option<Tab> {
 pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info: String) {
     let mut line = Line::default();
     let width = area.width as usize;
-    let badge = readonly.then_some(tr("tab.read"));
+    let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     for (tab, span) in Tab::ORDER.into_iter().zip(tab_labels(width, readonly)) {
         line.push_span(if tab == active {
@@ -137,14 +139,14 @@ impl Shortcuts {
         self.buttons.clear();
         let mut line = Line::default();
         let common = [
-            hint(B::NextTab, tr("key.tabs")),
+            hint(B::NextTab, tr("actions.tabs")),
             hint(B::Settings, tr("settings.title")),
-            hint(B::Up, tr("key.select")),
-            hint(B::Refresh, tr("key.refresh")),
-            hint(B::Quit, tr("key.quit")),
-            hint(B::Record, tr("key.record")),
-            hint(B::Reload, tr("key.reload")),
-            hint(B::Language, tr("key.language")),
+            hint(B::Up, tr("actions.select")),
+            hint(B::Refresh, tr("actions.refresh")),
+            hint(B::Quit, tr("actions.quit")),
+            hint(B::Record, tr("actions.record")),
+            hint(B::Reload, tr("actions.reload")),
+            hint(B::Language, tr("actions.language")),
         ];
         let width = area.width as usize;
         let size = |(key, label, _): &Hint| {
@@ -199,7 +201,7 @@ impl Shortcuts {
                 area.height.min(1),
             );
             if let Control::Key(first) = *binding
-                && let Some(second) = paired(first)
+                && let Some(second) = first.paired()
             {
                 let split = Span::raw(first.label()).width() as u16;
                 self.buttons.push((
@@ -229,28 +231,15 @@ impl Shortcuts {
 
 pub type Hint = (String, &'static str, Control);
 
-fn paired(binding: B) -> Option<B> {
-    use B::*;
-    Some(match binding {
-        Up => Down,
-        Left => Right,
-        ColumnLeft => ColumnRight,
-        PageUp => PageDown,
-        PrevCategory => NextCategory,
-        PrevOption => NextOption,
-        _ => return None,
-    })
-}
-
 pub fn hint(binding: B, label: &'static str) -> Hint {
-    let key = paired(binding).map_or_else(|| binding.label(), |other| binding.pair(other));
+    let key = binding.hint_label();
     (key, label, Control::Key(binding))
 }
 
 impl Shortcuts {
     pub fn confirmation(&mut self, frame: &mut Frame<'_>, area: Rect) {
-        let yes = Span::raw(tr("dialog.yes"));
-        let no = Span::raw(tr("dialog.no"));
+        let yes = Span::raw(tr("confirmation.accept"));
+        let no = Span::raw(tr("confirmation.cancel"));
         let width = yes.width() + 3 + no.width();
         self.buttons.clear();
         self.more = Rect::default();
@@ -278,8 +267,8 @@ impl Shortcuts {
             frame,
             keys,
             &[
-                ("Enter".into(), tr("key.apply"), Control::Accept),
-                ("Esc".into(), tr("key.cancel"), Control::Cancel),
+                ("Enter".into(), tr("actions.apply"), Control::Accept),
+                ("Esc".into(), tr("actions.cancel"), Control::Cancel),
             ],
             false,
         );

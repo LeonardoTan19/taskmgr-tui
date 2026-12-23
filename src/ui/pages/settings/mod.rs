@@ -12,8 +12,8 @@ struct Category {
     rows: Vec<(usize, usize)>,
 }
 
-pub(super) struct SettingsPage {
-    editor: Editor,
+pub(crate) struct SettingsPage {
+    pub(crate) editor: Editor,
     menu: Vec<Category>,
     category: usize,
     categories: ListState,
@@ -34,15 +34,16 @@ enum Draft {
     ConfirmEsc(CaptureMode),
 }
 
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     Stay,
     Close,
-    Saved,
+    Save(usize, usize, String),
+    Capture(usize, usize, crate::config::keys::Chord, CaptureMode),
+    Reset(usize, usize),
 }
 
-fn label(path: &str, fallback: &str) -> String {
-    crate::_rust_i18n_try_translate(crate::i18n::locale(), format!("settings.fields.{path}"))
-        .map(|s| s.into_owned())
+fn label(section: &str, path: &str, fallback: &str) -> String {
+    crate::i18n::tr_owned(&format!("settings.{section}.{path}"))
         .unwrap_or_else(|| crate::common::clean_name(fallback).into_owned())
 }
 
@@ -53,7 +54,11 @@ fn field_label(path: &str) -> String {
     let group = section.strip_prefix("keybindings.").unwrap_or(section);
     format!(
         "{} › {}",
-        label(section, if group.is_empty() { "TOML" } else { group }),
-        label(path, key)
+        label(
+            "groups",
+            section,
+            if group.is_empty() { "TOML" } else { group }
+        ),
+        label("fields", path, key)
     )
 }
