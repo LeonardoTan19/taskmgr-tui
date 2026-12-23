@@ -12,8 +12,8 @@ struct Category {
     rows: Vec<(usize, usize)>,
 }
 
-pub(super) struct SettingsPage {
-    editor: Editor,
+pub(crate) struct SettingsPage {
+    pub(crate) editor: Editor,
     menu: Vec<Category>,
     category: usize,
     categories: ListState,
@@ -34,10 +34,12 @@ enum Draft {
     ConfirmEsc(CaptureMode),
 }
 
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     Stay,
     Close,
-    Saved,
+    Save(usize, usize, String),
+    Capture(usize, usize, crate::config::keys::Chord, CaptureMode),
+    Reset(usize, usize),
 }
 
 fn label(path: &str, fallback: &str) -> String {

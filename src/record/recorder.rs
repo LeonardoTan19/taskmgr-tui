@@ -4,7 +4,7 @@ use crate::{
     config::Settings,
 };
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
     path::PathBuf,
     sync::{
@@ -20,26 +20,13 @@ fn directory(settings: &Settings) -> io::Result<PathBuf> {
     if !settings.output_dir.is_empty() {
         return Ok(settings.output_dir.clone().into());
     }
-    #[cfg(windows)]
-    let root = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    #[cfg(target_os = "linux")]
-    let root = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::home_dir().map(|p| p.join(".local/share")));
-    Ok(root
+    Ok(crate::common::data_dir()
         .ok_or_else(|| io::Error::other("Cannot locate data directory"))?
-        .join("taskmgr-tui/recordings"))
+        .join("recordings"))
 }
 
 fn create(settings: &Settings, output: Option<PathBuf>) -> io::Result<(PathBuf, File)> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    let options = crate::common::private_file_options();
     if let Some(path) = output {
         return Ok((path.clone(), options.open(&path)?));
     }

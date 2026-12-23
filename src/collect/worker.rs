@@ -135,9 +135,10 @@ impl Worker {
                             );
                             last_slow = Some(started);
                         }
+                        let success = result.is_ok();
                         publisher.publish_domain(domain, result, capacity, &mut ids);
-                        // Capture the exact first publication even if the CLI is delayed.
-                        if let Some(tx) = first.take() {
+                        // Capture the first successful publication even if the CLI is delayed.
+                        if success && let Some(tx) = first.take() {
                             let view = publisher.view();
                             let _ = tx.try_send(view);
                         }

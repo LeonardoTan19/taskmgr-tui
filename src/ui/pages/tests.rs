@@ -86,6 +86,9 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                         message,
                     };
                     terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+                    if state != SampleState::Ready {
+                        assert!(pages.status_age(&snapshot).is_some(), "{tab:?}");
+                    }
                     let buf = terminal.backend().buffer();
                     let first = &buf[(0, 10)];
                     assert_eq!(
@@ -378,9 +381,10 @@ fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
     pages.active = Tab::Performance;
     assert!(!pages.prepare_chart_tick(now - Duration::from_millis(1)));
     assert!(pages.prepare_chart_tick(now));
-    pages
-        .open_settings(Some(std::path::Path::new("src/config/default.toml")))
-        .unwrap();
+    let path = std::path::Path::new("src/config/default.toml");
+    pages.settings = Some(SettingsPage::new(
+        crate::config::editor::Editor::open(Some(path)).unwrap(),
+    ));
     assert!(!pages.prepare_chart_tick(now));
 }
 

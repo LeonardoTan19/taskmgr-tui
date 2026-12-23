@@ -13,7 +13,7 @@ pub enum CaptureMode {
 }
 
 pub enum CaptureError {
-    Conflict(&'static str),
+    Conflict(Chord, &'static str),
     Invalid(&'static str),
 }
 
@@ -208,7 +208,7 @@ impl Editor {
             .ok_or(CaptureError::Invalid("settings.invalid"))?;
         let settings = Settings::parse(self.original.as_deref().unwrap_or_default());
         if let Some(other) = settings.keys.conflict(scope, &field.key, chord) {
-            return Err(CaptureError::Conflict(other));
+            return Err(CaptureError::Conflict(chord, other));
         }
 
         let mut aliases = match field.parse(&field.text) {

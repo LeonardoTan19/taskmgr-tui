@@ -7,10 +7,7 @@ use crate::{
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::mpsc,
     thread,
     time::Duration,
 };
@@ -34,29 +31,6 @@ fn positive(s: &str) -> Result<Duration, String> {
         .ok_or_else(|| "expected a positive duration (ms, s, m)".to_owned())
 }
 
-#[cfg(target_os = "linux")]
-fn interrupt() -> io::Result<impl Fn() -> bool> {
-    let stop = std::sync::Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
-    Ok(move || stop.load(Ordering::Relaxed))
-}
-#[cfg(windows)]
-fn interrupt() -> io::Result<impl Fn() -> bool> {
-    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
-    static STOP: AtomicBool = AtomicBool::new(false);
-    unsafe extern "system" fn handler(event: u32) -> i32 {
-        if event != CTRL_C_EVENT {
-            return 0;
-        }
-        STOP.store(true, Ordering::Relaxed);
-        1
-    }
-    // SAFETY: the callback has static lifetime and only touches an atomic.
-    if unsafe { SetConsoleCtrlHandler(Some(handler), 1) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(|| STOP.load(Ordering::Relaxed))
-}
 impl Options {
     fn select(&self, rows: &[ProcessRow]) -> io::Result<Target> {
         let row = rows
@@ -78,7 +52,11 @@ impl Options {
         Target::bind(row).ok_or_else(|| io::Error::other("Cannot verify process instance"))
     }
 }
-pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
+pub fn run(
+    settings: &Settings,
+    options: Options,
+    interrupted: impl Fn() -> bool,
+) -> io::Result<()> {
     if let Some(reason) = settings.warning {
         eprintln!(
             "{} · {}",
@@ -93,7 +71,6 @@ pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
             settings.invalid.join(", ")
         );
     }
-    let interrupted = interrupt()?;
     let mut intervals = settings.intervals;
     if let Some(interval) = options.interval {
         intervals = crate::common::Intervals::from_keys(|_| interval);

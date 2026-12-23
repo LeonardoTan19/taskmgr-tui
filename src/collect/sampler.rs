@@ -231,15 +231,17 @@ impl Sampler {
                 let mut source = factory();
                 move |_| {
                     let request = requests.lock().unwrap().upgrade();
-                    let demand = request.as_ref().map_or_else(
-                        || std::mem::take(&mut initial),
-                        |r| ProcessDemand::Details {
+                    let demand = request
+                        .as_ref()
+                        .map_or(initial, |r| ProcessDemand::Details {
                             pid: r.pid,
                             instance: Some(r.instance),
-                        },
-                    );
+                        });
                     source.applications(subscriptions.applications());
                     let result = source.sample(demand);
+                    if result.is_ok() {
+                        initial = ProcessDemand::List;
+                    }
                     if let Some(r) = request
                         && let Some(tx) = r.first.lock().unwrap().take()
                     {
@@ -379,6 +381,40 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_success_retries_with_the_original_process_demand() {
+        struct Retry(bool);
+        impl ProcessSource for Retry {
+            fn sample(
+                &mut self,
+                demand: ProcessDemand,
+            ) -> Result<Vec<crate::core::ProcessRow>, crate::core::SourceError> {
+                assert!(matches!(demand, ProcessDemand::Discover));
+                if std::mem::replace(&mut self.0, true) {
+                    Ok(vec![])
+                } else {
+                    Err(crate::core::SourceError::Io)
+                }
+            }
+        }
+        let store = Arc::new(Store::default());
+        let (tx, rx) = sync_channel(1);
+        let worker = Sampler::processes(
+            &store,
+            Duration::from_secs(60),
+            Some(tx),
+            Requests::default(),
+            || Retry(false),
+            ProcessDemand::Discover,
+        )
+        .unwrap();
+        worker.refresh();
+        let view = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        worker.disconnect().join().unwrap();
+        assert_eq!(view.processes.state, crate::collect::SampleState::Ready);
+        assert!(view.processes.data.unwrap().is_empty());
+    }
+
     #[test]
     fn inactive_domains_double_their_own_intervals_except_during_recording() {
         use Sampling::*;

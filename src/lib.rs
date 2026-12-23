@@ -55,7 +55,11 @@ pub fn run() -> Result<()> {
     }
 
     if let Some(cli::Command::Record(options)) = cli.command {
-        return Ok(record::headless::run(&settings, options)?);
+        return Ok(record::headless::run(
+            &settings,
+            options,
+            sources::interrupt()?,
+        )?);
     }
 
     let mut playback = match &cli.command {

@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    collect::{SampleState, Sampler},
+    collect::Sampler,
     commands::Executor,
     config::Settings,
     events::{self, Input},
@@ -41,9 +41,10 @@ pub fn run(
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
         run_loop(terminal, &sampler, &executor, cli, path, log, settings)
     }));
-    executor.stop();
+    let shutdown = executor.stop();
     sampler.stop();
-    outcome.unwrap_or_else(|payload| panic::resume_unwind(payload))
+    outcome.unwrap_or_else(|payload| panic::resume_unwind(payload))?;
+    shutdown
 }
 
 fn run_loop(
@@ -76,7 +77,6 @@ fn run_loop(
         )
     });
     let mut stopped = Vec::new();
-    let started = Instant::now();
     let mut dirty = true;
     let mut displayed_recording = None;
     let mut displayed_age = None;
@@ -144,14 +144,7 @@ fn run_loop(
             reloaded = false;
         }
         let changed = sampler.update_frame(&mut state.displayed, active, settings.history_window);
-        let age = if matches!(
-            state.displayed.processes.state,
-            SampleState::Stopped | SampleState::Failed(_)
-        ) {
-            Some(started.elapsed().as_secs())
-        } else {
-            state.pages.performance_age(&state.displayed)
-        };
+        let age = state.pages.status_age(&state.displayed);
         if changed || dirty || age != displayed_age || state.pages.prepare_chart_tick(now) {
             displayed_recording = progress;
             let status = progress.map(|(seconds, count)| {
@@ -252,7 +245,7 @@ fn run_loop(
                     language = crate::i18n::language_name(next)
                 )
             }
-            Effect::Settings => match state.pages.open_settings(path) {
+            Effect::Settings => match state.open_settings(path) {
                 Ok(()) => {
                     notice = None;
                     continue;

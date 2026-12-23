@@ -4,6 +4,7 @@ pub(super) mod performance;
 pub(super) mod processes;
 mod services;
 mod settings;
+pub(crate) use settings::{Outcome as SettingsIntent, SettingsPage};
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -17,7 +18,7 @@ macro_rules! register_pages {
         #[derive(Default)]
         pub struct Pages {
             $($vis $field: $field::$page,)+
-            settings: Option<settings::SettingsPage>,
+            pub(crate) settings: Option<SettingsPage>,
             pub active: Tab,
             entered: Option<Tab>,
             screen: ratatui::layout::Rect,
@@ -56,46 +57,26 @@ register_pages! {
 }
 
 impl Pages {
-    // Settings overlays the current page without changing the sampled domain.
-    pub fn open_settings(&mut self, path: Option<&std::path::Path>) -> Result<(), &'static str> {
-        let editor = crate::config::editor::Editor::open(path)?;
-        self.settings = Some(settings::SettingsPage::new(editor));
-        Ok(())
-    }
-    pub fn settings_open(&self) -> bool {
-        self.settings.is_some()
-    }
-    /// Returns true when a saved change needs to be reloaded.
-    pub fn handle_settings(&mut self, key: crossterm::event::KeyEvent) -> bool {
-        let Some(page) = self.settings.as_mut() else {
-            return false;
-        };
-        let outcome = page.handle(key);
-        self.finish_settings(outcome)
-    }
-
-    pub fn click_settings(&mut self, control: crate::ui::Control) -> bool {
-        let Some(page) = self.settings.as_mut() else {
-            return false;
-        };
-        let outcome = page.click(control);
-        self.finish_settings(outcome)
-    }
-
-    fn finish_settings(&mut self, outcome: settings::Outcome) -> bool {
-        match outcome {
-            settings::Outcome::Close => self.settings = None,
-            settings::Outcome::Saved => return true,
-            settings::Outcome::Stay => {}
+    pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
+        use crate::collect::{DomainView, SampleState};
+        fn stale<T>(view: &DomainView<T>) -> Option<u64> {
+            match view.state {
+                SampleState::Failed(_) | SampleState::Stopped => {
+                    view.sampled_instant.map(|t| t.elapsed().as_secs())
+                }
+                _ => None,
+            }
         }
-        false
-    }
-
-    pub(crate) fn performance_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
-        if self.active == Tab::Performance && self.settings.is_none() && !self.screen.is_empty() {
-            self.performance.status_age(snapshot)
-        } else {
-            None
+        if self.settings.is_some() || self.screen.is_empty() {
+            return None;
+        }
+        match self.active {
+            Tab::Performance => self.performance.status_age(snapshot),
+            Tab::Processes => stale(&snapshot.processes),
+            Tab::Services => stale(&snapshot.services),
+            Tab::Startup => stale(&snapshot.startup),
+            Tab::Sessions => stale(&snapshot.sessions),
+            Tab::Network => stale(&snapshot.endpoints),
         }
     }
 

@@ -1,5 +1,9 @@
-use super::dispatch::State;
+use super::dispatch::{Effect, State};
 use crate::{commands::Executor, config::Settings, i18n::tr};
+use crate::{
+    config::editor::{CaptureError, Editor},
+    ui::{SettingsIntent, SettingsPage},
+};
 
 pub(super) fn apply_ui(state: &mut State, settings: &Settings) {
     state.skip_confirmation = !settings.confirm;
@@ -40,7 +44,7 @@ pub(super) fn reload(
             }
             *settings = next;
             let invalid = settings.invalid.join(", ");
-            let mut result = vec![tr(if state.pages.settings_open() {
+            let mut result = vec![tr(if state.pages.settings.is_some() {
                 "settings.saved"
             } else {
                 "config.ok"
@@ -52,6 +56,61 @@ pub(super) fn reload(
                 result.push(tr("config.restart"))
             }
             Ok(result.join(" · "))
+        }
+    }
+}
+
+impl State {
+    pub(super) fn open_settings(
+        &mut self,
+        path: Option<&std::path::Path>,
+    ) -> Result<(), &'static str> {
+        self.pages.settings = Some(SettingsPage::new(Editor::open(path)?));
+        Ok(())
+    }
+
+    pub(super) fn settings_action(
+        &mut self,
+        input: impl FnOnce(&mut SettingsPage) -> SettingsIntent,
+    ) -> Effect {
+        let Some(page) = self.pages.settings.as_mut() else {
+            return Effect::Redraw;
+        };
+        let intent = input(page);
+        if matches!(intent, SettingsIntent::Close) {
+            self.pages.settings = None;
+        } else if save(page, intent) {
+            return Effect::Reload;
+        }
+        Effect::Redraw
+    }
+}
+
+pub(crate) fn save(page: &mut SettingsPage, intent: SettingsIntent) -> bool {
+    let result = match intent {
+        SettingsIntent::Save(group, row, value) => page
+            .editor
+            .save(group, row, &value)
+            .map(|()| true)
+            .map_err(CaptureError::Invalid),
+        SettingsIntent::Capture(group, row, chord, mode) => {
+            page.editor.capture(group, row, chord, mode).map(|()| true)
+        }
+        SettingsIntent::Reset(group, row) => page
+            .editor
+            .reset_shortcut(group, row)
+            .map_err(CaptureError::Invalid),
+        SettingsIntent::Stay | SettingsIntent::Close => return false,
+    };
+    match result {
+        Ok(true) => {
+            page.saved();
+            true
+        }
+        Ok(false) => false,
+        Err(error) => {
+            page.save_error(error);
+            false
         }
     }
 }
