@@ -1,4 +1,5 @@
 //! JSONL v2. Only explicitly projected fields may leave the process.
+use super::metrics;
 use crate::{
     collect::{DomainView, SampleState, Snapshot},
     core::{ProcessRow, SourceError},
@@ -83,14 +84,7 @@ impl Target {
                 Some(r) if r.instance == Some(self.instance) => {
                     if self.time != v.sampled_at {
                         self.time = v.sampled_at;
-                        self.last = identity(r);
-                        self.last["cpu"] = json!(r.cpu_percent);
-                        self.last["memory"] = json!(r.memory_bytes);
-                        self.last["virtual_memory"] =
-                            json!(r.metrics.as_ref().map(|m| m.virtual_memory));
-                        self.last["read_bps"] = json!(r.metrics.as_ref().and_then(|m| m.read_bps));
-                        self.last["write_bps"] =
-                            json!(r.metrics.as_ref().and_then(|m| m.write_bps));
+                        self.last = metrics::process(r, identity(r));
                     }
                 }
                 _ if state == SampleState::Ready => {
@@ -150,49 +144,26 @@ impl Session {
     pub fn sample(&mut self, s: &Snapshot, seq: u64) -> Value {
         let mut line = json!({"kind":"sample","seq":seq,"t":epoch(SystemTime::now())});
         line["system"] = domain(&s.system, "data", |d| {
-            json!({
-                "cpu": d.cpu_percent, "cores": d.cores,
-                "memory_used": d.memory_used, "memory_total": d.memory_total,
-                "memory_available": d.memory_available,
-                "swap_used": d.swap_used, "swap_total": d.swap_total,
-            })
+            metrics::system(d, json!({"cores": d.cores}))
         });
         line["disks"] = domain(&s.disks, "items", |items| {
-            items
-                .iter()
-                .map(|d| {
-                    json!({
-                        "id": d.id, "name": d.name,
-                        "read_bps": d.read_bps, "write_bps": d.write_bps,
-                        "kind": d.layout.kind, "parent": d.layout.parent,
-                        "backing": d.layout.backing,
-                        "filesystem": (!d.layout.filesystem.is_empty()).then_some(&d.layout.filesystem),
-                        "total": d.total, "unallocated": d.layout.unallocated,
-                        "available": (d.layout.kind == crate::core::DiskKind::Volume).then_some(d.available),
-                    })
-                })
-                .collect()
+            items.iter().map(|d| metrics::disks(d, json!({
+                "id": d.id, "name": d.name,
+                "kind": d.layout.kind, "parent": d.layout.parent,
+                "backing": d.layout.backing,
+                "filesystem": (!d.layout.filesystem.is_empty()).then_some(&d.layout.filesystem),
+            }))).collect()
         });
         line["networks"] = domain(&s.networks, "items", |items| {
             items
                 .iter()
-                .map(|d| {
-                    json!({
-                        "id": d.id, "name": d.name,
-                        "rx_bps": d.rx_bps, "tx_bps": d.tx_bps,
-                    })
-                })
+                .map(|d| metrics::networks(d, json!({"id": d.id, "name": d.name})))
                 .collect()
         });
         line["gpus"] = domain(&s.gpus, "items", |items| {
             items
                 .iter()
-                .map(|d| {
-                    json!({
-                        "id": d.id, "name": d.name, "usage": d.usage,
-                        "memory_used": d.memory_used, "memory_total": d.memory_total,
-                    })
-                })
+                .map(|d| metrics::gpus(d, json!({"id": d.id, "name": d.name})))
                 .collect()
         });
         if let Some(target) = &mut self.target {

@@ -97,7 +97,7 @@ taskmgr-tui 是一个运行在终端里的跨平台任务管理器，支持 Wind
 | 查询层 | `query/` | 字段协议、解析字段条件、文本匹配和组合查询 | 标准库 |
 | 采样层 | `collect/` | 分域采样、差分、历史、共享快照、快照查询与按需订阅 | `core`, `sources`, `common`, `query` |
 | 命令层 | `commands/` | 写命令、执行队列、安全策略、结果 | `core`, `sources`, `common` |
-| 回放层 | `replay/` | 离线回放、区间分析与导出 | `i18n` |
+| 回放层 | `replay/` | 离线回放、区间分析与导出 | `i18n`, `record` |
 | 记录层 | `record/` | 会话录制、JSONL 格式、headless 入口 | `core`, `collect`, `config`, `common` |
 | 渲染层 | `ui/` | 布局、组件、页签绘制、页面契约 | `core`, `config`, `collect`, `query`, `i18n`, `common` |
 | 事件层 | `events/` | 终端输入与轮询超时 | `crossterm` |
@@ -861,7 +861,7 @@ filter = "f"
 | [sources/](../src/sources/) | `sources/mod.rs`、`sources/change.rs`、`sysinfo/`、`linux/`、`windows/` |
 | [collect/](../src/collect/) | `collect/sampler.rs`、`collect/worker.rs`、`collect/store.rs`、`collect/diff.rs`、`collect/history.rs` |
 | [commands/](../src/commands/) | `commands/mod.rs`、`commands/executor.rs`、`commands/policy.rs` |
-| [record/](../src/record/) | `record/mod.rs`、`record/recorder.rs`、`record/format.rs`、`record/headless.rs` |
+| [record/](../src/record/) | `record/mod.rs`、`record/recorder.rs`、`record/metrics.rs`、`record/format.rs`、`record/headless.rs` |
 | [replay/](../src/replay/) | `replay/mod.rs`、`replay/reader.rs`、`replay/analysis.rs`、`replay/view.rs` |
 | [ui/](../src/ui/) | `ui/mod.rs`、`ui/layout.rs`、`ui/theme.rs`、`ui/text.rs`、[pages/](../src/ui/pages/)、[widgets/](../src/ui/widgets/) |
 | [events/](../src/events/)、[terminal/](../src/terminal/) | `events/mod.rs`、`terminal/mod.rs` |
@@ -920,7 +920,7 @@ filter = "f"
 
 ### 扩展录制字段
 
-1. 在 `record/format.rs` 增加字段，保持旧字段不变。
+1. 在 `record/metrics.rs` 声明数值指标的 JSON 字段、单位、适用范围和取值表达式。录制与回放共用声明。身份和拓扑字段在 `record/format.rs` 显式写入。
 2. 如语义不兼容，提升 `schema` 版本并记录迁移说明。
 3. 更新录制测试与文档示例。
 
