@@ -62,9 +62,8 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         }
         return (binding == Some(Binding::Reload)).then_some(Action::Reload);
     }
-    use Binding::*;
     let binding = binding?;
-    if !press && !matches!(binding, Up | Down | PageUp | PageDown | Home | End) {
+    if !press && !binding.repeatable() {
         return None;
     }
     action_for(binding, pages)

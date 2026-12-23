@@ -16,13 +16,6 @@ fn every_default_alias_resolves_in_its_own_context() {
     let config = include_str!("../default.toml")
         .parse::<toml::Table>()
         .unwrap();
-    let count: usize = config["keybindings"]
-        .as_table()
-        .unwrap()
-        .values()
-        .map(|v| v.as_table().unwrap().len())
-        .sum();
-    assert_eq!(count, REGISTRY.len());
     // Expected scopes must not depend on the registry masks used by resolve().
     use Binding::*;
     let focuses = [
@@ -237,4 +230,53 @@ fn settings_options_share_navigation_keys_but_reserve_save_and_cancel() {
             ["settings.next_option"]
         );
     }
+}
+
+#[test]
+fn handbook_matches_registered_defaults() {
+    let example = include_str!("../../../docs/KEYBINDINGS.md")
+        .split_once("```toml\n[keybindings.global]")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let documented = format!("[keybindings.global]{example}")
+        .parse::<toml::Table>()
+        .unwrap();
+    let defaults = include_str!("../default.toml")
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(documented["keybindings"], defaults["keybindings"]);
+}
+
+#[test]
+fn registry_matches_defaults_without_focus_conflicts() {
+    use std::collections::BTreeSet;
+    let config = include_str!("../default.toml")
+        .parse::<toml::Table>()
+        .unwrap();
+    let mut paths = BTreeSet::new();
+    for (group, fields) in config["keybindings"].as_table().unwrap() {
+        for key in fields.as_table().unwrap().keys() {
+            paths.insert(format!("{group}.{key}"));
+        }
+    }
+    for (i, &(id, path, mask)) in REGISTRY.iter().enumerate() {
+        assert!(
+            paths.remove(path),
+            "missing default or repeated registration: {path}"
+        );
+        for &(other, other_path, other_mask) in &REGISTRY[..i] {
+            if mask & other_mask != 0 {
+                for key in &DEFAULTS.0[&id] {
+                    assert!(
+                        !DEFAULTS.0[&other].contains(key),
+                        "{path} conflicts with {other_path}: {key:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(paths.is_empty(), "unregistered shortcuts: {paths:?}");
 }

@@ -34,11 +34,27 @@ const GLOBAL: u8 = ALL | OPTION;
 
 // Each action is active in one or more mutually exclusive UI contexts.
 macro_rules! registry {
-    ($($id:ident => $name:literal, $mask:expr;)+) => {
+    ($($id:ident => $name:literal, $mask:expr $(=> $other:ident)? $(, $repeat:ident)?;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Binding { $($id),+ }
         const REGISTRY: &[(Binding, &str, u8)] = &[$((Binding::$id, $name, $mask)),+];
-    }
+        impl Binding {
+            pub fn paired(self) -> Option<Self> {
+                match self {
+                    $($(Self::$id => Some(Self::$other),)?)+
+                    _ => None,
+                }
+            }
+
+            pub fn repeatable(self) -> bool {
+                match self {
+                    $($(Self::$id => registry!(@flag $repeat),)?)+
+                    _ => false,
+                }
+            }
+        }
+    };
+    (@flag repeat) => { true };
 }
 registry! {
     Quit => "global.quit", GLOBAL;
@@ -50,12 +66,12 @@ registry! {
     RecordProcess => "processes.record", ROWS;
     NextTab => "global.next_tab", GLOBAL;
     PrevTab => "global.prev_tab", GLOBAL;
-    Up => "list.up", ALL & !HEADER;
-    Down => "list.down", ALL;
-    PageUp => "list.page_up", ALL & !(HEADER | SETTINGS);
-    PageDown => "list.page_down", ALL & !(HEADER | SETTINGS);
-    Home => "list.home", ALL;
-    End => "list.end", ALL;
+    Up => "list.up", ALL & !HEADER => Down, repeat;
+    Down => "list.down", ALL, repeat;
+    PageUp => "list.page_up", ALL & !(HEADER | SETTINGS) => PageDown, repeat;
+    PageDown => "list.page_down", ALL & !(HEADER | SETTINGS), repeat;
+    Home => "list.home", ALL, repeat;
+    End => "list.end", ALL, repeat;
     Filter => "list.filter", ALL & !(PERF | SETTINGS);
     Clear => "list.clear", ALL & !(PERF | SETTINGS);
     Tree => "processes.tree", ROWS;
@@ -66,19 +82,19 @@ registry! {
     Detail => "processes.detail", ROWS;
     Fold => "processes.fold", ROWS;
     FoldAll => "processes.fold_all", ROWS;
-    ColumnLeft => "processes.left", HEADER;
+    ColumnLeft => "processes.left", HEADER => ColumnRight;
     ColumnRight => "processes.right", HEADER;
     Sort => "processes.sort", HEADER;
-    Left => "performance.left", PERF;
+    Left => "performance.left", PERF => Right;
     Right => "performance.right", PERF;
     Toggle => "performance.toggle", PERF;
     Service => "services.toggle", Focus::Services as u8;
     Startup => "startup.toggle", Focus::Startup as u8;
-    PrevCategory => "settings.prev_category", SETTINGS;
+    PrevCategory => "settings.prev_category", SETTINGS => NextCategory;
     NextCategory => "settings.next_category", SETTINGS;
     EditSetting => "settings.edit", SETTINGS;
     BackSetting => "settings.back", SETTINGS;
-    PrevOption => "settings.prev_option", OPTION;
+    PrevOption => "settings.prev_option", OPTION => NextOption;
     NextOption => "settings.next_option", OPTION;
     AddShortcut => "settings.add", SETTINGS;
     ResetShortcut => "settings.reset", SETTINGS;
@@ -217,7 +233,11 @@ impl Binding {
     pub fn label(self) -> String {
         ACTIVE.with_borrow(|keys| keys.0[&self][0].label())
     }
-    pub fn pair(self, other: Self) -> String {
+    pub fn hint_label(self) -> String {
+        self.paired()
+            .map_or_else(|| self.label(), |other| self.pair(other))
+    }
+    fn pair(self, other: Self) -> String {
         let (a, b) = (self.label(), other.label());
         match (a.as_str(), b.as_str()) {
             ("↑", "↓") | ("←", "→") => format!("{a}{b}"),

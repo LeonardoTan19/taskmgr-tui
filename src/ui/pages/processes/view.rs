@@ -182,7 +182,7 @@ impl ProcessPage {
                 return tr("process.sum").into();
             }
             self.selected(ctx.snapshot).map_or_else(
-                || msg!("process.select", keys = B::Up.pair(B::Down)),
+                || msg!("process.select", keys = B::Up.hint_label()),
                 process_status,
             )
         });

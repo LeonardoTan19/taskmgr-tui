@@ -201,7 +201,7 @@ impl Shortcuts {
                 area.height.min(1),
             );
             if let Control::Key(first) = *binding
-                && let Some(second) = paired(first)
+                && let Some(second) = first.paired()
             {
                 let split = Span::raw(first.label()).width() as u16;
                 self.buttons.push((
@@ -231,21 +231,8 @@ impl Shortcuts {
 
 pub type Hint = (String, &'static str, Control);
 
-fn paired(binding: B) -> Option<B> {
-    use B::*;
-    Some(match binding {
-        Up => Down,
-        Left => Right,
-        ColumnLeft => ColumnRight,
-        PageUp => PageDown,
-        PrevCategory => NextCategory,
-        PrevOption => NextOption,
-        _ => return None,
-    })
-}
-
 pub fn hint(binding: B, label: &'static str) -> Hint {
-    let key = paired(binding).map_or_else(|| binding.label(), |other| binding.pair(other));
+    let key = binding.hint_label();
     (key, label, Control::Key(binding))
 }
 
