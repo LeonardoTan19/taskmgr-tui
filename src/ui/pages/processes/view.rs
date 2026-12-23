@@ -1,6 +1,7 @@
 use crate::common::{bytes, clean_name, local_time};
 use crate::config::keys::Binding as B;
 use crate::i18n::tr;
+use crate::query::field::{Unit, Value};
 use crate::ui::{
     Tab, layout,
     widgets::{chrome, status_bar},
@@ -10,7 +11,6 @@ use crate::ui::theme::palette;
 use ratatui::{
     Frame,
     layout::{
-        Constraint,
         Constraint::{Fill, Length},
         Flex, Layout, Rect,
     },
@@ -19,7 +19,10 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph, Row, Table, TableState},
 };
 
-use super::{ProcessPage, tree::Sort};
+use super::{
+    ProcessPage,
+    tree::{COLUMNS, Sort},
+};
 use crate::config::ProcessMode;
 use crate::{collect::SampleState, core::ProcessRow, ui::PageCtx};
 
@@ -48,12 +51,7 @@ impl ProcessPage {
             .map_or(&[][..], Vec::as_slice);
         let table = crate::ui::widgets::scroll::ScrollArea::table(outer, self.visible.len());
         self.table = table;
-        self.last_column = match table.width {
-            0..32 => 1,
-            32..46 => 2,
-            46..64 => 3,
-            _ => 4,
-        };
+        self.last_column = COLUMNS.partition_point(|c| c.min_width <= table.width) - 1;
         self.header = self.header.map(|i| i.min(self.last_column));
         let (start, selected) = self.viewport(self.visible.len(), usize::from(table.height - 1));
         let position = selected.map_or(0, |index| start + index + 1);
@@ -148,7 +146,7 @@ impl ProcessPage {
                 return text;
             }
             if let Some(index) = self.header {
-                let column = Sort::COLUMNS[index];
+                let column = COLUMNS[index].field;
                 let reversed = self.view.sort == column && !self.view.reversed;
                 let order = if column.descending(reversed) {
                     "sort.descending"
@@ -157,13 +155,13 @@ impl ProcessPage {
                 };
                 return msg!(
                     "process.sort_hint",
-                    column = column.name(),
+                    column = (COLUMNS[index].label)(),
                     order = tr(order)
                 );
             }
-            if !self.view.filter.query.is_empty() {
+            if !self.view.filter.is_empty() {
                 if self.view.mode != ProcessMode::Tree {
-                    return status_bar::filter(&self.view.filter.query, self.visible.is_empty());
+                    return status_bar::filter(self.view.filter.text(), self.visible.is_empty());
                 }
                 return msg!(
                     "filter.descendants",
@@ -174,7 +172,7 @@ impl ProcessPage {
                     } else {
                         tr("process.off")
                     },
-                    filter = self.view.filter.query
+                    filter = self.view.filter.text()
                 );
             }
             if rows.is_empty() {
@@ -217,7 +215,7 @@ impl ProcessPage {
                     (B::Filter, tr("key.filter")),
                     (
                         B::Clear,
-                        if self.view.filter.query.is_empty() {
+                        if self.view.filter.is_empty() {
                             ""
                         } else {
                             tr("key.clear")
@@ -225,8 +223,7 @@ impl ProcessPage {
                     ),
                     (
                         B::Descendants,
-                        if !self.view.filter.query.is_empty() && self.view.mode == ProcessMode::Tree
-                        {
+                        if !self.view.filter.is_empty() && self.view.mode == ProcessMode::Tree {
                             tr("key.descendants")
                         } else {
                             ""
@@ -245,7 +242,7 @@ impl ProcessPage {
                     (
                         B::Fold,
                         if (self.view.mode == ProcessMode::Tree || self.on_group())
-                            && self.view.filter.query.is_empty()
+                            && self.view.filter.is_empty()
                         {
                             tr("key.toggle")
                         } else {
@@ -304,8 +301,6 @@ fn process_status(row: &ProcessRow) -> String {
     )
 }
 
-const WIDTHS: [Constraint; 5] = [Fill(1), Length(10), Length(7), Length(11), Length(16)];
-
 pub(super) fn indent(table: Rect, depth: usize) -> usize {
     (depth * 2).min(usize::from(table.width.saturating_sub(40)).max(6) / 2)
 }
@@ -313,7 +308,7 @@ pub(super) fn indent(table: Rect, depth: usize) -> usize {
 pub(super) fn column_at(table: Rect, last: usize, x: u16) -> Option<usize> {
     // Account for the two cells reserved for the selection symbol.
     let [_, columns] = Layout::horizontal([Length(2), Fill(1)]).areas(table);
-    Layout::horizontal(&WIDTHS[..=last])
+    Layout::horizontal(COLUMNS[..=last].iter().map(|c| c.width))
         .flex(Flex::Start)
         .spacing(1)
         .split(columns)
@@ -328,16 +323,16 @@ fn draw_table<'a>(
     selected: Option<usize>,
     page: &ProcessPage,
 ) {
-    let labels = Sort::COLUMNS[..=page.last_column]
+    let labels = COLUMNS[..=page.last_column]
         .iter()
         .enumerate()
-        .map(|(i, &column)| {
-            let text = if column == page.view.sort {
+        .map(|(i, column)| {
+            let text = if column.field == page.view.sort {
                 page.view.sort_label()
             } else {
-                column.name().to_string()
+                (column.label)().to_string()
             };
-            let line = if matches!(column, Sort::Name | Sort::User) {
+            let line = if column.field.unit() == Unit::Text {
                 Line::from(text)
             } else {
                 Line::from(text).right_aligned()
@@ -350,33 +345,32 @@ fn draw_table<'a>(
             }
         });
     let body = rows.map(|(row, group, mut name)| {
-        let pid = if let Some(g) = group {
+        if let Some(g) = group {
             name.push_str(&format!(" ({})", g.count));
-            String::new()
-        } else {
-            row.key.pid.to_string()
-        };
-        let mut cells = vec![Line::from(name), Line::from(pid).right_aligned()];
-        if page.last_column >= 2 {
-            let cpu = row
-                .cpu_percent
-                .map_or_else(|| "—".into(), |cpu| format!("{cpu:.1}%"));
-            let cpu = if group.is_some_and(|g| g.partial) {
-                format!("~{cpu}")
+        }
+        let mut cells = vec![Line::from(name)];
+        for column in &COLUMNS[1..=page.last_column] {
+            let value = column.field.value(row).map(|value| match value {
+                Value::Text(s) => clean_name(&s).into_owned(),
+                Value::Identifier(_) if group.is_some() => String::new(),
+                Value::Identifier(id) => id.to_string(),
+                Value::Percent(v) => format!("{v:.1}%"),
+                Value::Bytes(v) => bytes(v),
+            });
+            let mut text = value.unwrap_or_else(|| "—".into());
+            if column.field == Sort::Cpu && group.is_some_and(|g| g.partial) {
+                text.insert(0, '~');
+            }
+            let line = Line::from(text);
+            cells.push(if column.field.unit() == Unit::Text {
+                line
             } else {
-                cpu
-            };
-            cells.push(Line::from(cpu).right_aligned());
-        }
-        if page.last_column >= 3 {
-            cells.push(Line::from(bytes(row.memory_bytes)).right_aligned());
-        }
-        if page.last_column >= 4 {
-            cells.push(Line::from(clean_name(row.user.as_deref().unwrap_or("—"))));
+                line.right_aligned()
+            });
         }
         Row::new(cells)
     });
-    let table = Table::new(body, &WIDTHS[..=page.last_column])
+    let table = Table::new(body, COLUMNS[..=page.last_column].iter().map(|c| c.width))
         .header(Row::new(labels).fg(MUTED).bg(Color::Indexed(238)).bold())
         .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
         .highlight_symbol("› ")

@@ -1,3 +1,5 @@
+mod entry;
+pub use entry::{Entry, EntryStatus, ServiceState, SessionState};
 mod endpoint;
 pub use endpoint::{Endpoint, EndpointRow, Owner, Protocol};
 mod metrics;
@@ -7,7 +9,7 @@ pub use metrics::{
 mod process;
 
 pub use process::{
-    Application, ProcessKey, ProcessMetrics, ProcessRow, ProcessTarget, Termination,
+    Application, ProcessField, ProcessKey, ProcessMetrics, ProcessRow, ProcessTarget, Termination,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,14 +58,6 @@ impl Change {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Entry {
-    pub name: String,
-    pub status: EntryStatus,
-    pub detail: String,
-    pub change: Option<Change>,
-}
-
 impl Domain {
     pub const ORDER: [Self; 6] = [
         Self::Processes,
@@ -73,60 +67,4 @@ impl Domain {
         Self::Sessions,
         Self::Network,
     ];
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EntryStatus {
-    Native(String),
-    Startup(Option<bool>),
-    #[allow(dead_code, reason = "Some session sources only report a terminal name")]
-    Session(SessionState),
-    Service {
-        state: ServiceState,
-        native: Option<String>,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "Some session sources only report a terminal name")]
-pub enum SessionState {
-    Active,
-    Disconnected,
-    Other,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceState {
-    Running,
-    Stopped,
-    #[allow(dead_code, reason = "Only pausable services report this state")]
-    Paused,
-    Starting,
-    Stopping,
-    Transition,
-    #[allow(
-        dead_code,
-        reason = "Some sources only distinguish running and stopped"
-    )]
-    Failed,
-    #[allow(
-        dead_code,
-        reason = "An active service need not have a running process"
-    )]
-    Active,
-}
-
-impl EntryStatus {
-    pub fn native_service(&self) -> Option<&str> {
-        match self {
-            Self::Service { native, .. } => native.as_deref(),
-            _ => None,
-        }
-    }
-}
-
-impl From<&str> for EntryStatus {
-    fn from(value: &str) -> Self {
-        Self::Native(value.to_owned())
-    }
 }

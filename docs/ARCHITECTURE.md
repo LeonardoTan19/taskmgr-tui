@@ -92,9 +92,10 @@ taskmgr-tui 是一个运行在终端里的跨平台任务管理器，支持 Wind
 | 入口层 | `main.rs`, `lib.rs`, `cli.rs` | 参数解析、初始化、分派实时监控、录制与回放 | 所有层 |
 | 应用层 | `app/` | 全局状态、页签注册、主循环、动作分发、键位映射、录制控制 | `core`, `config`, `collect`, `query`, `commands`, `record`, `ui`, `i18n`, `events`, `common` |
 | 配置层 | `config/` | 配置定位、加载、默认值、主题原始值 | `common` |
-| 领域层 | `core/` | 领域类型、进程树算法、操作目标，无 IO | `common` |
+| 领域层 | `core/` | 领域类型、字段注册、进程树算法、操作目标，无 IO | `common`, `query::field` |
 | 数据源层 | `sources/` | sysinfo 适配、平台原生数据源、写操作 | `core`, `common` |
-| 采样与查询层 | `collect/`, `query.rs` | 分域采样、差分、历史、共享快照、过滤与按需订阅 | `core`, `sources`, `common` |
+| 查询层 | `query/` | 字段协议、解析字段条件、文本匹配和组合查询 | 标准库 |
+| 采样层 | `collect/` | 分域采样、差分、历史、共享快照、快照查询与按需订阅 | `core`, `sources`, `common`, `query` |
 | 命令层 | `commands/` | 写命令、执行队列、安全策略、结果 | `core`, `sources`, `common` |
 | 回放层 | `replay/` | 离线回放、区间分析与导出 | `i18n` |
 | 记录层 | `record/` | 会话录制、JSONL 格式、headless 入口 | `core`, `collect`, `config`, `common` |
@@ -126,7 +127,7 @@ main ──> app ──> ui ──────────> collect ──> sour
   `app` 收到命令结果后向受影响的采样组请求刷新。
 - `record` 不依赖 `ui`；TUI 的录制启停由 `app` 控制，
   录制状态存放在应用状态中供状态栏读取。
-- 主循环由 `app/run.rs` 持有，`main.rs` 只调用 `taskmgr_tui::run()`。`lib.rs` 负责初始化与模式选择，默认只提供应用入口 `run()`。启用 `bench` 时通过 `taskmgr_tui::bench` 导出基准所需的内部类型，启用 `query` 时通过 `taskmgr_tui::query` 提供查询接口。
+- 主循环由 `app/run.rs` 持有，`main.rs` 只调用 `taskmgr_tui::run()`。`lib.rs` 负责初始化与模式选择，默认只提供应用入口 `run()`。启用 `bench` 时通过 `taskmgr_tui::bench` 导出基准所需的内部类型，启用 `query` 时通过 `taskmgr_tui::query` 提供查询引擎，`taskmgr_tui::query::field` 提供通用字段接口，根模块导出模型、快照和端点采样函数。
 
 ## 5. 模块职责
 
@@ -136,8 +137,10 @@ main ──> app ──> ui ──────────> collect ──> sour
 
 | 文件 | 内容 |
 |---|---|
-| `core/mod.rs` | 页签域与顺序、条目及状态、变更目标、数据源错误 |
-| `core/process.rs` | 进程条目、展示键 `ProcessKey` 与操作目标 `ProcessTarget` |
+| `core/mod.rs` | 页签域与顺序、变更目标、数据源错误 |
+| `core/entry.rs` | 通用列表条目、状态和可查询字段 |
+| `core/endpoint.rs` | 套接字、持有者、网络行与可查询字段 |
+| `core/process.rs` | 进程条目、可查询字段、展示键 `ProcessKey` 与操作目标 `ProcessTarget` |
 | `core/process_tree.rs` | 父子关系、环检测、完整后代查询 |
 | `core/metrics.rs` | CPU、内存、磁盘、网络、GPU 指标与计数器 |
 
@@ -268,7 +271,7 @@ Linux XDG 写操作使用用户级覆盖文件和同目录原子替换。Windows
 ```rust
 pub struct Store {
     snapshot: RwLock<Snapshot>,
-    pub(crate) subscriptions: crate::query::Subscriptions,
+    pub(crate) subscriptions: Subscriptions,
 }
 
 pub struct DomainView<T, H = ()> {
@@ -486,8 +489,8 @@ taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
 
 进程查询与应用分组：
 
-- Linux 启用 `query` 后可调用 `query::endpoints::sample()` 同步读取当前网络命名空间的 TCP 和 UDP 表，再扫描可见进程的文件描述符，按套接字 inode 关联持有者。归属可能不完整，空列表表示未知。PID 仅供展示和过滤，不能作为进程实例凭据。Windows 通过 IP Helper 读取 TCP 和 UDP 表，按 PID 补充进程名。网络页由独立线程调用相同的采集函数，切出后暂停，端点不写入录制。
-- `query.rs` 提供进程字段、文本搜索和订阅。`query` 特性启用 `query/filter.rs` 中的字段单位和 CPU、内存阈值组合过滤。缺值不匹配数值条件。
+- Linux 启用 `query` 后可调用 `taskmgr_tui::sample_endpoints()` 同步读取当前网络命名空间的 TCP 和 UDP 表，再扫描可见进程的文件描述符，按套接字 inode 关联持有者。归属可能不完整，空列表表示未知。PID 仅供展示和过滤，不能作为进程实例凭据。Windows 通过 IP Helper 读取 TCP 和 UDP 表，按 PID 补充进程名。网络页由独立线程调用相同的采集函数，切出后暂停，端点不写入录制。
+- 各列表页共用 `Query<R>`，由行类型声明可查询字段。查询语法与 Rust 接口见[查询与过滤](QUERY.md)。
 - Windows 应用视图持有 `Store::subscribe_applications` 返回的订阅。最后一个订阅释放后，下一轮采样跳过窗口和应用标识查询。进程录制独立订阅详情。
 - 当前会话内按 PID 去重可见无所有者的顶层窗口。相同用户 SID 和应用标识（AUMID）的窗口以最早创建的实例为组根。无标识的主窗口各自成组。
   无标识的后台进程仅沿同用户、原生创建时间严格递减的父链归组。身份不明、父链断开或应用标识冲突时独立显示。
@@ -850,10 +853,11 @@ filter = "f"
 
 | 目录 | 入口 |
 |---|---|
-| [src/](../src/) | `main.rs`、`lib.rs`、`cli.rs`、`query.rs`、`i18n.rs`、`logging.rs` |
+| [src/](../src/) | `main.rs`、`lib.rs`、`cli.rs`、`i18n.rs`、`logging.rs` |
 | [app/](../src/app/) | `app/run.rs`、`app/dispatch.rs`、`app/confirmation.rs`、`app/messages.rs`、`app/recording.rs`、`app/settings.rs`、`app/keymap.rs`、`app/tabs.rs` |
 | [config/](../src/config/) | `config/mod.rs`、`default.toml`、`config/editor.rs`、`config/keys.rs`、`config/keys/chord.rs` |
-| [core/](../src/core/) | `core/mod.rs`、`core/metrics.rs`、`core/process.rs`、`core/process_tree.rs` |
+| [query/](../src/query/) | `query/mod.rs`、`query/field.rs` |
+| [core/](../src/core/) | `core/mod.rs`、`core/entry.rs`、`core/endpoint.rs`、`core/metrics.rs`、`core/process.rs`、`core/process_tree.rs` |
 | [sources/](../src/sources/) | `sources/mod.rs`、`sources/change.rs`、`sysinfo/`、`linux/`、`windows/` |
 | [collect/](../src/collect/) | `collect/sampler.rs`、`collect/worker.rs`、`collect/store.rs`、`collect/diff.rs`、`collect/history.rs` |
 | [commands/](../src/commands/) | `commands/mod.rs`、`commands/executor.rs`、`commands/policy.rs` |
@@ -866,9 +870,25 @@ filter = "f"
 
 ## 14. 扩展指南
 
+### 新增查询字段
+
+`query/mod.rs` 按 `Accessor` 类型提供匹配规则，`query/field.rs` 定义字段类型、单位、取值和比较规则。各数据模型在自己的模块里实现 `Searchable`，同一模型在不同平台上共用字段声明。
+
+| 数据行 | 字段声明 | 仅限显式查询的字段 |
+|---|---|---|
+| 进程 | `core/process.rs` 的 `process_fields!` 生成 `ProcessField` 和字段表 | `@named` 后的 `ppid` |
+| 服务、启动项、用户 | `core/entry.rs` 的 `impl Searchable for Entry` | 无 |
+| 网络 | `core/endpoint.rs` 的 `impl Searchable for EndpointRow` | `NAMED_ONLY` 中的 `ip`、`port` |
+
+普通关键词搜索 `FIELDS` 里的文本和标识符，只允许按字段名查询的值放进 `NAMED_ONLY`。多个取值函数使用同一个字段名时，任意一个匹配即可。`Query::<Entry>::new` 使用稳定状态名和系统原文，不依赖当前语言；`ui/widgets/entry_list.rs` 通过 `Query::with_text_alias` 为 `Entry::STATUS` 提供本地化标签，切换语言时重新匹配已有查询。
+
+进程字段在 `process_fields!` 中声明字段标识、查询名称和取值函数。表格列在 `ui/pages/processes/tree.rs` 的 `COLUMNS` 中引用字段，指定标题、列宽和最小显示宽度；列按最小显示宽度递增排列，取值、单位和排序由 `ProcessField` 提供，与列顺序无关。`ui/widgets/filter.rs` 保存草稿和原文，提交时编译一次查询；空查询匹配所有行。
+
+启用 `query` 特性后，Rust 调用方通过 `Query::new` 构造单个条件，用 `Query::all` / `Query::any` 组合，所有列表域支持 `DomainView::query`。网络端点用 `sample_endpoints()` 同步采样，再用 `Endpoint::into_rows` 按持有者展开为 `EndpointRow` 后匹配 `Query<EndpointRow>`；没有已知持有者的套接字仍产生一行，同一行的 PID 与进程名来自同一持有者。
+
 ### 新增数据源
 
-1. 在 `core/` 定义或复用模型。条目型数据可参考 `core/mod.rs` 的 `Entry`。
+1. 在 `core/` 定义或复用模型。条目型数据可参考 `core/entry.rs` 的 `Entry`。需要支持过滤的行在模型旁实现 `Searchable`。
 2. 在 `sources/mod.rs` 定义接口并接入平台实现。性能采样可参考 `sources/sysinfo/performance.rs` 的接口和构造函数。
 3. 在 `collect/store.rs` 扩展 `Snapshot`、`view` 和 `update_frame`。需要历史时在 `collect/history.rs` 实现 `Project`，需要差分时检查 `collect/diff.rs`。
 4. 在 `config/default.toml` 和 `config/mod.rs` 增加采样间隔及解析。在 `collect/sampler.rs` 注册线程、调度和刷新，核对各处间隔数组的长度与顺序。

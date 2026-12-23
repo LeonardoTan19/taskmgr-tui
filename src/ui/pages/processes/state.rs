@@ -1,4 +1,4 @@
-use super::tree::{Sort, View, Visible};
+use super::tree::{COLUMNS, View, Visible};
 use crate::config::ProcessMode;
 use crate::core::process_tree::ProcessTree;
 use std::cell::OnceCell;
@@ -197,7 +197,7 @@ impl ProcessPage {
     }
 
     fn sort_by(&mut self, column: usize, rows: &[ProcessRow]) {
-        let sort = Sort::COLUMNS[column];
+        let sort = COLUMNS[column].field;
         self.view.reversed = self.view.sort == sort && !self.view.reversed;
         self.view.sort = sort;
         self.rebuild(rows, false);
@@ -241,9 +241,9 @@ impl ProcessPage {
             self.header = Some(if action == PageAction::Up {
                 0
             } else {
-                Sort::COLUMNS
+                COLUMNS
                     .iter()
-                    .position(|&s| s == self.view.sort)
+                    .position(|c| c.field == self.view.sort)
                     .unwrap_or(0)
                     .min(self.last_column)
             });
@@ -264,7 +264,7 @@ impl ProcessPage {
                 Header | Sort | Left | Right => return,
                 Descendants => self.view.descendants = !self.view.descendants,
                 Fold | FoldAll if self.applications() => {
-                    if !self.view.filter.query.is_empty() {
+                    if !self.view.filter.is_empty() {
                         return;
                     }
                     let folded = &mut self.view.folded_apps;
@@ -291,7 +291,7 @@ impl ProcessPage {
                         return;
                     };
                     if self.view.mode != ProcessMode::Tree
-                        || !self.view.filter.query.is_empty()
+                        || !self.view.filter.is_empty()
                         || self.tree.get_or_init(|| ProcessTree::new(&rows)).children
                             [self.visible[self.cursor].index]
                             .is_empty()
@@ -303,7 +303,7 @@ impl ProcessPage {
                     }
                 }
                 FoldAll => {
-                    if self.view.mode != ProcessMode::Tree || !self.view.filter.query.is_empty() {
+                    if self.view.mode != ProcessMode::Tree || !self.view.filter.is_empty() {
                         return;
                     }
                     if self.view.collapsed.is_empty() {
@@ -322,7 +322,7 @@ impl ProcessPage {
                     return;
                 }
                 Clear => {
-                    self.view.filter.query.clear();
+                    self.view.filter.update(crate::ui::FilterAction::Clear);
                     self.detail = false;
                 }
                 Kill | KillTree => return,

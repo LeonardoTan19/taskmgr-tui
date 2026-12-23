@@ -1,9 +1,10 @@
-use super::{chrome, data_table, filter::Filter, selection, status_bar};
+use super::{chrome, data_table, filter::FilterState, selection, status_bar};
 use crate::{
     collect::{DomainView, SampleState},
     config::keys::Binding as B,
     core::Entry,
     i18n::tr,
+    query::{Query, field::Searchable},
     ui::{PageAction, PageCtx, Tab, layout},
 };
 use ratatui::{Frame, layout::Rect, widgets::TableState};
@@ -14,10 +15,12 @@ pub struct Columns {
     pub status_width: u16,
 }
 
-pub trait ListRow: Clone {
+pub trait ListRow: Clone + Searchable {
     type Layout;
+    fn query(text: &str) -> Query<Self> {
+        Query::new(text)
+    }
     fn same_item(&self, other: &Self) -> bool;
-    fn matches(&self, needle: &str) -> bool;
     fn summary(&self) -> String;
     fn tab(layout: &Self::Layout) -> Tab;
     fn render<'a>(
@@ -32,18 +35,13 @@ pub trait ListRow: Clone {
 
 impl ListRow for Entry {
     type Layout = Columns;
+    fn query(text: &str) -> Query<Self> {
+        Query::with_text_alias(text, Entry::STATUS, |entry| {
+            Some(entry.status.label().into())
+        })
+    }
     fn same_item(&self, other: &Self) -> bool {
         self.name == other.name && self.detail == other.detail
-    }
-    fn matches(&self, needle: &str) -> bool {
-        [
-            &self.name,
-            self.status.label(),
-            self.status.native_service().unwrap_or_default(),
-            &self.detail,
-        ]
-        .iter()
-        .any(|field| field.to_lowercase().contains(needle))
     }
     fn summary(&self) -> String {
         format!("{}  {}", self.name, self.detail)
@@ -70,7 +68,7 @@ impl ListRow for Entry {
 }
 
 pub struct EntryList<T = Entry> {
-    pub filter: Filter,
+    pub filter: FilterState<T>,
     visible: Vec<usize>,
     locale: &'static str,
     cached: Option<std::sync::Weak<Vec<T>>>,
@@ -133,11 +131,10 @@ impl<T: ListRow> EntryList<T> {
         self.cached = Some(key);
         self.locale = crate::i18n::locale();
         let rows = data.as_slice();
-        let needle = self.filter.query.to_lowercase();
         self.visible = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| needle.is_empty() || row.matches(&needle))
+            .filter(|(_, row)| self.filter.matches(row))
             .map(|(i, _)| i)
             .collect();
         let index = self
@@ -154,7 +151,7 @@ impl<T: ListRow> EntryList<T> {
 
     pub fn handle(&mut self, action: PageAction, view: &DomainView<Vec<T>>) {
         if let PageAction::Filter(edit) = action {
-            if self.filter.update(edit) {
+            if self.filter.update_with(edit, T::query) {
                 self.cached = None;
                 self.selected = None;
                 self.index = 0;
@@ -249,15 +246,15 @@ impl<T: ListRow> EntryList<T> {
             if let Some(text) = status_bar::health(view) {
                 return text;
             }
-            if !self.filter.query.is_empty() {
-                return status_bar::filter(&self.filter.query, self.visible.is_empty());
+            if !self.filter.is_empty() {
+                return status_bar::filter(self.filter.text(), self.visible.is_empty());
             }
             selected.map_or_else(|| tr("listing.empty").into(), ListRow::summary)
         });
         if ctx.confirm.is_none() {
             let mut hints = vec![(B::Filter, tr("key.filter"))];
 
-            if !self.filter.query.is_empty() {
+            if !self.filter.is_empty() {
                 hints.push((B::Clear, tr("key.clear")));
             }
             if !ctx.readonly

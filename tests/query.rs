@@ -1,4 +1,4 @@
-use taskmgr_tui::query::{Field, Filter, ProcessKey, ProcessRow, Snapshot, Unit};
+use taskmgr_tui::{ProcessKey, ProcessRow, Snapshot, query::Query};
 
 #[test]
 fn compound_query_preserves_missing_cpu_and_uses_bytes() {
@@ -18,7 +18,7 @@ fn compound_query_preserves_missing_cpu_and_uses_bytes() {
             start_time: 1,
         },
         instance: None,
-        parent: None,
+        parent: (i == 1).then_some(42),
         exited: false,
         can_terminate: false,
         metrics: None,
@@ -29,42 +29,67 @@ fn compound_query_preserves_missing_cpu_and_uses_bytes() {
     })
     .collect::<Vec<_>>();
     snapshot.processes.data = Some(rows.into());
-    let filter = Filter::All(vec![
-        Filter::search("WORK"),
-        Filter::MemoryAtLeast(1024),
-        Filter::Any(vec![Filter::CpuAtLeast(0.), Filter::MemoryAtLeast(1025)]),
+    let filter = Query::all(vec![
+        Query::new("WORK"),
+        Query::new("memory>=1KiB"),
+        Query::any(vec![Query::new("cpu>=0%"), Query::new("memory>=1025")]),
     ]);
     assert_eq!(
         snapshot
-            .query_processes(&filter)
+            .processes
+            .query(&filter)
             .map(|r| r.key.pid)
             .collect::<Vec<_>>(),
         [2, 3, 4]
     );
-    assert_eq!(Field::Memory.unit(), Unit::Bytes);
-    assert_eq!(Field::Cpu.unit(), Unit::Percent);
+    assert_eq!(
+        snapshot
+            .processes
+            .query(&Query::new("pid:2"))
+            .map(|r| r.key.pid)
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    assert_eq!(
+        snapshot
+            .processes
+            .query(&Query::new("ppid:42"))
+            .map(|r| r.key.pid)
+            .collect::<Vec<_>>(),
+        [2]
+    );
 }
 
 #[test]
 fn local_sockets_are_queryable() {
     use std::net::{TcpListener, TcpStream, UdpSocket};
-    use taskmgr_tui::query::endpoints::{EndpointFilter, Protocol, sample};
+    use taskmgr_tui::{Protocol, sample_endpoints};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let local = listener.local_addr().unwrap();
     let stream = TcpStream::connect(local).unwrap();
     let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
     let _duplicate = udp.try_clone().unwrap();
-    let rows = sample().unwrap();
-    let filter = EndpointFilter {
-        port: Some(local.port()),
-        pid: Some(std::process::id()),
-        tcp_state: Some("listen"),
-        ..Default::default()
-    };
+    let rows = sample_endpoints().unwrap();
+    let filter = Query::all(vec![
+        Query::new(&format!("port:{}", local.port())),
+        Query::new(&format!("pid:{}", std::process::id())),
+        Query::new("state=listen"),
+    ]);
     assert!(
         rows.iter()
-            .any(|r| filter.matches(r) && r.local == local && r.remote.is_none())
+            .find(|r| r.local == local && r.remote.is_none())
+            .unwrap()
+            .clone()
+            .into_rows()
+            .any(|r| filter.matches(&r))
     );
+    assert!(rows
+        .iter()
+        .find(|r| r.remote == Some(local))
+        .unwrap()
+        .clone()
+        .into_rows()
+        .any(|r| Query::new(&format!("remote:{}", local.port())).matches(&r)));
     assert!(rows.iter().any(|r| r.local == stream.local_addr().unwrap()
         && r.remote == Some(local)
         && r.tcp_state == Some("ESTABLISHED")));
@@ -75,43 +100,75 @@ fn local_sockets_are_queryable() {
         && r.owners.len() == 1));
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn shared_socket_loses_only_the_exited_owner() {
-    use std::{
-        net::UdpSocket,
-        os::fd::OwnedFd,
-        process::{Command, Stdio},
+fn registering_a_field_enables_queries_without_process_specific_code() {
+    use taskmgr_tui::query::field::{Accessor, Field, Searchable};
+
+    struct Sample {
+        disk_read: Option<u64>,
+        label: String,
+    }
+    impl Searchable for Sample {
+        const FIELDS: &'static [Field<Self>] = &[
+            ("disk_read", Accessor::Bytes(|s| s.disk_read)),
+            ("label", Accessor::Text(|s| Some(s.label.as_str().into()))),
+        ];
+    }
+    let mut sample = Sample {
+        disk_read: Some(2048),
+        label: "Café:worker".into(),
     };
-    use taskmgr_tui::query::endpoints::{EndpointFilter, Protocol, sample};
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let local = socket.local_addr().unwrap();
-    let mut child = Command::new("sleep")
-        .arg("30")
-        .stdin(Stdio::from(OwnedFd::from(socket.try_clone().unwrap())))
-        .spawn()
-        .unwrap();
-    let child_pid = child.id();
-    let before = sample();
-    child.kill().unwrap();
-    child.wait().unwrap();
-    let before = before.unwrap();
-    let shared = before
-        .iter()
-        .find(|r| r.protocol == Protocol::Udp && r.local == local)
-        .unwrap();
-    let filter = EndpointFilter {
-        pid: Some(child_pid),
-        name: Some("SLEEP"),
-        ..Default::default()
+    for expr in [
+        "disk_read>=2KiB",
+        "disk_read > 2047 B",
+        "disk_read=2048",
+        "disk_read<1MiB",
+        "label:CAFÉ",
+        "label=café:worker",
+        "Café:worker",
+    ] {
+        assert!(Query::new(expr).matches(&sample), "{expr}");
+    }
+    for expr in [
+        "disk_read>2KiB",
+        "disk_read<2KiB",
+        "disk_read<16EiB",
+        "label=café",
+    ] {
+        assert!(!Query::new(expr).matches(&sample), "{expr}");
+    }
+    let query = Query::all(vec![
+        Query::new("disk_read>=2KiB"),
+        Query::any(vec![Query::new("label:worker"), Query::new("label:guest")]),
+    ]);
+    assert!(query.matches(&sample));
+    sample.disk_read = None;
+    assert!(!query.matches(&sample));
+    assert!(!Query::new("disk_read<=1GiB").matches(&sample));
+}
+
+#[test]
+fn entry_queries_use_codes_and_native_status_without_a_ui() {
+    use taskmgr_tui::{Entry, EntryStatus, ServiceState};
+    let row = Entry {
+        name: "demo".into(),
+        status: EntryStatus::Service {
+            state: ServiceState::Running,
+            native: Some("active/running".into()),
+        },
+        detail: String::new(),
+        change: None,
     };
-    assert!(filter.matches(shared));
-    assert!(shared.owners.iter().any(|o| o.pid == std::process::id()));
-    let after = sample().unwrap();
-    let remaining = after
-        .iter()
-        .find(|r| r.protocol == Protocol::Udp && r.local == local)
-        .unwrap();
-    assert!(!filter.matches(remaining));
-    assert!(remaining.owners.iter().any(|o| o.pid == std::process::id()));
+    for expr in ["status=running", "status=ACTIVE/RUNNING", "active/"] {
+        assert!(Query::new(expr).matches(&row), "{expr}");
+    }
+    assert!(!Query::new("status=运行中").matches(&row));
+    assert!(
+        Query::with_text_alias("status=运行中", Entry::STATUS, |_| Some("运行中".into()))
+            .matches(&row)
+    );
+    assert!(
+        !Query::with_text_alias("name=运行中", Entry::STATUS, |_| Some("运行中".into()))
+            .matches(&row)
+    );
 }

@@ -350,7 +350,7 @@ fn filters_case_insensitive_names_and_partial_pids() {
     let mut view = super::tree::View::default();
     let tree = std::cell::OnceCell::new();
     for (query, index) in [("kWorK", 0), ("程-éD", 1), ("234", 0)] {
-        view.filter.query = query.into();
+        view.filter.set(query.into());
         let visible = view.flatten(&rows, &tree);
         assert_eq!(visible.len(), 1, "{query}");
         assert_eq!(visible[0].index, index, "{query}");

@@ -432,7 +432,7 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
     let original = crate::i18n::locale();
     crate::i18n::select("zh-CN");
     render(&mut pages);
-    for query in ["活动中", "运行中", "active/running"] {
+    let apply = |pages: &mut Pages, query: &str| {
         for edit in [FilterAction::Clear, FilterAction::Begin]
             .into_iter()
             .chain(query.chars().map(FilterAction::Input))
@@ -440,9 +440,28 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
         {
             pages.handle(PageAction::Filter(edit), &ctx);
         }
-        let screen = render(&mut pages);
-        assert_eq!(screen.contains("demo.service"), query != "活动中");
+    };
+    for query in [
+        "活动中",
+        "运行中",
+        "status=running",
+        "status:ACTIVE",
+        "active/running",
+    ] {
+        apply(&mut pages, query);
+        assert_eq!(
+            render(&mut pages).contains("demo.service"),
+            query != "活动中",
+            "{query}"
+        );
     }
+    apply(&mut pages, "status=运行中");
+    assert!(render(&mut pages).contains("demo.service"));
+    crate::i18n::select("en-US");
+    assert!(!render(&mut pages).contains("demo.service"));
+    crate::i18n::select("zh-CN");
+    assert!(render(&mut pages).contains("demo.service"));
+    pages.handle(PageAction::Filter(FilterAction::Clear), &ctx);
     crate::i18n::select("en-US");
     let screen = render(&mut pages);
     assert!(screen.contains("Running"));

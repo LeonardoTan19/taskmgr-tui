@@ -2,10 +2,7 @@ use super::{
     state::identity,
     tree::{View, Visible},
 };
-use crate::{
-    core::{Application, ProcessRow},
-    query::Search,
-};
+use crate::core::{Application, ProcessRow};
 use std::collections::HashMap;
 
 pub struct Summary {
@@ -60,7 +57,8 @@ fn roots(rows: &[ProcessRow]) -> Vec<Option<usize>> {
 }
 
 impl View {
-    pub(super) fn apps(&self, rows: &[ProcessRow], filter: &Search) -> Vec<Visible> {
+    pub(super) fn apps(&self, rows: &[ProcessRow]) -> Vec<Visible> {
+        let filter = &self.filter;
         let roots = roots(rows);
         let mut members = vec![Vec::new(); rows.len()];
         for (i, root) in roots.iter().enumerate() {
@@ -110,7 +108,7 @@ impl View {
                 count,
                 partial,
             }));
-            if self.filter.query.is_empty() && self.folded_apps.contains(&identity(&rows[i])) {
+            if filter.is_empty() && self.folded_apps.contains(&identity(&rows[i])) {
                 item.marker = "▸ ";
                 children.clear();
             } else {

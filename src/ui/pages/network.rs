@@ -42,7 +42,7 @@ impl Page for NetworkPage {
 
 use crate::{
     common::clean_name,
-    core::{EndpointRow, Protocol},
+    core::EndpointRow,
     i18n::tr,
     ui::{Tab, theme::palette},
 };
@@ -64,26 +64,6 @@ fn address(addr: SocketAddr, width: u16) -> String {
     let suffix = format!(":{}", addr.port());
     let prefix = width.saturating_sub(suffix.len() + 1);
     format!("{}…{suffix}", &text[..prefix])
-}
-
-impl EndpointRow {
-    fn protocol_label(&self) -> &'static str {
-        match self.protocol {
-            Protocol::Tcp => "TCP",
-            Protocol::Udp => "UDP",
-        }
-    }
-    fn process_name(&self) -> &str {
-        self.owner
-            .as_ref()
-            .and_then(|o| o.name.as_deref())
-            .unwrap_or("?")
-    }
-    fn pid(&self) -> String {
-        self.owner
-            .as_ref()
-            .map_or_else(|| "?".into(), |o| o.pid.to_string())
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -161,19 +141,8 @@ impl ListRow for EndpointRow {
             && self.remote == other.remote
             && self.owner.as_ref().map(|o| o.pid) == other.owner.as_ref().map(|o| o.pid)
     }
-    fn matches(&self, needle: &str) -> bool {
-        self.summary().to_lowercase().contains(needle)
-    }
     fn summary(&self) -> String {
-        format!(
-            "{} {}  {}  {}  {} {}",
-            self.protocol_label(),
-            self.local,
-            self.remote.map(|r| r.to_string()).unwrap_or_default(),
-            self.tcp_state.unwrap_or_default(),
-            self.pid(),
-            self.process_name()
-        )
+        self.search_summary()
     }
     fn render<'a>(
         frame: &mut Frame<'_>,
@@ -200,7 +169,7 @@ mod tests {
     use super::*;
     use crate::{
         collect::{SampleState, Snapshot},
-        core::Owner,
+        core::{Owner, Protocol},
         ui::FilterAction,
     };
     use ratatui::{Terminal, backend::TestBackend};

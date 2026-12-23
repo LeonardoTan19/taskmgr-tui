@@ -14,6 +14,15 @@ mod logging;
 mod query;
 #[cfg(feature = "query")]
 pub mod query;
+#[cfg(feature = "query")]
+pub use crate::{
+    collect::{DomainView, Snapshot},
+    core::{
+        Endpoint, EndpointRow, Entry, EntryStatus, Owner, ProcessField, ProcessKey, ProcessRow,
+        Protocol, ServiceState, SessionState,
+    },
+    sources::endpoints::sample as sample_endpoints,
+};
 mod record;
 mod replay;
 mod sources;

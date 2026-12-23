@@ -9,6 +9,7 @@
   <p>
     <a href="docs/ARCHITECTURE.md"><strong>架构文档</strong></a> ·
     <a href="docs/KEYBINDINGS.md"><strong>按键手册</strong></a> ·
+    <a href="docs/QUERY.md">查询与过滤</a> ·
     <a href="docs/ROADMAP.md"><strong>路线图</strong></a> ·
     <a href="CHANGELOG.md"><strong>更新记录</strong></a> ·
     <a href="https://github.com/LeonardoTan19/taskmgr-tui/issues">报告问题</a>

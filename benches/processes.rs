@@ -33,7 +33,7 @@ fn processes(c: &mut Criterion) {
         ..Default::default()
     };
     for (name, query) in [("sort", ""), ("filter_sort", "worker-1")] {
-        view.filter.query = query.into();
+        view.filter.set(query.into());
         c.bench_function(&format!("processes/{name}/10000"), |b| {
             b.iter(|| view.flatten(black_box(&rows), &tree))
         });

@@ -1,3 +1,4 @@
+use crate::query::field::{Accessor, Field, Searchable};
 use std::net::SocketAddr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,4 +32,98 @@ pub struct EndpointRow {
     pub remote: Option<SocketAddr>,
     pub tcp_state: Option<&'static str>,
     pub owner: Option<Owner>,
+}
+
+impl Endpoint {
+    /// Keep owner predicates correlated, and retain sockets with unknown owners.
+    pub fn into_rows(self) -> impl Iterator<Item = EndpointRow> {
+        let unknown = self.owners.is_empty().then_some(None);
+        self.owners
+            .into_iter()
+            .map(Some)
+            .chain(unknown)
+            .map(move |owner| EndpointRow {
+                protocol: self.protocol,
+                local: self.local,
+                remote: self.remote,
+                tcp_state: self.tcp_state,
+                owner,
+            })
+    }
+}
+
+impl EndpointRow {
+    pub(crate) fn protocol_label(&self) -> &'static str {
+        match self.protocol {
+            Protocol::Tcp => "TCP",
+            Protocol::Udp => "UDP",
+        }
+    }
+    pub(crate) fn process_name(&self) -> &str {
+        self.owner
+            .as_ref()
+            .and_then(|o| o.name.as_deref())
+            .unwrap_or("?")
+    }
+    pub(crate) fn pid(&self) -> String {
+        self.owner
+            .as_ref()
+            .map_or_else(|| "?".into(), |o| o.pid.to_string())
+    }
+    pub(crate) fn search_summary(&self) -> String {
+        format!(
+            "{} {}  {}  {}  {} {}",
+            self.protocol_label(),
+            self.local,
+            self.remote.map(|r| r.to_string()).unwrap_or_default(),
+            self.tcp_state.unwrap_or_default(),
+            self.pid(),
+            self.process_name()
+        )
+    }
+}
+impl Searchable for EndpointRow {
+    const FIELDS: &'static [Field<Self>] = &[
+        (
+            "protocol",
+            Accessor::Text(|r| Some(r.protocol_label().into())),
+        ),
+        (
+            "local",
+            Accessor::Text(|r| Some(r.local.to_string().into())),
+        ),
+        (
+            "remote",
+            Accessor::Text(|r| r.remote.map(|a| a.to_string().into())),
+        ),
+        ("state", Accessor::Text(|r| r.tcp_state.map(Into::into))),
+        ("pid", Accessor::Identifier(|r| Some(r.owner.as_ref()?.pid))),
+        (
+            "name",
+            Accessor::Text(|r| r.owner.as_ref()?.name.as_deref().map(Into::into)),
+        ),
+    ];
+
+    const NAMED_ONLY: &'static [Field<Self>] = &[
+        (
+            "port",
+            Accessor::Identifier(|r| Some(r.local.port().into())),
+        ),
+        (
+            "port",
+            Accessor::Identifier(|r| r.remote.map(|a| a.port().into())),
+        ),
+        (
+            "ip",
+            Accessor::Text(|r| Some(r.local.ip().to_string().into())),
+        ),
+        (
+            "ip",
+            Accessor::Text(|r| r.remote.map(|a| a.ip().to_string().into())),
+        ),
+    ];
+
+    fn extra_text(&self, needle: &str) -> Option<std::borrow::Cow<'_, str>> {
+        (needle.contains(' ') || needle.contains('?')).then(|| self.search_summary().into())
+    }
 }
