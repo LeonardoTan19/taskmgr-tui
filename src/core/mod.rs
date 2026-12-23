@@ -57,14 +57,3 @@ impl Change {
         }
     }
 }
-
-impl Domain {
-    pub const ORDER: [Self; 6] = [
-        Self::Processes,
-        Self::Performance,
-        Self::Services,
-        Self::Startup,
-        Self::Sessions,
-        Self::Network,
-    ];
-}

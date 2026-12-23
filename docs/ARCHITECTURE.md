@@ -137,7 +137,7 @@ main ──> app ──> ui ──────────> collect ──> sour
 
 | 文件 | 内容 |
 |---|---|
-| `core/mod.rs` | 页签域与顺序、变更目标、数据源错误 |
+| `core/mod.rs` | 页签域、变更目标、数据源错误 |
 | `core/entry.rs` | 通用列表条目、状态和可查询字段 |
 | `core/endpoint.rs` | 套接字、持有者、网络行与可查询字段 |
 | `core/process.rs` | 进程条目、可查询字段、展示键 `ProcessKey` 与操作目标 `ProcessTarget` |
@@ -896,9 +896,9 @@ filter = "f"
 
 ### 新增页签
 
-1. 在 `core/mod.rs` 扩展 `Domain` 和 `Domain::ORDER`。需要新数据时按上节接入，复用数据时也要检查帧读取与采样调度。
-2. 参照 [服务页](../src/ui/pages/services/) 建立页面模块，按 `ui/pages/page.rs` 实现 `Page`。在 `ui/pages/mod.rs` 声明模块、添加 `Pages` 字段并扩展 `dispatch!`。
-3. 在 `ui/widgets/chrome.rs` 的 `tab_labels` 补齐长短标题和数组长度，在两份语言文件中添加文案。前后切页自动使用 `Domain::ORDER`。
+1. 在 `core/mod.rs` 扩展 `Domain`。需要新数据时按上节接入，复用数据时也要检查帧读取与采样调度。
+2. 参照 [服务页](../src/ui/pages/services/) 建立页面模块，按 `ui/pages/page.rs` 实现 `Page`。在 `ui/pages/mod.rs` 声明模块，并在 `register_pages!` 中按显示顺序注册域、页面字段、类型和长短标题键。
+3. 在两份语言文件中添加文案。页面分发、前后切页、页签标题和鼠标命中共用注册声明。
 4. 复用已有动作与焦点。新增键位时同步检查 `PageAction`、`config/keys.rs`、`config/default.toml` 和 `app/keymap.rs`。
 5. 写操作通过 `PageIntent` 表达。检查 `app/confirmation.rs` 的目标固定、`commands/mod.rs` 的请求与结果、`commands/executor.rs` 的执行和刷新域。
 6. 在 `ui/pages/tests.rs` 与 `app/dispatch/tests.rs` 验证渲染、双向切页、过滤与确认。

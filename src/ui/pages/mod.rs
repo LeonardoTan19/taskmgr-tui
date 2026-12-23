@@ -12,32 +12,47 @@ pub use crate::core::Domain as Tab;
 
 use page::{Page, PageAction, PageCtx, PageIntent};
 
-#[derive(Default)]
-pub struct Pages {
-    pub processes: processes::ProcessPage,
-    performance: performance::PerformancePage,
-    services: services::ServicesPage,
-    startup: startup::StartupPage,
-    users: users::UsersPage,
-    network: network::NetworkPage,
-    settings: Option<settings::SettingsPage>,
-    pub active: Tab,
-    entered: Option<Tab>,
-    screen: ratatui::layout::Rect,
-    readonly: bool,
-}
+macro_rules! register_pages {
+    ($($tab:ident => $vis:vis $field:ident: $page:ident, $full:literal, $short:literal;)+) => {
+        #[derive(Default)]
+        pub struct Pages {
+            $($vis $field: $field::$page,)+
+            settings: Option<settings::SettingsPage>,
+            pub active: Tab,
+            entered: Option<Tab>,
+            screen: ratatui::layout::Rect,
+            readonly: bool,
+        }
 
-macro_rules! dispatch {
-    ($pages:ident $($borrow:ident)?, $method:ident $(, $arg:expr)*) => {
-        match $pages.active {
-            Tab::Processes => Page::$method(&$($borrow)? $pages.processes $(, $arg)*),
-            Tab::Performance => Page::$method(&$($borrow)? $pages.performance $(, $arg)*),
-            Tab::Services => Page::$method(&$($borrow)? $pages.services $(, $arg)*),
-            Tab::Startup => Page::$method(&$($borrow)? $pages.startup $(, $arg)*),
-            Tab::Network => Page::$method(&$($borrow)? $pages.network $(, $arg)*),
-            Tab::Sessions => Page::$method(&$($borrow)? $pages.users $(, $arg)*),
+        impl Tab {
+            pub const ORDER: [Self; [$(Self::$tab),+].len()] = [$(Self::$tab),+];
+
+            pub(in crate::ui) fn labels(self) -> (&'static str, &'static str) {
+                use crate::i18n::tr;
+                match self {
+                    $(Self::$tab => (tr($full), tr($short)),)+
+                }
+            }
+        }
+
+        impl Pages {
+            fn current(&self) -> &dyn Page {
+                match self.active { $(Tab::$tab => &self.$field,)+ }
+            }
+            fn current_mut(&mut self) -> &mut dyn Page {
+                match self.active { $(Tab::$tab => &mut self.$field,)+ }
+            }
         }
     };
+}
+
+register_pages! {
+    Processes => pub processes: ProcessPage, "tab.processes", "tab.proc";
+    Performance => performance: PerformancePage, "tab.performance", "tab.perf";
+    Services => services: ServicesPage, "tab.services", "tab.svc";
+    Startup => startup: StartupPage, "tab.startup", "tab.boot";
+    Sessions => users: UsersPage, "tab.sessions", "tab.login";
+    Network => network: NetworkPage, "tab.network", "tab.net";
 }
 
 impl Pages {
@@ -99,16 +114,16 @@ impl Pages {
         self.performance.window = Some(window);
     }
     pub fn editing(&self) -> bool {
-        dispatch!(self, editing)
+        self.current().editing()
     }
     pub fn confirm_visible(&self) -> bool {
-        dispatch!(self, confirm_visible)
+        self.current().confirm_visible()
     }
     pub fn focus(&self) -> crate::config::keys::Focus {
-        dispatch!(self, focus)
+        self.current().focus()
     }
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
-        dispatch!(self mut, handle, action, ctx)
+        self.current_mut().handle(action, ctx)
     }
     fn accepts_mouse(&self) -> bool {
         !self.screen.is_empty() && !self.editing() && self.entered == Some(self.active)
@@ -129,7 +144,7 @@ impl Pages {
         {
             return None;
         }
-        let control = dispatch!(self, shortcut, event.column, event.row)?;
+        let control = self.current().shortcut(event.column, event.row)?;
         let modal = self.editing() || self.confirm_visible();
         (modal != matches!(control, crate::ui::Control::Key(_))).then_some(control)
     }
@@ -147,7 +162,7 @@ impl Pages {
         }
         if !self.screen.is_empty()
             && self.entered == Some(self.active)
-            && dispatch!(self mut, advance_footer, event)
+            && self.current_mut().advance_footer(event)
         {
             return true;
         }
@@ -163,7 +178,7 @@ impl Pages {
             self.active = tab;
             return changed;
         }
-        dispatch!(self mut, mouse, event)
+        self.current_mut().mouse(event)
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         if let Some(page) = self.settings.as_mut() {
@@ -178,6 +193,6 @@ impl Pages {
         };
         self.readonly = ctx.readonly;
         let enter = self.entered.replace(self.active) != Some(self.active);
-        dispatch!(self mut, render, enter, frame, ctx)
+        self.current_mut().render(enter, frame, ctx)
     }
 }

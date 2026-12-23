@@ -20,14 +20,7 @@ fn read_badge(width: usize, readonly: bool) -> Option<&'static str> {
 
 fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; Tab::ORDER.len()] {
     let badge = read_badge(width, readonly);
-    let labels = Tab::ORDER.map(|tab| match tab {
-        Tab::Processes => (tr("tab.processes"), tr("tab.proc")),
-        Tab::Performance => (tr("tab.performance"), tr("tab.perf")),
-        Tab::Services => (tr("tab.services"), tr("tab.svc")),
-        Tab::Startup => (tr("tab.startup"), tr("tab.boot")),
-        Tab::Network => (tr("tab.network"), tr("tab.net")),
-        Tab::Sessions => (tr("tab.sessions"), tr("tab.login")),
-    });
+    let labels = Tab::ORDER.map(Tab::labels);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     let needed = labels
         .iter()
