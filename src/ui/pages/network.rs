@@ -44,18 +44,23 @@ use crate::{
     common::clean_name,
     core::EndpointRow,
     i18n::tr,
-    ui::{Tab, theme::palette},
+    ui::{
+        Tab,
+        widgets::data_table::{self, Column},
+    },
 };
 use ratatui::{
     Frame,
     layout::{Constraint, Rect},
-    style::{Color, Style, Stylize},
-    widgets::{Row, Table, TableState},
+    widgets::TableState,
 };
 use std::net::SocketAddr;
 
-fn address(addr: SocketAddr, width: u16) -> String {
+fn address(addr: SocketAddr, constraint: Constraint) -> String {
     let text = addr.to_string();
+    let Constraint::Length(width) = constraint else {
+        return text;
+    };
     let width = usize::from(width);
     if text.len() <= width {
         return text;
@@ -66,68 +71,56 @@ fn address(addr: SocketAddr, width: u16) -> String {
     format!("{}…{suffix}", &text[..prefix])
 }
 
-#[derive(Clone, Copy)]
-enum Column {
-    Protocol,
-    Local(u16),
-    Remote(u16),
-    State,
-    Pid,
-    Process,
-}
-
-impl Column {
-    fn layout(width: u16) -> Vec<(Self, &'static str, Constraint)> {
-        use Constraint::{Fill, Length};
-        let mut columns = Vec::with_capacity(6);
-        let full = width >= 96;
-        let remote = width >= 72;
-        let state = width >= 54;
-        // Reserve space for the selection marker, gaps, PID and process name.
-        let address_width = match width {
-            0..=53 => width.saturating_sub(23).max(7),
-            54..=71 => width - 33,
-            72..=95 => ((width - 37) / 2).min(23),
-            _ => ((width - 49) / 2).min(53),
-        };
-        columns.push((Self::Protocol, tr("column.protocol"), Length(5)));
-        columns.push((
-            Self::Local(address_width),
-            tr("column.local"),
+fn columns(width: u16) -> Vec<Column<EndpointRow>> {
+    use Constraint::{Fill, Length};
+    let mut columns = Vec::with_capacity(6);
+    let full = width >= 96;
+    let remote = width >= 72;
+    let state = width >= 54;
+    // Reserve space for the selection marker, gaps, PID and process name.
+    let address_width = match width {
+        0..=53 => width.saturating_sub(23).max(7),
+        54..=71 => width - 33,
+        72..=95 => ((width - 37) / 2).min(23),
+        _ => ((width - 49) / 2).min(53),
+    };
+    columns.push(Column::<EndpointRow>::new(
+        tr("column.protocol"),
+        Length(5),
+        |row, _| row.protocol_label().into(),
+    ));
+    columns.push(Column::new(
+        tr("column.local"),
+        Length(address_width),
+        |row, width| address(row.local, width).into(),
+    ));
+    if remote {
+        columns.push(Column::new(
+            tr("column.peer"),
             Length(address_width),
+            |row, width| {
+                row.remote
+                    .map(|addr| address(addr, width).into())
+                    .unwrap_or_default()
+            },
         ));
-        if remote {
-            columns.push((
-                Self::Remote(address_width),
-                tr("column.peer"),
-                Length(address_width),
-            ));
-        }
-        if state {
-            columns.push((
-                Self::State,
-                tr("column.tcp_state"),
-                Length(if full { 14 } else { 11 }),
-            ));
-        }
-        columns.push((Self::Pid, "PID", Length(if full { 10 } else { 7 })));
-        columns.push((Self::Process, tr("column.process"), Fill(1)));
-        columns
     }
-
-    fn value(self, row: &EndpointRow) -> String {
-        match self {
-            Self::Protocol => row.protocol_label().into(),
-            Self::Local(width) => address(row.local, width),
-            Self::Remote(width) => row
-                .remote
-                .map(|addr| address(addr, width))
-                .unwrap_or_default(),
-            Self::State => row.tcp_state.unwrap_or_default().into(),
-            Self::Pid => row.pid(),
-            Self::Process => clean_name(row.process_name()).into_owned(),
-        }
+    if state {
+        columns.push(Column::new(
+            tr("column.tcp_state"),
+            Length(if full { 14 } else { 11 }),
+            |row, _| row.tcp_state.unwrap_or_default().into(),
+        ));
     }
+    columns.push(Column::new(
+        "PID",
+        Length(if full { 10 } else { 7 }),
+        |row, _| row.pid().into(),
+    ));
+    columns.push(Column::new(tr("column.process"), Fill(1), |row, _| {
+        clean_name(row.process_name())
+    }));
+    columns
 }
 
 impl ListRow for EndpointRow {
@@ -151,16 +144,7 @@ impl ListRow for EndpointRow {
         rows: impl Iterator<Item = &'a Self>,
         state: &mut TableState,
     ) {
-        let columns = Column::layout(body.width);
-        let header = Row::new(columns.iter().map(|(_, title, _)| *title));
-        let widths = columns.iter().map(|(_, _, width)| *width);
-        let lines =
-            rows.map(|row| Row::new(columns.iter().map(|(column, _, _)| column.value(row))));
-        let table = Table::new(lines, widths)
-            .header(header.bold().bg(palette().panel))
-            .highlight_symbol("› ")
-            .row_highlight_style(Style::new().bg(palette().accent).fg(Color::Black));
-        frame.render_stateful_widget(table, body, state);
+        data_table::draw(frame, body, &columns(body.width), rows, state);
     }
 }
 
@@ -173,6 +157,19 @@ mod tests {
         ui::FilterAction,
     };
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn responsive_columns_keep_the_port_visible() {
+        for (width, count) in [(53, 4), (54, 5), (71, 5), (72, 6), (95, 6), (96, 6)] {
+            assert_eq!(columns(width).len(), count);
+        }
+        let addr = "[2001:db8:abcd:ffff::1]:65535".parse().unwrap();
+        for width in [7, 12, 23] {
+            let text = address(addr, Constraint::Length(width));
+            assert_eq!(text.chars().count(), usize::from(width));
+            assert!(text.ends_with("…:65535"));
+        }
+    }
 
     #[test]
     fn combined_addresses_and_filter_hidden_remote_after_resize() {

@@ -56,14 +56,29 @@ impl ListRow for Entry {
         rows: impl Iterator<Item = &'a Self>,
         state: &mut TableState,
     ) {
-        data_table::draw(
-            frame,
-            body,
-            layout.labels.map(tr),
-            layout.status_width,
-            rows,
-            state,
-        );
+        use crate::common::clean_name;
+        use data_table::Column;
+        use ratatui::layout::Constraint::{Fill, Length, Percentage};
+
+        let [name, status, detail] = layout.labels.map(tr);
+        let [name_width, status_width, detail_width] = if body.width < 54 {
+            [Fill(1), Length(12), Length(0)]
+        } else {
+            [Percentage(37), Length(layout.status_width), Fill(1)]
+        };
+        let columns = [
+            Column::<Entry>::new(name, name_width, |r, _| clean_name(&r.name)),
+            Column::new(status, status_width, |r, _| clean_name(r.status.label())),
+            Column::new(detail, detail_width, |r, _| {
+                match r.status.native_service() {
+                    Some(native) => {
+                        format!("{}  [{}]", clean_name(&r.detail), clean_name(native)).into()
+                    }
+                    None => clean_name(&r.detail),
+                }
+            }),
+        ];
+        data_table::draw(frame, body, &columns, rows, state);
     }
 }
 

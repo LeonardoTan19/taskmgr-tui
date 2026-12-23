@@ -122,7 +122,7 @@ mod tests {
                     "Description",
                     "Source",
                     "TTY/State",
-                    "TCP state:Port",
+                    "Local address:Port",
                 ],
             ),
             (

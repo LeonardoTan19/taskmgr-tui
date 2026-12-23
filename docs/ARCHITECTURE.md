@@ -219,7 +219,7 @@ sysinfo 覆盖情况：
 - Windows 启动项：注册表 Run 键与 Startup 文件夹。
 - Linux 登录会话：utmp；Windows：WTS 会话枚举。
 
-服务、启动项和登录会话各用一个采样线程，分别发布只保留最新值的 `DomainView<Vec<Entry>>`。网络端点按持有者拆分为 `EndpointRow`，保留结构化地址、端口和进程信息，界面仅为可见行生成表格单元格。
+服务、启动项和登录会话各用一个采样线程，分别发布只保留最新值的 `DomainView<Vec<Entry>>`。网络端点按持有者拆分为 `EndpointRow`，保留结构化地址、端口和进程信息，服务、启动项、登录会话和网络页共用 `ui/widgets/data_table.rs`。每列声明标题、宽度与单元格取值函数，界面仅为可见行生成表格单元格。
 三个页签分别在 `pages/services/`、`pages/startup/`、`pages/users/` 选择快照域、定义列和可用操作。
 各页签实现 `Page`，各自持有列表状态。过滤、导航、表格和确认框由 `ui/widgets/` 提供，页签可独立替换其中任一部分。
 `Entry.change` 保存可执行的目标与方向。会话、过渡中的服务和未知开关状态不提供写动作。

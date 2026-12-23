@@ -83,13 +83,14 @@ fn local_sockets_are_queryable() {
             .into_rows()
             .any(|r| filter.matches(&r))
     );
-    assert!(rows
-        .iter()
-        .find(|r| r.remote == Some(local))
-        .unwrap()
-        .clone()
-        .into_rows()
-        .any(|r| Query::new(&format!("remote:{}", local.port())).matches(&r)));
+    assert!(
+        rows.iter()
+            .find(|r| r.remote == Some(local))
+            .unwrap()
+            .clone()
+            .into_rows()
+            .any(|r| Query::new(&format!("remote:{}", local.port())).matches(&r))
+    );
     assert!(rows.iter().any(|r| r.local == stream.local_addr().unwrap()
         && r.remote == Some(local)
         && r.tcp_state == Some("ESTABLISHED")));
