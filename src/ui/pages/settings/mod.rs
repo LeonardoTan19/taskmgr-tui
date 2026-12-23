@@ -41,8 +41,7 @@ pub(super) enum Outcome {
 }
 
 fn label(path: &str, fallback: &str) -> String {
-    crate::_rust_i18n_try_translate(crate::i18n::locale(), format!("settings.fields.{path}"))
-        .map(|s| s.into_owned())
+    crate::i18n::tr_owned(&format!("settings.fields.{path}"))
         .unwrap_or_else(|| crate::common::clean_name(fallback).into_owned())
 }
 

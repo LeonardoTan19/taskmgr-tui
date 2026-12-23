@@ -1,38 +1,27 @@
-use crate::i18n::tr;
-use clap::{CommandFactory, FromArgMatches, Parser};
+use crate::common::LANGUAGE_CHOICES;
+use clap::{CommandFactory, FromArgMatches, Parser, builder::PossibleValuesParser};
 
 const LOG_LEVELS: &[&str] = &["off", "error", "warn", "info", "debug", "trace"];
-
-fn parse_choice(input: &str, values: &'static [&'static str]) -> Result<String, String> {
-    if values.contains(&input) {
-        return Ok(input.to_owned());
-    }
-    Err(msg!("cli.invalid_value", values = values.join(", ")))
-}
-
-fn parse_language(input: &str) -> Result<String, String> {
-    parse_choice(input, crate::i18n::LANGUAGE_CHOICES)
-}
-
-fn parse_level(input: &str) -> Result<String, String> {
-    parse_choice(input, LOG_LEVELS)
-}
 
 #[derive(Parser)]
 #[command(version)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
-    /// 界面语言
-    #[arg(global = true, long, value_parser = parse_language)]
+    #[arg(
+        global = true,
+        long,
+        value_parser = PossibleValuesParser::new(LANGUAGE_CHOICES.iter().copied())
+    )]
     pub lang: Option<String>,
-    /// 日志级别
-    #[arg(global = true, long, value_parser = parse_level)]
+    #[arg(
+        global = true,
+        long,
+        value_parser = PossibleValuesParser::new(LOG_LEVELS.iter().copied())
+    )]
     pub log_level: Option<String>,
-    /// 只允许查看，禁止结束进程、启停服务和切换启动项
     #[arg(global = true, long)]
     pub readonly: bool,
-    /// 从指定的 TOML 文件加载采样周期、历史点数与只读设置
     #[arg(global = true, long, value_name = "PATH")]
     pub config: Option<std::path::PathBuf>,
 }
@@ -54,6 +43,81 @@ impl crate::config::Settings {
     }
 }
 
+#[cfg(test)]
+struct HelpEntry {
+    command: Option<&'static str>,
+    arg: Option<&'static str>,
+    key: &'static str,
+}
+
+// Single declaration of every CLI help string and the key that localizes it.
+macro_rules! cli_help {
+    (
+        about $about:literal,
+        args { $($arg:literal => $key:literal),* $(,)? }
+        $(
+            subcommand $command:literal {
+                about $sub_about:literal,
+                args { $($sub_arg:literal => $sub_key:literal),* $(,)? }
+            }
+        )*
+    ) => {
+        #[cfg(test)]
+        const CLI_HELP: &[HelpEntry] = &[
+            HelpEntry { command: None, arg: None, key: $about },
+            $(HelpEntry { command: None, arg: Some($arg), key: $key },)*
+            $(
+                HelpEntry { command: Some($command), arg: None, key: $sub_about },
+                $(HelpEntry { command: Some($command), arg: Some($sub_arg), key: $sub_key },)*
+            )*
+        ];
+
+        fn localize_command(command: clap::Command) -> clap::Command {
+            let command = command.about(crate::i18n::tr($about));
+            let command = command $(.mut_arg($arg, |arg| arg.help(crate::i18n::tr($key))))*;
+            $(
+                let command = command.mut_subcommand($command, |sub| {
+                    let sub = sub.about(crate::i18n::tr($sub_about));
+                    let sub = sub $(.mut_arg($sub_arg, |arg| arg.help(crate::i18n::tr($sub_key))))*;
+                    sub
+                });
+            )*
+            command
+        }
+    };
+}
+
+cli_help! {
+    about "cli.about",
+    args {
+        "lang" => "cli.lang",
+        "log_level" => "cli.log_level",
+        "readonly" => "cli.readonly",
+        "config" => "cli.config",
+    }
+    subcommand "record" {
+        about "cli.record",
+        args {
+            "interval" => "cli.record.interval",
+            "output" => "cli.record.output",
+            "duration" => "cli.record.duration",
+            "process" => "cli.record.process",
+            "process_name" => "cli.record.process_name",
+        }
+    }
+    subcommand "replay" {
+        about "cli.replay",
+        args {
+            "file" => "cli.replay.file",
+            "compare" => "cli.replay.compare",
+            "from_ms" => "cli.replay.from_ms",
+            "to_ms" => "cli.replay.to_ms",
+            "summary" => "cli.replay.summary",
+            "csv" => "cli.replay.csv",
+        }
+    }
+}
+
 impl Cli {
     pub fn parse() -> Self {
         crate::i18n::select(&requested_language(std::env::args_os().skip(1)));
@@ -62,46 +126,8 @@ impl Cli {
     }
 
     fn localized_command() -> clap::Command {
-        Self::command()
-            .about(tr("cli.about"))
-            .mut_arg("lang", |arg| {
-                arg.help(help_with_choices("cli.lang", crate::i18n::LANGUAGE_CHOICES))
-            })
-            .mut_arg("log_level", |arg| {
-                arg.help(help_with_choices("cli.log_level", LOG_LEVELS))
-            })
-            .mut_arg("readonly", |arg| arg.help(tr("cli.readonly")))
-            .mut_arg("config", |arg| arg.help(tr("cli.config")))
-            .mut_subcommand("record", |command| {
-                command
-                    .about(tr("cli.record"))
-                    .mut_arg("interval", |arg| arg.help(tr("cli.record.interval")))
-                    .mut_arg("output", |arg| arg.help(tr("cli.record.output")))
-                    .mut_arg("duration", |arg| arg.help(tr("cli.record.duration")))
-                    .mut_arg("process", |arg| arg.help(tr("cli.record.process")))
-                    .mut_arg("process_name", |arg| {
-                        arg.help(tr("cli.record.process_name"))
-                    })
-            })
-            .mut_subcommand("replay", |command| {
-                command
-                    .about(tr("cli.replay"))
-                    .mut_arg("file", |arg| arg.help(tr("cli.replay.file")))
-                    .mut_arg("compare", |arg| arg.help(tr("cli.replay.compare")))
-                    .mut_arg("from_ms", |arg| arg.help(tr("cli.replay.from_ms")))
-                    .mut_arg("to_ms", |arg| arg.help(tr("cli.replay.to_ms")))
-                    .mut_arg("summary", |arg| arg.help(tr("cli.replay.summary")))
-                    .mut_arg("csv", |arg| arg.help(tr("cli.replay.csv")))
-            })
+        localize_command(Self::command())
     }
-}
-
-fn help_with_choices(key: &'static str, values: &[&str]) -> String {
-    format!(
-        "{} {}",
-        tr(key),
-        msg!("cli.possible_values", values = values.join(", "))
-    )
 }
 
 struct EarlyOptions {
@@ -149,15 +175,14 @@ fn requested_language(args: impl Iterator<Item = std::ffi::OsString>) -> String 
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// 前台录制系统性能，可附加一个进程。按 Ctrl+C 停止
     Record(crate::record::headless::Options),
-    /// 只读回放 JSONL v2，支持区间统计与导出
     Replay(crate::replay::Options),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn early_language_prefers_cli_over_config_and_falls_back_to_auto() {
@@ -194,41 +219,91 @@ mod tests {
     }
 
     #[test]
-    fn help_follows_locale_and_lists_registered_languages() {
-        for (locale, _) in crate::i18n::LOCALES {
+    fn help_follows_locale_and_uses_registered_help() {
+        for (locale, _) in crate::common::LOCALES {
             crate::i18n::select(locale);
+            for entry in CLI_HELP {
+                let mut args = vec!["taskmgr-tui"];
+                if let Some(command) = entry.command {
+                    args.push(command);
+                }
+                args.push("--help");
+                let help = Cli::localized_command()
+                    .try_get_matches_from(args)
+                    .unwrap_err()
+                    .to_string();
+                let expected = crate::i18n::tr(entry.key);
+                assert_ne!(expected, entry.key, "{locale} missing {}", entry.key);
+                assert!(
+                    help.contains(expected),
+                    "{locale} {:?} {:?}: {} missing in {help}",
+                    entry.command,
+                    entry.arg,
+                    entry.key
+                );
+                assert!(!help.contains("%{"), "{locale}: {help}");
+                if *locale == "en-US" {
+                    assert!(
+                        !help.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
+                        "{help}"
+                    );
+                }
+            }
             let help = Cli::localized_command()
                 .try_get_matches_from(["taskmgr-tui", "--help"])
                 .unwrap_err()
                 .to_string();
-            assert!(help.contains(tr("cli.about")), "{help}");
-            assert!(help.contains(tr("cli.lang")), "{help}");
-            let values = crate::i18n::LANGUAGE_CHOICES.join(", ");
-            assert!(
-                help.contains(&msg!("cli.possible_values", values = values)),
-                "{help}"
-            );
-            for (tag, _) in crate::i18n::LOCALES {
+            for (tag, _) in crate::common::LOCALES {
                 assert!(help.contains(tag), "{tag} missing in {help}");
             }
-            if *locale == "zh-CN" {
-                assert!(!help.contains("possible values"), "{help}");
-            }
-            for key in ["cli.record.interval", "cli.record.process_name"] {
-                let help = Cli::localized_command()
-                    .try_get_matches_from(["taskmgr-tui", "record", "--help"])
-                    .unwrap_err()
-                    .to_string();
-                assert!(help.contains(tr(key)), "{key} missing in {help}");
-            }
-            for key in ["cli.replay.file", "cli.replay.csv"] {
-                let help = Cli::localized_command()
-                    .try_get_matches_from(["taskmgr-tui", "replay", "--help"])
-                    .unwrap_err()
-                    .to_string();
-                assert!(help.contains(tr(key)), "{key} missing in {help}");
+        }
+        crate::i18n::select(crate::common::DEFAULT_LOCALE);
+    }
+
+    #[test]
+    fn help_registry_covers_every_argument_and_subcommand() {
+        fn collect(
+            path: Option<String>,
+            command: &clap::Command,
+            globals: &BTreeSet<String>,
+            out: &mut BTreeMap<Option<String>, BTreeSet<String>>,
+        ) {
+            let args = command
+                .get_arguments()
+                .map(|arg| arg.get_id().as_str().to_owned())
+                .filter(|id| !matches!(id.as_str(), "help" | "version"))
+                .filter(|id| path.is_none() || !globals.contains(id))
+                .collect();
+            out.insert(path.clone(), args);
+            for sub in command.get_subcommands() {
+                if sub.get_name() == "help" {
+                    continue;
+                }
+                collect(Some(sub.get_name().to_owned()), sub, globals, out);
             }
         }
-        crate::i18n::select(crate::i18n::DEFAULT_LOCALE);
+
+        let mut command = Cli::command();
+        command.build();
+        let globals: BTreeSet<_> = command
+            .get_arguments()
+            .filter(|arg| arg.is_global_set())
+            .map(|arg| arg.get_id().as_str().to_owned())
+            .collect();
+        let mut actual = BTreeMap::new();
+        collect(None, &command, &globals, &mut actual);
+
+        let mut registered: BTreeMap<Option<String>, BTreeSet<String>> = BTreeMap::new();
+        for entry in CLI_HELP {
+            let command = entry.command.map(str::to_owned);
+            registered.entry(command).or_default();
+            if let Some(arg) = entry.arg {
+                registered
+                    .entry(entry.command.map(str::to_owned))
+                    .or_default()
+                    .insert(arg.to_owned());
+            }
+        }
+        assert_eq!(actual, registered);
     }
 }

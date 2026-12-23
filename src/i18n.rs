@@ -1,22 +1,10 @@
+use crate::common::{DEFAULT_LOCALE, LOCALES};
 use std::{
     borrow::Cow,
     cell::Cell,
     collections::HashSet,
     sync::{LazyLock, Mutex},
 };
-
-// `(tag, native name)`; choices and config/CLI options derive from this list.
-macro_rules! locales {
-    ($($tag:literal => $name:literal),+ $(,)?) => {
-        pub const LOCALES: &[(&str, &str)] = &[$(($tag, $name)),+];
-        pub const LANGUAGE_CHOICES: &[&str] = &["auto", $($tag),+];
-    };
-}
-locales! {
-    "en-US" => "English",
-    "zh-CN" => "中文",
-}
-pub const DEFAULT_LOCALE: &str = "en-US";
 
 // UI-thread locale; per-thread so parallel tests stay isolated.
 thread_local! {static LANGUAGE:Cell<&'static str>=const{Cell::new(DEFAULT_LOCALE)};}
@@ -86,14 +74,27 @@ pub fn language_name(tag: &str) -> &'static str {
 }
 
 pub fn tr(key: &'static str) -> &'static str {
-    static MISSES: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Default::default);
     if let Some(Cow::Borrowed(text)) = crate::_rust_i18n_try_translate(locale(), key) {
         return text;
     }
-    if MISSES.lock().unwrap().insert(key) {
+    missing(key);
+    key
+}
+
+/// Dynamic-key lookup for keys built at runtime, such as settings field paths.
+pub fn tr_owned(key: &str) -> Option<String> {
+    let text = crate::_rust_i18n_try_translate(locale(), key).map(Cow::into_owned);
+    if text.is_none() {
+        missing(key);
+    }
+    text
+}
+
+fn missing(key: &str) {
+    static MISSES: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+    if MISSES.lock().unwrap().insert(key.to_owned()) {
         tracing::warn!(key, "missing translation")
     }
-    key
 }
 
 macro_rules! msg {
@@ -105,6 +106,7 @@ macro_rules! msg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::LANGUAGE_CHOICES;
     use crate::ui::{PageCtx, Pages, Tab};
     use ratatui::{Terminal, backend::TestBackend};
     use std::collections::BTreeMap;
@@ -218,6 +220,17 @@ mod tests {
     fn default_locale_matches_the_fallback() {
         assert_eq!(DEFAULT_LOCALE, "en-US");
         assert_eq!(locale(), DEFAULT_LOCALE);
+    }
+
+    #[test]
+    fn dynamic_lookup_uses_the_current_locale_and_reports_missing_keys() {
+        select("zh-CN");
+        assert_eq!(
+            tr_owned("settings.fields.ui.language").as_deref(),
+            Some("界面语言")
+        );
+        assert_eq!(tr_owned("missing.dynamic.key"), None);
+        select(DEFAULT_LOCALE);
     }
 
     #[test]

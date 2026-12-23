@@ -17,20 +17,15 @@ use std::{
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// 写入和采样间隔，如 100ms、1s 或 1m
-    #[arg(long,value_parser=positive)]
+    #[arg(long, value_parser = positive)]
     interval: Option<Duration>,
-    /// 输出到指定的新文件
     #[arg(long)]
     output: Option<PathBuf>,
-    /// 录制时长，默认手动停止
-    #[arg(long,value_parser=positive)]
+    #[arg(long, value_parser = positive)]
     duration: Option<Duration>,
-    /// 附加指定 PID 的当前实例
     #[arg(long, conflicts_with = "process_name")]
     process: Option<u32>,
-    /// 精确匹配进程名或可执行文件名，选择最新实例
-    #[arg(long,value_parser=clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     process_name: Option<String>,
 }
 fn positive(s: &str) -> Result<Duration, String> {

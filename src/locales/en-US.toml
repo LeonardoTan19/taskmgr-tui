@@ -1,5 +1,3 @@
-"cli.possible_values" = "[possible values: %{values}]"
-"cli.invalid_value" = "expected one of: %{values}"
 "cli.about" = "Cross-platform terminal task manager"
 "cli.lang" = "Interface language"
 "cli.log_level" = "Log level"

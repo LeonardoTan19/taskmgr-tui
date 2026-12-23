@@ -1,6 +1,8 @@
 mod local_time;
+mod locales;
 
 pub use local_time::local_time;
+pub use locales::{DEFAULT_LOCALE, LANGUAGE_CHOICES, LOCALES};
 
 use std::{
     borrow::Cow,

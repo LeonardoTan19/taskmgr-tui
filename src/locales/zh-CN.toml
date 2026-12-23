@@ -1,5 +1,3 @@
-"cli.possible_values" = "[可选值：%{values}]"
-"cli.invalid_value" = "应为以下之一：%{values}"
 "cli.about" = "跨平台终端任务管理器"
 "cli.lang" = "界面语言"
 "cli.log_level" = "日志级别"

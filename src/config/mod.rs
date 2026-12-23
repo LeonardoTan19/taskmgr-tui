@@ -1,10 +1,10 @@
-use crate::common::Intervals;
+use crate::common::{Intervals, LANGUAGE_CHOICES};
 pub mod editor;
 pub mod keys;
 use std::{fs, io, path::Path, time::Duration};
 use toml::{Table, Value};
 
-const LANGUAGES: &[&str] = crate::i18n::LANGUAGE_CHOICES;
+const LANGUAGES: &[&str] = LANGUAGE_CHOICES;
 const THEMES: &[&str] = &["default", "amber", "violet"];
 const PROCESS_VIEWS: &[&str] = if cfg!(windows) {
     &["list", "tree", "apps"]
