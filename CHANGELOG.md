@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.2...v0.3.3) - 2026-12-23
+
+### Added
+
+- *(network)* 新增跨平台网络端点页与进程联动，统一采样、查询和国际化管理 ([#22](https://github.com/LeonardoTan19/taskmgr-tui/pull/22))
+
+### Other
+
+- *(redame)* 优化 Hero 图，精简描述
+- *(readme)* 增加界面预览截图
+
 ## [0.3.2](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.1...v0.3.2) - 2026-12-21
 
 ### Other
