@@ -42,3 +42,31 @@ pub fn bytes(bytes: u64) -> String {
     }
     unreachable!("all u64 byte counts fit into EiB")
 }
+
+macro_rules! sampling_intervals {
+    ($($kind:ident => $key:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Sampling { $($kind,)+ Endpoints }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Intervals { $(pub $key: Duration,)+ }
+
+        impl Intervals {
+            pub fn from_keys(mut read: impl FnMut(&'static str) -> Duration) -> Self {
+                Self { $($key: read(stringify!($key)),)+ }
+            }
+
+            pub fn get(&self, kind: Sampling) -> Duration {
+                match kind {
+                    $(Sampling::$kind => self.$key,)+
+                    Sampling::Endpoints => self.networks,
+                }
+            }
+        }
+    };
+}
+
+sampling_intervals! {
+    System => system, Processes => processes, Disks => disks, Networks => networks,
+    Gpus => gpus, Services => services, Startup => startup, Sessions => sessions,
+}

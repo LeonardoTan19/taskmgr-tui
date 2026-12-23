@@ -101,7 +101,7 @@ pub fn run(settings: &Settings, options: Options) -> io::Result<()> {
     let interrupted = interrupt()?;
     let mut intervals = settings.intervals;
     if let Some(interval) = options.interval {
-        intervals[..5].fill(interval);
+        intervals = crate::common::Intervals::from_keys(|_| interval);
     }
     let process = options.process.is_some() || options.process_name.is_some();
     let (tx, rx) = mpsc::sync_channel(1);

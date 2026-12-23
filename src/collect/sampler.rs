@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    common::join_until,
+    common::{Intervals, Sampling, join_until},
     sources::{ProcessDemand, ProcessSource, process_source},
 };
 
@@ -18,25 +18,48 @@ use crate::{
     sources::{Native, ServiceSource, SessionSource, StartupSource},
 };
 
-fn schedule(mut intervals: [Duration; 8], active: Domain, recording: bool) -> [Duration; 8] {
-    use Domain::*;
-    let domains = [
-        Performance,
-        Processes,
-        Performance,
-        Performance,
-        Performance,
-        Services,
-        Startup,
-        Sessions,
-    ];
-    for (interval, domain) in intervals.iter_mut().zip(domains) {
-        let recorded = recording && matches!(domain, Performance | Processes);
-        if domain != active && !recorded {
-            *interval = interval.saturating_mul(2);
+impl Sampling {
+    fn domain(self) -> Domain {
+        match self {
+            Self::System | Self::Disks | Self::Networks | Self::Gpus => Domain::Performance,
+            Self::Processes => Domain::Processes,
+            Self::Services => Domain::Services,
+            Self::Startup => Domain::Startup,
+            Self::Sessions => Domain::Sessions,
+            Self::Endpoints => Domain::Network,
         }
     }
-    intervals
+}
+
+#[derive(Clone, Copy)]
+struct Schedule {
+    intervals: Intervals,
+    active: Domain,
+    recording: bool,
+}
+
+impl Schedule {
+    fn interval(self, kind: Sampling) -> Duration {
+        let base = self.intervals.get(kind);
+        let domain = kind.domain();
+        if domain == self.active
+            || self.recording && matches!(domain, Domain::Performance | Domain::Processes)
+        {
+            base
+        } else if kind == Sampling::Endpoints {
+            super::worker::PAUSED
+        } else {
+            base.saturating_mul(2)
+        }
+    }
+
+    fn worker(
+        self,
+        kind: Sampling,
+        spawn: impl FnOnce(Duration) -> io::Result<Worker>,
+    ) -> io::Result<(Sampling, Worker)> {
+        Ok((kind, spawn(self.interval(kind))?))
+    }
 }
 
 // The recording owns this request. Dropping it restores list-only sampling
@@ -51,7 +74,7 @@ type Requests = Arc<Mutex<Weak<Tracking>>>;
 pub struct Sampler {
     requests: Requests,
     store: Arc<Store>,
-    workers: Vec<(Domain, Worker)>,
+    workers: Vec<(Sampling, Worker)>,
 }
 
 impl Sampler {
@@ -71,95 +94,100 @@ impl Sampler {
         self.store.clone()
     }
 
-    pub fn start(intervals: [Duration; 8], points: usize) -> io::Result<Self> {
-        let intervals = schedule(intervals, Domain::default(), false);
-        let mut sampler = Self::performance(intervals, points.max(1))?;
+    pub fn start(intervals: Intervals, points: usize) -> io::Result<Self> {
+        let plan = Schedule {
+            intervals,
+            active: Domain::default(),
+            recording: false,
+        };
+        let mut sampler = Self::performance(plan, points.max(1))?;
         let store = &sampler.store;
         sampler.workers.extend([
-            (
-                Domain::Processes,
+            plan.worker(Sampling::Processes, |interval| {
                 Self::processes(
                     store,
-                    intervals[1],
+                    interval,
                     None,
                     sampler.requests.clone(),
                     process_source,
                     ProcessDemand::List,
-                )?,
-            ),
-            (
-                Domain::Services,
+                )
+            })?,
+            plan.worker(Sampling::Services, |interval| {
                 Worker::spawn(
                     store,
                     "services",
-                    intervals[5],
+                    interval,
                     0,
                     |s| &mut s.services,
                     None,
                     || |_| Native.services(),
-                )?,
-            ),
-            (
-                Domain::Startup,
+                )
+            })?,
+            plan.worker(Sampling::Startup, |interval| {
                 Worker::spawn(
                     store,
                     "startup",
-                    intervals[6],
+                    interval,
                     0,
                     |s| &mut s.startup,
                     None,
                     || |_| Native.startup(),
-                )?,
-            ),
-            (
-                Domain::Sessions,
+                )
+            })?,
+            plan.worker(Sampling::Sessions, |interval| {
                 Worker::spawn(
                     store,
                     "sessions",
-                    intervals[7],
+                    interval,
                     0,
                     |s| &mut s.sessions,
                     None,
                     || |_| Native.sessions(),
-                )?,
-            ),
-            (
-                Domain::Network,
+                )
+            })?,
+            plan.worker(Sampling::Endpoints, |interval| {
                 Worker::spawn(
                     store,
                     "endpoints",
-                    super::worker::PAUSED,
+                    interval,
                     0,
                     |s| &mut s.endpoints,
                     None,
                     || |_| super::endpoints::sample(),
-                )?,
-            ),
+                )
+            })?,
         ]);
         Ok(sampler)
     }
 
     pub fn headless(
-        intervals: [Duration; 8],
+        intervals: Intervals,
         first: Option<SyncSender<Snapshot>>,
         pid: Option<u32>,
     ) -> io::Result<Self> {
-        let mut sampler = Self::performance(intervals, 0)?;
+        let plan = Schedule {
+            intervals,
+            active: Domain::Processes,
+            recording: true,
+        };
+        let mut sampler = Self::performance(plan, 0)?;
         if first.is_some() {
-            sampler.workers.push((
-                Domain::Processes,
-                Self::processes(
-                    &sampler.store,
-                    intervals[1],
-                    first,
-                    sampler.requests.clone(),
-                    process_source,
-                    pid.map_or(ProcessDemand::Discover, |pid| ProcessDemand::Details {
-                        pid,
-                        instance: None,
-                    }),
-                )?,
-            ));
+            sampler
+                .workers
+                .push(plan.worker(Sampling::Processes, |interval| {
+                    Self::processes(
+                        &sampler.store,
+                        interval,
+                        first,
+                        sampler.requests.clone(),
+                        process_source,
+                        pid.map_or(ProcessDemand::Discover, |pid| ProcessDemand::Details {
+                            pid,
+                            instance: None,
+                        }),
+                    )
+                })?);
         }
         Ok(sampler)
     }
@@ -232,49 +260,54 @@ impl Sampler {
         )
     }
 
-    fn performance(intervals: [Duration; 8], points: usize) -> io::Result<Self> {
+    fn performance(plan: Schedule, points: usize) -> io::Result<Self> {
         let store = Arc::new(Store::default());
-        let workers = [
-            Worker::spawn(
-                &store,
-                "system",
-                intervals[0],
-                points,
-                |s| &mut s.system,
-                None,
-                diff::system,
-            )?,
-            Worker::spawn(
-                &store,
-                "disks",
-                intervals[2],
-                points,
-                |s| &mut s.disks,
-                None,
-                diff::disks,
-            )?,
-            Worker::spawn(
-                &store,
-                "networks",
-                intervals[3],
-                points,
-                |s| &mut s.networks,
-                None,
-                diff::networks,
-            )?,
-            Worker::spawn(
-                &store,
-                "gpus",
-                intervals[4],
-                points,
-                |s| &mut s.gpus,
-                None,
-                diff::gpus,
-            )?,
-        ]
-        .into_iter()
-        .map(|w| (Domain::Performance, w))
-        .collect();
+        let workers = vec![
+            plan.worker(Sampling::System, |interval| {
+                Worker::spawn(
+                    &store,
+                    "system",
+                    interval,
+                    points,
+                    |s| &mut s.system,
+                    None,
+                    diff::system,
+                )
+            })?,
+            plan.worker(Sampling::Disks, |interval| {
+                Worker::spawn(
+                    &store,
+                    "disks",
+                    interval,
+                    points,
+                    |s| &mut s.disks,
+                    None,
+                    diff::disks,
+                )
+            })?,
+            plan.worker(Sampling::Networks, |interval| {
+                Worker::spawn(
+                    &store,
+                    "networks",
+                    interval,
+                    points,
+                    |s| &mut s.networks,
+                    None,
+                    diff::networks,
+                )
+            })?,
+            plan.worker(Sampling::Gpus, |interval| {
+                Worker::spawn(
+                    &store,
+                    "gpus",
+                    interval,
+                    points,
+                    |s| &mut s.gpus,
+                    None,
+                    diff::gpus,
+                )
+            })?,
+        ];
         Ok(Self {
             store,
             workers,
@@ -287,45 +320,38 @@ impl Sampler {
     }
 
     pub fn refresh(&self, domain: Domain) {
-        for (_, worker) in self.workers.iter().filter(|(group, _)| *group == domain) {
+        for (_, worker) in self
+            .workers
+            .iter()
+            .filter(|(group, _)| group.domain() == domain)
+        {
             worker.refresh();
         }
     }
 
     pub fn configure(
         &self,
-        intervals: [Duration; 8],
+        intervals: Intervals,
         points: usize,
         active: Domain,
         recording: bool,
         switched: bool,
     ) {
-        let [
-            system,
-            processes,
-            disks,
-            networks,
-            gpus,
-            services,
-            startup,
-            sessions,
-        ] = schedule(intervals, active, recording);
-        let endpoints = if active == Domain::Network {
-            intervals[3]
-        } else {
-            super::worker::PAUSED
+        let plan = Schedule {
+            intervals,
+            active,
+            recording,
         };
-        for ((domain, worker), interval) in self.workers.iter().zip([
-            system, disks, networks, gpus, processes, services, startup, sessions, endpoints,
-        ]) {
+        for (kind, worker) in &self.workers {
+            let domain = kind.domain();
             worker.configure(
-                interval,
-                if *domain == Domain::Performance {
+                plan.interval(*kind),
+                if domain == Domain::Performance {
                     points
                 } else {
                     0
                 },
-                switched && *domain == active,
+                switched && domain == active,
             );
         }
     }
@@ -355,18 +381,45 @@ mod tests {
     use super::*;
     #[test]
     fn inactive_domains_double_their_own_intervals_except_during_recording() {
-        let intervals = [1, 3, 7, 2, 4, 9, 60, 30].map(Duration::from_secs);
-        for (active, recording, expected) in [
-            (Domain::Processes, false, [2, 3, 14, 4, 8, 18, 120, 60]),
-            (Domain::Performance, false, [1, 6, 7, 2, 4, 18, 120, 60]),
-            (Domain::Services, false, [2, 6, 14, 4, 8, 9, 120, 60]),
-            (Domain::Startup, true, [1, 3, 7, 2, 4, 18, 60, 60]),
-            (Domain::Sessions, true, [1, 3, 7, 2, 4, 18, 120, 30]),
+        use Sampling::*;
+        let secs = Duration::from_secs;
+        let intervals = Intervals {
+            system: secs(1),
+            processes: secs(3),
+            disks: secs(7),
+            networks: secs(2),
+            gpus: secs(4),
+            services: secs(9),
+            startup: secs(60),
+            sessions: secs(30),
+        };
+        for (kind, base) in [
+            (Processes, 3),
+            (System, 1),
+            (Gpus, 4),
+            (Disks, 7),
+            (Services, 9),
+            (Sessions, 30),
+            (Startup, 60),
+            (Networks, 2),
         ] {
+            let mut plan = Schedule {
+                intervals,
+                active: Domain::Network,
+                recording: false,
+            };
+            assert_eq!(plan.interval(kind), secs(base * 2));
+            assert_eq!(plan.interval(Endpoints), secs(2));
+            plan.recording = true;
+            let recorded = matches!(kind, System | Gpus | Disks | Networks | Processes);
             assert_eq!(
-                schedule(intervals, active, recording),
-                expected.map(Duration::from_secs)
+                plan.interval(kind),
+                secs(if recorded { base } else { base * 2 })
             );
+            plan.active = kind.domain();
+            plan.recording = false;
+            assert_eq!(plan.interval(kind), secs(base));
+            assert_eq!(plan.interval(Endpoints), super::super::worker::PAUSED);
         }
     }
 }

@@ -891,7 +891,7 @@ filter = "f"
 1. 在 `core/` 定义或复用模型。条目型数据可参考 `core/entry.rs` 的 `Entry`。需要支持过滤的行在模型旁实现 `Searchable`。
 2. 在 `sources/mod.rs` 定义接口并接入平台实现。性能采样可参考 `sources/sysinfo/performance.rs` 的接口和构造函数。
 3. 在 `collect/store.rs` 扩展 `Snapshot`、`view` 和 `update_frame`。需要历史时在 `collect/history.rs` 实现 `Project`，需要差分时检查 `collect/diff.rs`。
-4. 在 `config/default.toml` 和 `config/mod.rs` 增加采样间隔及解析。在 `collect/sampler.rs` 注册线程、调度和刷新，核对各处间隔数组的长度与顺序。
+4. 在 `config/default.toml` 添加间隔，在 `common/mod.rs` 的 `sampling_intervals!` 中绑定采样类型和配置键。在 `collect/sampler.rs` 指定所属域，以 `Schedule::worker` 注册线程。启动和热更新按类型读取间隔。
 5. 验证首次采样、成功空值、失败后保留旧值和恢复。按需接入页面、录制与回放。
 
 ### 新增页签
