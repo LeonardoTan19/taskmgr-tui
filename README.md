@@ -53,6 +53,15 @@ irm https://raw.githubusercontent.com/LeonardoTan19/taskmgr-tui/main/scripts/ins
 </details>
 
 <details>
+<summary><strong>Windows x64 · WinGet</strong></summary>
+
+```powershell
+winget install --id LeonardoTan19.taskmgr-tui --exact
+```
+
+</details>
+
+<details>
 <summary><strong>从源码构建（需要 Rust 1.95 或更高版本）</strong></summary>
 
 ```bash

@@ -72,3 +72,20 @@ jobs:
           locked: true
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  winget:
+    name: Submit WinGet update
+    needs: upload-assets
+    if: ${{ github.repository == 'LeonardoTan19/taskmgr-tui' && !contains(inputs.tag || github.ref_name, '-') && !contains(inputs.tag || github.ref_name, '+') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WINGET_ENABLED: ${{ secrets.WINGET_TOKEN != '' }}
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54
+        if: env.WINGET_ENABLED == 'true'
+        with:
+          identifier: LeonardoTan19.taskmgr-tui
+          release-tag: ${{ inputs.tag || github.ref_name }}
+          installers-regex: '^taskmgr-tui-v\d+\.\d+\.\d+-x86_64-pc-windows-msvc\.zip$'
+          token: ${{ secrets.WINGET_TOKEN }}
