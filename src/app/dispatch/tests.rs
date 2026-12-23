@@ -378,6 +378,7 @@ fn listing_actions_require_ready_data_and_visible_frozen_target() {
 
 #[test]
 fn shared_tabs_and_filters_keep_the_visible_target() {
+    crate::i18n::select("zh-CN");
     use crate::core::Entry;
     use crossterm::event::KeyCode::{Char, Enter, Esc};
     let mut state = State::default();
@@ -507,6 +508,7 @@ fn disabled_confirmation_still_validates_targets_and_readonly() {
 
 #[test]
 fn remapped_keys_drive_hints_header_filter_and_modal() {
+    crate::i18n::select("zh-CN");
     use crate::config::keys::Keys;
     use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
     let config = r#"

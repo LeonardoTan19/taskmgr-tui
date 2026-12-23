@@ -245,12 +245,12 @@ fn run_loop(
             Effect::Record { process } => state.toggle_recording(process, sampler, &settings),
             Effect::Redraw => continue,
             Effect::Language => {
-                crate::i18n::select(if crate::i18n::locale() == "zh-CN" {
-                    "en-US"
-                } else {
-                    "zh-CN"
-                });
-                tr("config.language").to_owned()
+                let next = crate::i18n::next_locale();
+                crate::i18n::select(next);
+                msg!(
+                    "config.language",
+                    language = crate::i18n::language_name(next)
+                )
             }
             Effect::Settings => match state.pages.open_settings(path) {
                 Ok(()) => {

@@ -19,26 +19,18 @@ impl Change {
     pub fn label(&self) -> String {
         match self {
             Self::Service { name, start } => {
-                format!(
-                    "{} {}",
-                    tr(if *start {
-                        "change.start"
-                    } else {
-                        "change.stop"
-                    }),
-                    name
-                )
+                if *start {
+                    msg!("change.start", name = name)
+                } else {
+                    msg!("change.stop", name = name)
+                }
             }
             Self::Startup { id, enable, .. } => {
-                format!(
-                    "{} {}",
-                    tr(if *enable {
-                        "change.enable"
-                    } else {
-                        "change.disable"
-                    }),
-                    id
-                )
+                if *enable {
+                    msg!("change.enable", name = id)
+                } else {
+                    msg!("change.disable", name = id)
+                }
             }
         }
     }

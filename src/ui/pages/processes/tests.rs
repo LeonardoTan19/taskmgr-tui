@@ -100,6 +100,7 @@ fn tracks_instances_across_reorders_but_clears_on_pid_reuse() {
 
 #[test]
 fn scrolls_by_the_visible_height_and_fits_after_resize() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let data = snapshot((11..50).map(|pid| row(pid, 1)).collect());
     draw(&mut page, &data, 80, 10, None);
@@ -115,6 +116,7 @@ fn scrolls_by_the_visible_height_and_fits_after_resize() {
 
 #[test]
 fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let data = snapshot(vec![row(2, 3)]);
     let mut target = row(u32::MAX, 2);
@@ -130,6 +132,7 @@ fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
 
 #[test]
 fn stale_data_keeps_metrics_and_error() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let mut data = snapshot(vec![row(100, 2)]);
     data.processes.state = SampleState::Failed(SourceError::Denied);
@@ -141,6 +144,7 @@ fn stale_data_keeps_metrics_and_error() {
 
 #[test]
 fn status_bar_summarizes_the_selected_process() {
+    crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let mut selected = row(2, 1);
     selected.cpu_percent = Some(12.5);
@@ -236,6 +240,7 @@ fn fold_all_toggles_every_branch_in_tree_view() {
 
 #[test]
 fn header_focus_sort_direction_and_visible_columns() {
+    crate::i18n::select("zh-CN");
     use super::ProcessAction::{Right, Sort};
     let mut a = row(2, 1);
     a.cpu_percent = Some(10.);
@@ -288,6 +293,7 @@ fn header_focus_sort_direction_and_visible_columns() {
 
 #[test]
 fn user_column_sorts_filters_and_survives_in_narrow_details() {
+    crate::i18n::select("zh-CN");
     use super::super::page::FilterAction;
     use super::ProcessAction::*;
     let mut a = row(2, 1);

@@ -4,6 +4,7 @@ use ratatui::{Terminal, backend::TestBackend};
 
 #[test]
 fn cancel_save_and_scroll() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     let dir = std::env::temp_dir().join(format!("taskmgr-page-{}", std::process::id()));
     let path = dir.join("config.toml");
@@ -42,6 +43,7 @@ fn cancel_save_and_scroll() {
 
 #[test]
 fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     use crossterm::event::KeyEventKind;
     let path = std::env::temp_dir().join(format!("taskmgr-capture-{}.toml", std::process::id()));
@@ -85,6 +87,7 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
 
 #[test]
 fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     let path =
         std::env::temp_dir().join(format!("taskmgr-capture-local-{}.toml", std::process::id()));
@@ -136,6 +139,7 @@ fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
 
 #[test]
 fn insert_appends_and_delete_removes_only_the_current_override() {
+    crate::i18n::select("zh-CN");
     use KeyCode::*;
     let path = std::env::temp_dir().join(format!("taskmgr-append-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());

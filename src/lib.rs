@@ -29,7 +29,6 @@ mod sources;
 mod terminal;
 mod ui;
 
-use clap::Parser;
 use color_eyre::eyre::{Result, eyre};
 
 /// Unstable adapters for this repository's Criterion targets.
