@@ -13,6 +13,13 @@ impl StartupPage {
         let Change::Startup { enable, .. } = change else {
             return None;
         };
-        Some((change, if *enable { "key.enable" } else { "key.disable" }))
+        Some((
+            change,
+            if *enable {
+                "startup.actions.enable"
+            } else {
+                "startup.actions.disable"
+            },
+        ))
     }
 }

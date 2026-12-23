@@ -40,7 +40,7 @@ impl Page for NetworkPage {
             ctx,
             &ctx.snapshot.endpoints,
             (),
-            Some((crate::config::keys::Binding::ShowOwner, "key.detail")),
+            Some((crate::config::keys::Binding::ShowOwner, "actions.detail")),
         );
     }
 }
@@ -90,18 +90,18 @@ fn columns(width: u16) -> Vec<Column<EndpointRow>> {
         _ => ((width - 49) / 2).min(53),
     };
     columns.push(Column::<EndpointRow>::new(
-        tr("column.protocol"),
+        tr("network.columns.protocol"),
         Length(5),
         |row, _| row.protocol_label().into(),
     ));
     columns.push(Column::new(
-        tr("column.local"),
+        tr("network.columns.local"),
         Length(address_width),
         |row, width| address(row.local, width).into(),
     ));
     if remote {
         columns.push(Column::new(
-            tr("column.peer"),
+            tr("network.columns.peer"),
             Length(address_width),
             |row, width| {
                 row.remote
@@ -112,7 +112,7 @@ fn columns(width: u16) -> Vec<Column<EndpointRow>> {
     }
     if state {
         columns.push(Column::new(
-            tr("column.tcp_state"),
+            tr("network.columns.tcp_state"),
             Length(if full { 14 } else { 11 }),
             |row, _| row.tcp_state.unwrap_or_default().into(),
         ));
@@ -122,9 +122,11 @@ fn columns(width: u16) -> Vec<Column<EndpointRow>> {
         Length(if full { 10 } else { 7 }),
         |row, _| row.pid().into(),
     ));
-    columns.push(Column::new(tr("column.process"), Fill(1), |row, _| {
-        clean_name(row.process_name())
-    }));
+    columns.push(Column::new(
+        tr("network.columns.process"),
+        Fill(1),
+        |row, _| clean_name(row.process_name()),
+    ));
     columns
 }
 

@@ -61,7 +61,7 @@ pub fn run(
         eprintln!(
             "{} · {}",
             crate::i18n::tr(reason),
-            crate::i18n::tr("config.safe")
+            crate::i18n::tr("config.readonly_enforced")
         );
     }
     if !settings.invalid.is_empty() {
@@ -107,14 +107,14 @@ pub fn run(
         )?;
         eprintln!(
             "{} · {}",
-            crate::i18n::tr("record.start"),
+            crate::i18n::tr("recording.active"),
             crate::common::clean_name(&rec.path.to_string_lossy())
         );
         while !rec.finished() && !interrupted() {
             thread::sleep(Duration::from_millis(25));
         }
         rec.stop()?;
-        eprintln!("{}", msg!("record.done", count = rec.samples()));
+        eprintln!("{}", msg!("recording.samples_saved", count = rec.samples()));
         Ok(())
     })();
     sampler.stop();

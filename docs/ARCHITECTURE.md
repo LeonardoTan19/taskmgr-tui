@@ -141,7 +141,37 @@ Linux 默认读取 `~/.config/taskmgr-tui/config.toml`，Windows 默认读取 `%
 ## 10. 国际化
 
 [语言注册表](../src/common/locales.rs)统一提供配置、CLI、设置页和切换键使用的语言列表。
-新增语言时，在注册表添加标签和原生名称，并在[翻译目录](../src/locales/)添加键和占位符一致的 TOML。
+使用 Python 3.11 及以上版本运行[语言包脚本](../scripts/i18n.py)。例如新增法语时执行
+`python3 scripts/i18n.py --new fr-FR Français`。脚本把标签和原生名称追加到注册表，
+并在[翻译目录](../src/locales/)生成 `fr-FR.toml`，已有文件不会被覆盖。
+模板复制英文文案，每条上方都有 `# TODO: translate`。翻译时保留占位符和排版空格，逐项移除标记。
+新语言会立即出现在语言选项中，提交前请确认所有标记都已处理。
+
+翻译按使用场景分表。新增文案时，先找所属页面或功能，多个页面含义一致的文案放到共享分区。
+每条译文写在一行内，保留用于界面排版的首尾空格。
+
+| 使用场景 | 分区示例 |
+|---|---|
+| 全局提示、页签、通用快捷键提示 | `[app]`、`[tabs]`、`[actions]` |
+| 跨页面的表格、过滤、确认框 | `[table.columns]`、`[filter]`、`[confirmation]` |
+| 页面专用列名、快捷键提示和条目状态 | `[network.columns]`、`[services.actions]`、`[sessions.state]` |
+| 结束进程前的确认、执行结果 | `[processes.confirmation]`、`[processes.termination]` |
+| 性能页的各类指标 | `[performance.cpu]`、`[performance.disk]`、`[performance.memory]` |
+| 采样、数据源错误、命令提交和执行 | `[sampling]`、`[source_errors]`、`[commands]`、`[commands.change]` |
+| 命令行帮助、录制和回放界面 | `[cli.record]`、`[cli.replay]`、`[recording]`、`[replay]` |
+| 配置加载、设置页编辑、快捷键绑定 | `[config]`、`[settings]`、`[settings.shortcuts]` |
+
+设置页按配置路径动态查找译文。分类标题放在 `[settings.groups]`，例如 `"keybindings.processes"`。
+字段名放在 `[settings.fields.<配置表路径>]`，例如 `[settings.fields.keybindings.processes]` 下的 `kill_tree`。
+配置告警键也会写入诊断日志，修改时要检查日志兼容性。
+
+修改后运行 `python3 scripts/i18n.py`，按表名和表内键名字典序排列所有语言包。
+独立注释随下一行一起移动。CI 用 `--check` 检查排序、跨语言分区和键名一致性，以及未使用键。
+
+单独运行 `python3 scripts/i18n.py --unused` 可列出疑似未使用的键，发现问题时返回非零状态，不删除文案。
+脚本扫描 `src` 下 Rust 代码中的完整字符串字面量，跳过注释和常见的测试代码，再根据默认配置推导设置页分组和字段。
+普通字符串与翻译键同名可能导致漏报。新增动态拼接规则时，请同步更新脚本和测试。
+运行 `cargo test --locked --lib i18n::tests` 可检查占位符、配置路径和编译后的翻译结果。
 
 CLI 帮助与运行时共用语言优先级。先看 `--lang`，再看 `ui.language`。
 选择 `auto` 时依次检查 `LC_ALL`、`LC_MESSAGES`、`LANG`，无法匹配时回退到默认语言。

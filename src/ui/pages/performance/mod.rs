@@ -68,9 +68,9 @@ macro_rules! categories {
 
 categories! {
     Cpu => cpu(system), "CPU";
-    Memory => memory(system), tr("column.memory");
-    Disk => disk(disks), tr("perf.disk");
-    Network => network(networks), tr("perf.network");
+    Memory => memory(system), tr("performance.memory.label");
+    Disk => disk(disks), tr("performance.disk.label");
+    Network => network(networks), tr("performance.network.label");
     Gpu => gpu(gpus), "GPU";
 }
 
@@ -88,12 +88,15 @@ fn health<T, H>(domain: &DomainView<T, H>) -> String {
     if let Some(text) = status_bar::health(domain) {
         return text;
     }
-    let state = tr("health.ready");
+    let state = tr("sampling.ready");
     if let Some(age) = visible_age(domain) {
-        return format!("{state}{}", msg!("health.age", seconds = age.as_secs()));
+        return format!(
+            "{state}{}",
+            msg!("sampling.last_updated", seconds = age.as_secs())
+        );
     }
     msg!(
-        "health.period",
+        "sampling.interval",
         state = state,
         interval = format!("{:?}", domain.interval)
     )
@@ -151,9 +154,9 @@ fn peak<T: Ord>(values: impl Iterator<Item = Option<T>>) -> Option<T> {
 fn empty<T, H>(name: &str, d: &DomainView<Vec<T>, H>) -> Metric {
     Metric {
         detail: if matches!(d.state, SampleState::Ready) {
-            msg!("perf.missing", name = name)
+            msg!("performance.no_devices", name = name)
         } else {
-            msg!("perf.empty", name = name)
+            msg!("performance.empty", name = name)
         },
         status: health(d),
         series: vec![],

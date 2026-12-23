@@ -24,7 +24,7 @@ pub fn confirm_change(
     let area = frame.area();
     let line = Line::from(clean_name(&label));
     if line.width() + 4 > area.width as usize {
-        frame.render_widget(tr("dialog.resize"), footer);
+        frame.render_widget(tr("confirmation.resize_or_cancel"), footer);
         return false;
     }
     let [_, popup, _] = Layout::vertical([Fill(1), Length(5), Fill(1)]).areas(area);
@@ -32,7 +32,7 @@ pub fn confirm_change(
     frame.render_widget(
         Paragraph::new(vec![line])
             .centered()
-            .block(Block::bordered().title(tr("dialog.title")).yellow()),
+            .block(Block::bordered().title(tr("confirmation.title")).yellow()),
         popup,
     );
     shortcuts.confirmation(

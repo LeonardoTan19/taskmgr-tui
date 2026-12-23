@@ -239,7 +239,7 @@ impl<T: ListRow> EntryList<T> {
     ) -> Option<Rect> {
         let area = frame.area();
         if !layout::fits(area, T::tab(&columns)) {
-            frame.render_widget(tr("dialog.resize"), area);
+            frame.render_widget(tr("confirmation.resize_or_cancel"), area);
             return None;
         }
 
@@ -273,22 +273,22 @@ impl<T: ListRow> EntryList<T> {
                     self.returning,
                 );
             }
-            selected.map_or_else(|| tr("listing.empty").into(), ListRow::summary)
+            selected.map_or_else(|| tr("table.empty").into(), ListRow::summary)
         });
         if ctx.confirm.is_none() {
-            let mut hints = vec![(B::Filter, tr("key.filter"))];
+            let mut hints = vec![(B::Filter, tr("actions.filter"))];
 
             if self.returning {
-                hints.push((B::Clear, tr("key.back")));
+                hints.push((B::Clear, tr("actions.back")));
             } else if !self.filter.is_empty() {
-                hints.push((B::Clear, tr("key.clear")));
+                hints.push((B::Clear, tr("actions.clear")));
             }
             if let Some((key, hint)) = action
                 && (key == B::ShowOwner || (!ctx.readonly && view.state == SampleState::Ready))
             {
                 hints.push((key, tr(hint)));
             }
-            hints.push((B::PageUp, tr("key.page")));
+            hints.push((B::PageUp, tr("actions.page")));
             self.shortcuts.draw(frame, footer, &hints, true);
         }
         Some(footer)

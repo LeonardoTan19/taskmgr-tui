@@ -34,11 +34,11 @@ impl Column {
 }
 
 pub(super) const COLUMNS: &[Column] = &[
-    Column::new(Sort::Name, || tr("column.name"), Fill(1), 0),
+    Column::new(Sort::Name, || tr("table.columns.name"), Fill(1), 0),
     Column::new(Sort::Pid, || "PID", Length(10), 0),
     Column::new(Sort::Cpu, || "CPU", Length(7), 32),
-    Column::new(Sort::Memory, || tr("column.memory"), Length(11), 46),
-    Column::new(Sort::User, || tr("column.user"), Length(16), 64),
+    Column::new(Sort::Memory, || tr("table.columns.memory"), Length(11), 46),
+    Column::new(Sort::User, || tr("table.columns.user"), Length(16), 64),
 ];
 
 pub struct Visible {

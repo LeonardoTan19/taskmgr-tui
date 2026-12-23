@@ -24,7 +24,7 @@ pub(super) fn reload(
     match settings.reload(path) {
         Err(reason) => {
             tracing::warn!(reason, "configuration reload rejected");
-            Err(format!("{} · {}", tr("config.failed"), tr(reason)))
+            Err(format!("{} · {}", tr("config.reload_failed"), tr(reason)))
         }
         Ok(mut next) => {
             next.apply_cli(cli);
@@ -47,13 +47,13 @@ pub(super) fn reload(
             let mut result = vec![tr(if state.pages.settings.is_some() {
                 "settings.saved"
             } else {
-                "config.ok"
+                "config.reload_success"
             })];
             if !settings.invalid.is_empty() {
                 result.extend([tr("config.invalid"), invalid.as_str()])
             }
             if restart {
-                result.push(tr("config.restart"))
+                result.push(tr("config.restart_required"))
             }
             Ok(result.join(" · "))
         }

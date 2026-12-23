@@ -27,7 +27,7 @@ pub(super) fn metric(
         .or_else(|| (rows.len() == 1).then(|| &rows[0]))
     {
         msg!(
-            "perf.vram",
+            "performance.gpu.vram",
             device = clean_name(&v.name),
             id = clean_name(&v.id),
             usage = pct(v.usage),
@@ -35,7 +35,11 @@ pub(super) fn metric(
             total = v.memory_total.map(bytes).unwrap_or_else(|| "—".into())
         )
     } else {
-        msg!("perf.gpus", count = rows.len(), usage = pct(usage(rows)))
+        msg!(
+            "performance.gpu.peak_usage",
+            count = rows.len(),
+            usage = pct(usage(rows))
+        )
     };
     Metric {
         detail,

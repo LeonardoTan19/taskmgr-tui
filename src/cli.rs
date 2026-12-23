@@ -96,7 +96,7 @@ cli_help! {
         "config" => "cli.config",
     }
     subcommand "record" {
-        about "cli.record",
+        about "cli.record.about",
         args {
             "interval" => "cli.record.interval",
             "output" => "cli.record.output",
@@ -106,7 +106,7 @@ cli_help! {
         }
     }
     subcommand "replay" {
-        about "cli.replay",
+        about "cli.replay.about",
         args {
             "file" => "cli.replay.file",
             "compare" => "cli.replay.compare",

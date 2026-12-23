@@ -19,13 +19,13 @@ pub fn draw(
 pub fn health<T, H>(domain: &DomainView<T, H>) -> Option<String> {
     let reason = match domain.state {
         SampleState::Ready => return None,
-        SampleState::Pending => return Some(tr("listing.loading").into()),
-        SampleState::Failed(error) => msg!("health.error", error = error),
-        SampleState::Stopped => tr("health.stopped").into(),
+        SampleState::Pending => return Some(tr("sampling.loading").into()),
+        SampleState::Failed(error) => msg!("sampling.error", error = error),
+        SampleState::Stopped => tr("sampling.stopped").into(),
     };
     let age = domain
         .sampled_instant
-        .map(|t| msg!("health.age", seconds = t.elapsed().as_secs()))
+        .map(|t| msg!("sampling.last_updated", seconds = t.elapsed().as_secs()))
         .unwrap_or_default();
     Some(format!("{reason}{age}"))
 }
@@ -34,8 +34,12 @@ pub fn filter(value: &str, empty: bool, returning: bool) -> String {
     msg!(
         "filter.list",
         clear = B::Clear.label(),
-        action = tr(if returning { "key.back" } else { "key.clear" }),
+        action = tr(if returning {
+            "actions.back"
+        } else {
+            "actions.clear"
+        }),
         filter = value,
-        result = if empty { tr("listing.no_match") } else { "" }
+        result = if empty { tr("table.no_match") } else { "" }
     )
 }

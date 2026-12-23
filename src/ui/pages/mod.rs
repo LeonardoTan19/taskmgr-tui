@@ -49,12 +49,12 @@ macro_rules! register_pages {
 }
 
 register_pages! {
-    Processes => pub processes: ProcessPage, "tab.processes", "tab.proc";
-    Performance => performance: PerformancePage, "tab.performance", "tab.perf";
-    Services => services: ServicesPage, "tab.services", "tab.svc";
-    Startup => startup: StartupPage, "tab.startup", "tab.boot";
-    Sessions => users: UsersPage, "tab.sessions", "tab.login";
-    Network => network: NetworkPage, "tab.network", "tab.net";
+    Processes => pub processes: ProcessPage, "tabs.processes", "tabs.processes_short";
+    Performance => performance: PerformancePage, "tabs.performance", "tabs.performance_short";
+    Services => services: ServicesPage, "tabs.services", "tabs.services_short";
+    Startup => startup: StartupPage, "tabs.startup", "tabs.startup_short";
+    Sessions => users: UsersPage, "tabs.sessions", "tabs.sessions_short";
+    Network => network: NetworkPage, "tabs.network", "tabs.network_short";
 }
 
 // A linked view temporarily replaces the destination. The source page stays
@@ -91,7 +91,7 @@ impl Pages {
             Tab::Network => {
                 let row = self.network.list.selected(&ctx.snapshot.endpoints)?;
                 let Some(owner) = &row.owner else {
-                    return Some(PageIntent::Notice(crate::i18n::tr("network.unknown")));
+                    return Some(PageIntent::Notice(crate::i18n::tr("network.unknown_owner")));
                 };
                 self.active = Tab::Processes;
                 SavedPage::Processes(replace(

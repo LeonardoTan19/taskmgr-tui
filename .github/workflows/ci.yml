@@ -39,6 +39,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check translations and locale tooling
+        run: |
+          python3 scripts/test_i18n.py
+          python3 scripts/i18n.py --check
+
       - name: Run Clippy
         run: |
           cargo clippy --all-targets --locked -- -D warnings

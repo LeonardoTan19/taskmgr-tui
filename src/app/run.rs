@@ -62,13 +62,13 @@ fn run_loop(
     let invalid = settings.invalid.join(", ");
     let mut warnings = Vec::new();
     if let Some(key) = settings.warning {
-        warnings.extend([tr(key), tr("config.safe")])
+        warnings.extend([tr(key), tr("config.readonly_enforced")])
     }
     if !settings.invalid.is_empty() {
         warnings.extend([tr("config.invalid"), invalid.as_str()])
     }
     if log.is_none() {
-        warnings.push(tr("config.log"))
+        warnings.push(tr("config.log_init_failed"))
     }
     let mut notice = (!warnings.is_empty()).then(|| {
         (
@@ -101,7 +101,7 @@ fn run_loop(
             if !stopped.contains(&name) {
                 stopped.push(name);
                 notice = Some((
-                    format!("{} · {name}", tr("health.down")),
+                    format!("{} · {name}", tr("sampling.worker_stopped")),
                     now + Duration::from_secs(6),
                 ));
                 dirty = true;
@@ -155,7 +155,7 @@ fn run_loop(
                     seconds % 60
                 );
                 let mut text = msg!(
-                    "record.progress",
+                    "recording.progress",
                     elapsed = elapsed,
                     count = count,
                     key = crate::config::keys::Binding::Record.label()
@@ -174,9 +174,9 @@ fn run_loop(
                     .or_else(|| notice.as_ref().map(|(text, _)| text.as_str())),
                 confirm: state.pending.as_ref().map(|p| p.dialog()),
                 termination: tr(if cfg!(windows) {
-                    "dialog.force"
+                    "processes.confirmation.force"
                 } else {
-                    "dialog.terminate"
+                    "processes.confirmation.terminate"
                 }),
             };
             let draw_start = Instant::now();
@@ -241,7 +241,7 @@ fn run_loop(
                 let next = crate::i18n::next_locale();
                 crate::i18n::select(next);
                 msg!(
-                    "config.language",
+                    "app.language_changed",
                     language = crate::i18n::language_name(next)
                 )
             }
@@ -261,7 +261,7 @@ fn run_loop(
             },
             Effect::Refresh => {
                 sampler.refresh(state.pages.active);
-                tr("status.refreshed").to_owned()
+                tr("app.refresh_requested").to_owned()
             }
             Effect::Notice(text) => text.to_owned(),
             Effect::Submit(request) => {

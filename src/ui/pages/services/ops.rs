@@ -13,6 +13,13 @@ impl ServicesPage {
         let Change::Service { start, .. } = change else {
             return None;
         };
-        Some((change, if *start { "key.start" } else { "key.stop" }))
+        Some((
+            change,
+            if *start {
+                "services.actions.start"
+            } else {
+                "services.actions.stop"
+            },
+        ))
     }
 }

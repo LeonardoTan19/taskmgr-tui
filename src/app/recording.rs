@@ -10,10 +10,10 @@ impl State {
         match rec.stop() {
             Ok(()) => format!(
                 "{} · {}",
-                tr("record.saved"),
+                tr("recording.saved"),
                 crate::common::clean_name(&rec.path.to_string_lossy())
             ),
-            Err(e) => format!("{} · {e}", tr("record.failed")),
+            Err(e) => format!("{} · {e}", tr("recording.failed")),
         }
     }
     pub(super) fn toggle_recording(
@@ -27,13 +27,13 @@ impl State {
         }
         let target = if process {
             if self.displayed.processes.state != SampleState::Ready {
-                return tr("process.wait").into();
+                return tr("processes.wait_for_refresh").into();
             }
             let Some(row) = self.pages.processes.selected(&self.displayed) else {
-                return tr("process.choose").into();
+                return tr("processes.selection_required").into();
             };
             let Some(target) = crate::record::Target::bind(row) else {
-                return tr("record.identity").into();
+                return tr("recording.unverified_process").into();
             };
             Some(target)
         } else {
@@ -50,13 +50,13 @@ impl State {
             Ok(rec) => {
                 let message = format!(
                     "{} · {}",
-                    tr("record.start"),
+                    tr("recording.active"),
                     crate::common::clean_name(&rec.path.to_string_lossy())
                 );
                 self.recording = Some(rec);
                 message
             }
-            Err(e) => format!("{} · {e}", tr("record.failed")),
+            Err(e) => format!("{} · {e}", tr("recording.failed")),
         }
     }
 }

@@ -4,7 +4,11 @@ use crate::{config::keys::Binding, ui::widgets::dialog};
 
 const COLUMNS: Columns = Columns {
     tab: Tab::Startup,
-    labels: ["column.name", "column.status", "column.source"],
+    labels: [
+        "table.columns.name",
+        "table.columns.status",
+        "startup.columns.source",
+    ],
     status_width: 12,
 };
 

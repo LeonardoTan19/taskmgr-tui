@@ -182,13 +182,13 @@ impl PerformancePage {
             match category {
                 Cpu => self.group(
                     category,
-                    (0..cores).map(|i| (Item::Core(i), msg!("perf.core", i = i))),
+                    (0..cores).map(|i| (Item::Core(i), msg!("performance.cpu.core", i = i))),
                 ),
                 Memory => self.group(
                     category,
                     [
-                        (Item::Ram, tr("perf.ram").into()),
-                        (Item::Swap, tr("perf.swap").into()),
+                        (Item::Ram, tr("performance.memory.ram").into()),
+                        (Item::Swap, tr("performance.memory.swap").into()),
                     ]
                     .into_iter(),
                 ),

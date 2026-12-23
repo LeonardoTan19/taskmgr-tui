@@ -42,8 +42,8 @@ pub(crate) enum Outcome {
     Reset(usize, usize),
 }
 
-fn label(path: &str, fallback: &str) -> String {
-    crate::i18n::tr_owned(&format!("settings.fields.{path}"))
+fn label(section: &str, path: &str, fallback: &str) -> String {
+    crate::i18n::tr_owned(&format!("settings.{section}.{path}"))
         .unwrap_or_else(|| crate::common::clean_name(fallback).into_owned())
 }
 
@@ -54,7 +54,11 @@ fn field_label(path: &str) -> String {
     let group = section.strip_prefix("keybindings.").unwrap_or(section);
     format!(
         "{} › {}",
-        label(section, if group.is_empty() { "TOML" } else { group }),
-        label(path, key)
+        label(
+            "groups",
+            section,
+            if group.is_empty() { "TOML" } else { group }
+        ),
+        label("fields", path, key)
     )
 }

@@ -111,7 +111,25 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
     use std::collections::BTreeMap;
 
-    fn locale_tables() -> BTreeMap<String, toml::Table> {
+    type Translations = BTreeMap<String, String>;
+
+    fn flatten(table: toml::Table, prefix: &str, entries: &mut Translations) {
+        for (key, value) in table {
+            let path = format!("{prefix}{key}");
+            match value {
+                toml::Value::Table(child) => flatten(child, &format!("{path}."), entries),
+                toml::Value::String(text) => {
+                    assert!(
+                        entries.insert(path.clone(), text).is_none(),
+                        "duplicate {path}"
+                    );
+                }
+                _ => panic!("expected translation string at {path}"),
+            }
+        }
+    }
+
+    fn locale_tables() -> BTreeMap<String, Translations> {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/locales");
         let mut tables = BTreeMap::new();
         for entry in std::fs::read_dir(&dir).unwrap() {
@@ -124,7 +142,9 @@ mod tests {
                 .unwrap()
                 .parse::<toml::Table>()
                 .unwrap();
-            tables.insert(tag, table);
+            let mut entries = Translations::new();
+            flatten(table, "", &mut entries);
+            tables.insert(tag, entries);
         }
         tables
     }
@@ -167,20 +187,18 @@ mod tests {
         let tables = locale_tables();
         let baseline = tables.get(DEFAULT_LOCALE).unwrap();
         for (locale, table) in &tables {
-            let keys: Vec<_> = table.keys().collect();
-            let baseline_keys: Vec<_> = baseline.keys().collect();
-            assert_eq!(keys, baseline_keys, "{locale}");
-            for (key, value) in table {
-                let text = value.as_str().unwrap();
-                assert!(!text.is_empty(), "{locale} {key}");
-                assert_eq!(
-                    fields(text),
-                    fields(baseline[key].as_str().unwrap()),
-                    "{locale} {key}"
-                );
+            for key in baseline.keys() {
+                assert!(table.contains_key(key), "{locale} missing {key}");
+            }
+            for (key, text) in table {
+                let Some(reference) = baseline.get(key) else {
+                    panic!("{locale} unexpected {key}");
+                };
+                assert!(!text.trim().is_empty(), "{locale} {key}");
+                assert_eq!(fields(text), fields(reference), "{locale} {key}");
                 assert_eq!(
                     crate::_rust_i18n_try_translate(locale, key).as_deref(),
-                    Some(text),
+                    Some(text.as_str()),
                     "{locale} {key}"
                 );
             }
@@ -200,18 +218,17 @@ mod tests {
                 };
                 match value {
                     toml::Value::Table(child) => {
-                        paths.push(path.clone());
+                        paths.push(format!("settings.groups.{path}"));
                         walk(child, &path, paths);
                     }
-                    _ => paths.push(path),
+                    _ => paths.push(format!("settings.fields.{path}")),
                 }
             }
         }
         walk(&defaults, "", &mut paths);
         for (locale, table) in locale_tables() {
-            for path in &paths {
-                let key = format!("settings.fields.{path}");
-                assert!(table.contains_key(&key), "{locale} missing {key}");
+            for key in &paths {
+                assert!(table.contains_key(key), "{locale} missing {key}");
             }
         }
     }
@@ -236,12 +253,12 @@ mod tests {
     #[test]
     fn locale_resolution_handles_env_style_tags_and_regions() {
         assert_eq!(resolve("zh_CN.UTF-8"), "zh-CN");
-        assert_eq!(resolve("zh-HK"), "zh-CN");
+        assert_eq!(resolve("zh-unknown"), "zh-CN");
         assert_eq!(resolve("zh"), "zh-CN");
         assert_eq!(resolve("en_US.UTF-8"), "en-US");
         assert_eq!(resolve("C"), DEFAULT_LOCALE);
         assert_eq!(resolve(""), DEFAULT_LOCALE);
-        assert_eq!(resolve("fr-CA"), DEFAULT_LOCALE);
+        assert_eq!(resolve("unknown-CA"), DEFAULT_LOCALE);
     }
 
     #[test]
@@ -278,20 +295,20 @@ mod tests {
         for (tag, _) in LOCALES {
             select(tag);
             let tabs = [
-                tr("tab.processes"),
-                tr("tab.performance"),
-                tr("tab.services"),
-                tr("tab.startup"),
-                tr("tab.sessions"),
-                tr("tab.network"),
+                tr("tabs.processes"),
+                tr("tabs.performance"),
+                tr("tabs.services"),
+                tr("tabs.startup"),
+                tr("tabs.sessions"),
+                tr("tabs.network"),
             ];
             let contents = [
-                tr("process.loading"),
-                tr("perf.title"),
-                tr("column.description"),
-                tr("column.source"),
-                tr("column.terminal"),
-                tr("column.local"),
+                tr("processes.loading"),
+                tr("performance.title"),
+                tr("services.columns.description"),
+                tr("startup.columns.source"),
+                tr("sessions.columns.terminal"),
+                tr("network.columns.local"),
             ];
             for (tab, content) in Tab::ORDER.into_iter().zip(contents) {
                 pages.active = tab;

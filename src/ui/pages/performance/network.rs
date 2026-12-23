@@ -29,24 +29,32 @@ pub(super) fn metric(
         )
     };
     let name = rows.iter().find(|v| Some(v.id.as_str()) == id).map_or_else(
-        || msg!("perf.interfaces", count = rows.len()),
+        || msg!("performance.network.peaks", count = rows.len()),
         |v| clean_name(&v.name).into_owned(),
     );
     Metric {
         detail: msg!(
-            "perf.traffic",
+            "performance.network.traffic",
             name = name,
             received = rate(rx(rows)),
             sent = rate(tx(rows))
         ),
         status: health(d),
         series: vec![
-            series(window, d, tr("perf.receive"), palette().accent, |r| {
-                peak(r.selected(id).map(|pair| pair[0])).map(|v| v as f64)
-            }),
-            series(window, d, tr("perf.send"), palette().secondary, |r| {
-                peak(r.selected(id).map(|pair| pair[1])).map(|v| v as f64)
-            }),
+            series(
+                window,
+                d,
+                tr("performance.network.receive"),
+                palette().accent,
+                |r| peak(r.selected(id).map(|pair| pair[0])).map(|v| v as f64),
+            ),
+            series(
+                window,
+                d,
+                tr("performance.network.send"),
+                palette().secondary,
+                |r| peak(r.selected(id).map(|pair| pair[1])).map(|v| v as f64),
+            ),
         ],
         unit: Unit::Rate,
     }

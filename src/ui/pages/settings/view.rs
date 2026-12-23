@@ -18,7 +18,8 @@ impl SettingsPage {
         let [title, body, status, hints] = layout::regions(frame.area());
         let colors = palette();
         let category = &self.menu[self.category];
-        let group_label = |name: &str| label(name, if name.is_empty() { "TOML" } else { name });
+        let group_label =
+            |name: &str| label("groups", name, if name.is_empty() { "TOML" } else { name });
         let body = if body.width >= 68 {
             let [sidebar, content] =
                 Layout::horizontal([Constraint::Length(24), Constraint::Fill(1)]).areas(body);
@@ -106,7 +107,11 @@ impl SettingsPage {
                 self.list.select(Some(items.len()));
             }
             let field = &group.fields[field_index];
-            let label = Span::raw(label(&format!("{}.{}", group.name, field.key), &field.key));
+            let label = Span::raw(label(
+                "fields",
+                &format!("{}.{}", group.name, field.key),
+                &field.key,
+            ));
             let pad = width.saturating_sub(label.width()).max(1);
             let text = match &self.draft {
                 Some(Draft::Text(input)) if i == self.row => {
@@ -152,7 +157,7 @@ impl SettingsPage {
                 let wait = Span::raw(if confirming {
                     "Esc"
                 } else {
-                    tr("settings.wait")
+                    tr("settings.shortcuts.waiting")
                 })
                 .fg(colors.accent);
                 if current.width() + wait.width() + 2 <= available {
@@ -192,11 +197,14 @@ impl SettingsPage {
         let key = field.key.as_str();
         let choices = field.choices();
         let help = match (section, key) {
-            ("intervals", _) => tr("settings.sampling"),
-            ("history", "window") | ("record", "interval") => tr("settings.duration"),
-            ("logging", "dir" | "retain_days") => tr("config.restart"),
-            ("history", "points") => tr("settings.positive"),
-            _ if grouped => &msg!("settings.shortcut", key = Binding::EditSetting.label()),
+            ("intervals", _) => tr("settings.hints.sampling_interval"),
+            ("history", "window") | ("record", "interval") => tr("settings.hints.duration"),
+            ("logging", "dir" | "retain_days") => tr("config.restart_required"),
+            ("history", "points") => tr("settings.hints.positive_integer"),
+            _ if grouped => &msg!(
+                "settings.shortcuts.rebind_hint",
+                key = Binding::EditSetting.label()
+            ),
             _ => "",
         };
         let detail = format!(
@@ -208,40 +216,40 @@ impl SettingsPage {
         let mut actions = vec![];
         if confirming {
             actions.extend([
-                ("Enter".into(), tr("settings.bind_esc"), Accept),
-                ("Esc".into(), tr("key.cancel"), Cancel),
+                ("Enter".into(), tr("settings.actions.bind_esc"), Accept),
+                ("Esc".into(), tr("actions.cancel"), Cancel),
             ]);
         } else if capturing {
-            actions.push(("Esc Esc".into(), tr("key.cancel"), Cancel));
+            actions.push(("Esc Esc".into(), tr("actions.cancel"), Cancel));
         } else if self.draft.is_some() {
             if !choices.is_empty() {
-                actions.push(hint(Binding::PrevOption, tr("key.select")));
+                actions.push(hint(Binding::PrevOption, tr("actions.select")));
             }
             actions.extend([
-                ("Enter".into(), tr("settings.save"), Accept),
-                ("Esc".into(), tr("key.cancel"), Cancel),
+                ("Enter".into(), tr("settings.actions.save"), Accept),
+                ("Esc".into(), tr("actions.cancel"), Cancel),
             ]);
         } else {
             if grouped {
                 actions.extend([
-                    hint(Binding::AddShortcut, tr("settings.append")),
-                    hint(Binding::ResetShortcut, tr("settings.reset")),
+                    hint(Binding::AddShortcut, tr("settings.actions.append")),
+                    hint(Binding::ResetShortcut, tr("settings.actions.reset")),
                 ]);
             }
             actions.extend([
                 hint(Binding::PrevCategory, tr("settings.category")),
-                hint(Binding::Up, tr("key.select")),
-                hint(Binding::EditSetting, tr("settings.edit")),
-                hint(Binding::BackSetting, tr("key.back")),
+                hint(Binding::Up, tr("actions.select")),
+                hint(Binding::EditSetting, tr("settings.actions.edit")),
+                hint(Binding::BackSetting, tr("actions.back")),
             ]);
         }
         let info = self.error.as_deref().unwrap_or_else(|| {
             if confirming {
-                tr("settings.confirm_esc")
+                tr("settings.shortcuts.confirm_esc")
             } else if matches!(self.draft, Some(Draft::Capture(CaptureMode::Append))) {
-                tr("settings.capture_append")
+                tr("settings.shortcuts.capture_append")
             } else if capturing {
-                tr("settings.capture")
+                tr("settings.shortcuts.capture")
             } else {
                 message.unwrap_or(&detail)
             }

@@ -12,9 +12,9 @@ use ratatui::{
 
 fn read_badge(width: usize, readonly: bool) -> Option<&'static str> {
     readonly.then_some(if width < 24 {
-        tr("tab.read").trim()
+        tr("app.readonly_badge").trim()
     } else {
-        tr("tab.read")
+        tr("app.readonly_badge")
     })
 }
 
@@ -139,14 +139,14 @@ impl Shortcuts {
         self.buttons.clear();
         let mut line = Line::default();
         let common = [
-            hint(B::NextTab, tr("key.tabs")),
+            hint(B::NextTab, tr("actions.tabs")),
             hint(B::Settings, tr("settings.title")),
-            hint(B::Up, tr("key.select")),
-            hint(B::Refresh, tr("key.refresh")),
-            hint(B::Quit, tr("key.quit")),
-            hint(B::Record, tr("key.record")),
-            hint(B::Reload, tr("key.reload")),
-            hint(B::Language, tr("key.language")),
+            hint(B::Up, tr("actions.select")),
+            hint(B::Refresh, tr("actions.refresh")),
+            hint(B::Quit, tr("actions.quit")),
+            hint(B::Record, tr("actions.record")),
+            hint(B::Reload, tr("actions.reload")),
+            hint(B::Language, tr("actions.language")),
         ];
         let width = area.width as usize;
         let size = |(key, label, _): &Hint| {
@@ -238,8 +238,8 @@ pub fn hint(binding: B, label: &'static str) -> Hint {
 
 impl Shortcuts {
     pub fn confirmation(&mut self, frame: &mut Frame<'_>, area: Rect) {
-        let yes = Span::raw(tr("dialog.yes"));
-        let no = Span::raw(tr("dialog.no"));
+        let yes = Span::raw(tr("confirmation.accept"));
+        let no = Span::raw(tr("confirmation.cancel"));
         let width = yes.width() + 3 + no.width();
         self.buttons.clear();
         self.more = Rect::default();
@@ -267,8 +267,8 @@ impl Shortcuts {
             frame,
             keys,
             &[
-                ("Enter".into(), tr("key.apply"), Control::Accept),
-                ("Esc".into(), tr("key.cancel"), Control::Cancel),
+                ("Enter".into(), tr("actions.apply"), Control::Accept),
+                ("Esc".into(), tr("actions.cancel"), Control::Cancel),
             ],
             false,
         );

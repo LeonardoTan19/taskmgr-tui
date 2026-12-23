@@ -195,7 +195,7 @@ fn insert_appends_and_delete_removes_only_the_current_override() {
     page.handle(Char('q').into());
     assert_eq!(
         page.error.as_deref(),
-        Some(crate::i18n::tr("settings.duplicate"))
+        Some(crate::i18n::tr("settings.shortcuts.duplicate"))
     );
     page.handle(F(5).into());
     assert!(page.error.as_deref().unwrap().contains("全局 › 刷新"));

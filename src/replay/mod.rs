@@ -38,12 +38,12 @@ impl Recording {
         let dropped = self
             .dropped
             .map(|d| format!("dropped={d}"))
-            .unwrap_or_else(|| tr("replay.footer").into());
+            .unwrap_or_else(|| tr("replay.warnings.invalid_footer").into());
         let mut status = format!("{name}  {} ms  {dropped}", self.duration);
         for (label, count) in [
-            (tr("replay.damage"), self.damaged),
-            (tr("replay.clock"), self.rollbacks),
-            (tr("replay.gap"), self.gaps),
+            (tr("replay.warnings.corrupt_lines"), self.damaged),
+            (tr("replay.warnings.clock_rollback"), self.rollbacks),
+            (tr("replay.warnings.gap"), self.gaps),
         ] {
             if count > 0 {
                 status.push_str(&format!("  {label}={count}"))

@@ -112,7 +112,7 @@ impl SettingsPage {
     pub fn save_error(&mut self, error: CaptureError) {
         self.error = Some(match error {
             CaptureError::Conflict(chord, path) => msg!(
-                "settings.conflict",
+                "settings.shortcuts.conflict",
                 key = chord.label(),
                 action = super::field_label(&format!("keybindings.{path}"))
             ),

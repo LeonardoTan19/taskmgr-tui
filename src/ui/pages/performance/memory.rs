@@ -7,15 +7,19 @@ pub(super) fn metric(
 ) -> Metric {
     let mut curves = vec![];
     if item != Some(&Item::Swap) {
-        curves.push(series(window, d, tr("perf.ram"), palette().accent, |v| {
-            Some(v.memory_used as f64)
-        }))
+        curves.push(series(
+            window,
+            d,
+            tr("performance.memory.ram"),
+            palette().accent,
+            |v| Some(v.memory_used as f64),
+        ))
     }
     if item != Some(&Item::Ram) {
         curves.push(series(
             window,
             d,
-            tr("perf.swap"),
+            tr("performance.memory.swap"),
             palette().secondary,
             |v| Some(v.swap_used as f64),
         ))
@@ -25,13 +29,13 @@ pub(super) fn metric(
         .as_ref()
         .map(|v| {
             let ram = msg!(
-                "perf.memory",
+                "performance.memory.ram_detail",
                 used = bytes(v.memory_used),
                 total = bytes(v.memory_total),
                 free = bytes(v.memory_available)
             );
             let swap = msg!(
-                "perf.swap_detail",
+                "performance.memory.swap_detail",
                 used = bytes(v.swap_used),
                 total = bytes(v.swap_total)
             );
@@ -41,7 +45,7 @@ pub(super) fn metric(
                 _ => format!("{ram}\n{swap}"),
             }
         })
-        .unwrap_or_else(|| tr("perf.no_memory").into());
+        .unwrap_or_else(|| tr("performance.memory.empty").into());
     let max = d.data.as_ref().map_or(0, |v| match item {
         Some(Item::Ram) => v.memory_total,
         Some(Item::Swap) => v.swap_total,
