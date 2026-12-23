@@ -96,6 +96,7 @@ pub struct Snapshot {
     pub gpus: DomainView<Vec<GpuInfo>, Usage>,
     pub services: DomainView<Vec<Entry>>,
     pub startup: DomainView<Vec<Entry>>,
+    pub endpoints: DomainView<Vec<crate::core::EndpointRow>>,
     pub sessions: DomainView<Vec<Entry>>,
     pub processes: crate::query::ProcessSnapshot,
 }
@@ -211,6 +212,7 @@ impl Store {
             Domain::Services => latest!(services),
             Domain::Startup => latest!(startup),
             Domain::Sessions => latest!(sessions),
+            Domain::Network => latest!(endpoints),
         }
     }
 

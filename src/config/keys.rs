@@ -12,7 +12,7 @@ pub enum Focus {
     Performance = 4,
     Services = 8,
     Startup = 16,
-    Sessions = 32,
+    ReadOnlyList = 32,
     Settings = 64,
     SettingsOption = 128,
 }
@@ -28,7 +28,7 @@ const ALL: u8 = SETTINGS
     | PERF
     | Focus::Services as u8
     | Focus::Startup as u8
-    | Focus::Sessions as u8;
+    | Focus::ReadOnlyList as u8;
 
 const GLOBAL: u8 = ALL | OPTION;
 

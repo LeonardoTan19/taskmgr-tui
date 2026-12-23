@@ -15,7 +15,13 @@ fn filter_editor_owns_the_entire_status_line() {
     };
     let mut pages = Pages::default();
     let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
-    for tab in [Tab::Processes, Tab::Services, Tab::Startup, Tab::Sessions] {
+    for tab in [
+        Tab::Processes,
+        Tab::Services,
+        Tab::Startup,
+        Tab::Sessions,
+        Tab::Network,
+    ] {
         pages.active = tab;
         let mut status = |pages: &mut Pages| {
             terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
@@ -67,6 +73,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                     Tab::Performance => set_state(&mut snapshot.system, state),
                     Tab::Services => set_state(&mut snapshot.services, state),
                     Tab::Startup => set_state(&mut snapshot.startup, state),
+                    Tab::Network => set_state(&mut snapshot.endpoints, state),
                     Tab::Sessions => set_state(&mut snapshot.sessions, state),
                 }
                 pages.active = tab;

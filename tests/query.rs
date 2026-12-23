@@ -44,3 +44,74 @@ fn compound_query_preserves_missing_cpu_and_uses_bytes() {
     assert_eq!(Field::Memory.unit(), Unit::Bytes);
     assert_eq!(Field::Cpu.unit(), Unit::Percent);
 }
+
+#[test]
+fn local_sockets_are_queryable() {
+    use std::net::{TcpListener, TcpStream, UdpSocket};
+    use taskmgr_tui::query::endpoints::{EndpointFilter, Protocol, sample};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let local = listener.local_addr().unwrap();
+    let stream = TcpStream::connect(local).unwrap();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let _duplicate = udp.try_clone().unwrap();
+    let rows = sample().unwrap();
+    let filter = EndpointFilter {
+        port: Some(local.port()),
+        pid: Some(std::process::id()),
+        tcp_state: Some("listen"),
+        ..Default::default()
+    };
+    assert!(
+        rows.iter()
+            .any(|r| filter.matches(r) && r.local == local && r.remote.is_none())
+    );
+    assert!(rows.iter().any(|r| r.local == stream.local_addr().unwrap()
+        && r.remote == Some(local)
+        && r.tcp_state == Some("ESTABLISHED")));
+    assert!(rows.iter().any(|r| r.protocol == Protocol::Udp
+        && r.local == udp.local_addr().unwrap()
+        && r.remote.is_none()
+        && r.tcp_state.is_none()
+        && r.owners.len() == 1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_socket_loses_only_the_exited_owner() {
+    use std::{
+        net::UdpSocket,
+        os::fd::OwnedFd,
+        process::{Command, Stdio},
+    };
+    use taskmgr_tui::query::endpoints::{EndpointFilter, Protocol, sample};
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let local = socket.local_addr().unwrap();
+    let mut child = Command::new("sleep")
+        .arg("30")
+        .stdin(Stdio::from(OwnedFd::from(socket.try_clone().unwrap())))
+        .spawn()
+        .unwrap();
+    let child_pid = child.id();
+    let before = sample();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let before = before.unwrap();
+    let shared = before
+        .iter()
+        .find(|r| r.protocol == Protocol::Udp && r.local == local)
+        .unwrap();
+    let filter = EndpointFilter {
+        pid: Some(child_pid),
+        name: Some("SLEEP"),
+        ..Default::default()
+    };
+    assert!(filter.matches(shared));
+    assert!(shared.owners.iter().any(|o| o.pid == std::process::id()));
+    let after = sample().unwrap();
+    let remaining = after
+        .iter()
+        .find(|r| r.protocol == Protocol::Udp && r.local == local)
+        .unwrap();
+    assert!(!filter.matches(remaining));
+    assert!(remaining.owners.iter().any(|o| o.pid == std::process::id()));
+}

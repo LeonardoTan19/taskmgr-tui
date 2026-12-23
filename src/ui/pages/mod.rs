@@ -1,3 +1,4 @@
+mod network;
 pub mod page;
 pub(super) mod performance;
 pub(super) mod processes;
@@ -18,6 +19,7 @@ pub struct Pages {
     services: services::ServicesPage,
     startup: startup::StartupPage,
     users: users::UsersPage,
+    network: network::NetworkPage,
     settings: Option<settings::SettingsPage>,
     pub active: Tab,
     entered: Option<Tab>,
@@ -32,6 +34,7 @@ macro_rules! dispatch {
             Tab::Performance => Page::$method(&$($borrow)? $pages.performance $(, $arg)*),
             Tab::Services => Page::$method(&$($borrow)? $pages.services $(, $arg)*),
             Tab::Startup => Page::$method(&$($borrow)? $pages.startup $(, $arg)*),
+            Tab::Network => Page::$method(&$($borrow)? $pages.network $(, $arg)*),
             Tab::Sessions => Page::$method(&$($borrow)? $pages.users $(, $arg)*),
         }
     };

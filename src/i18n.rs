@@ -114,6 +114,7 @@ mod tests {
                     "Services",
                     "Startup",
                     "Sessions",
+                    "Network",
                 ],
                 [
                     "Loading processes",
@@ -121,12 +122,20 @@ mod tests {
                     "Description",
                     "Source",
                     "TTY/State",
+                    "TCP state:Port",
                 ],
             ),
             (
                 "zh_CN.UTF-8",
-                ["进程", "性能", "服务", "启动项", "登录会话"],
-                ["正在采集进程", "性能类别", "说明", "来源", "终端/状态"],
+                ["进程", "性能", "服务", "启动项", "登录会话", "网络"],
+                [
+                    "正在采集进程",
+                    "性能类别",
+                    "说明",
+                    "来源",
+                    "终端/状态",
+                    "本地地址:端口",
+                ],
             ),
         ] {
             select(tag);

@@ -1,3 +1,5 @@
+mod endpoint;
+pub use endpoint::{Endpoint, EndpointRow, Owner, Protocol};
 mod metrics;
 pub use metrics::{
     DiskCounters, DiskInfo, DiskKind, DiskLayout, GpuInfo, NetworkCounters, NetworkInfo, SystemInfo,
@@ -29,6 +31,7 @@ pub enum Domain {
     Services,
     Startup,
     Sessions,
+    Network,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,12 +65,13 @@ pub struct Entry {
 }
 
 impl Domain {
-    pub const ORDER: [Self; 5] = [
+    pub const ORDER: [Self; 6] = [
         Self::Processes,
         Self::Performance,
         Self::Services,
         Self::Startup,
         Self::Sessions,
+        Self::Network,
     ];
 }
 

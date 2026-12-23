@@ -123,6 +123,18 @@ impl Sampler {
                     || |_| Native.sessions(),
                 )?,
             ),
+            (
+                Domain::Network,
+                Worker::spawn(
+                    store,
+                    "endpoints",
+                    super::worker::PAUSED,
+                    0,
+                    |s| &mut s.endpoints,
+                    None,
+                    || |_| super::endpoints::sample(),
+                )?,
+            ),
         ]);
         Ok(sampler)
     }
@@ -298,8 +310,13 @@ impl Sampler {
             startup,
             sessions,
         ] = schedule(intervals, active, recording);
+        let endpoints = if active == Domain::Network {
+            intervals[3]
+        } else {
+            super::worker::PAUSED
+        };
         for ((domain, worker), interval) in self.workers.iter().zip([
-            system, disks, networks, gpus, processes, services, startup, sessions,
+            system, disks, networks, gpus, processes, services, startup, sessions, endpoints,
         ]) {
             worker.configure(
                 interval,

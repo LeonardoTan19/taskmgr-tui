@@ -14,30 +14,99 @@ pub struct Columns {
     pub status_width: u16,
 }
 
-#[derive(Default)]
-pub struct EntryList {
+pub trait ListRow: Clone {
+    type Layout;
+    fn same_item(&self, other: &Self) -> bool;
+    fn matches(&self, needle: &str) -> bool;
+    fn summary(&self) -> String;
+    fn tab(layout: &Self::Layout) -> Tab;
+    fn render<'a>(
+        frame: &mut Frame<'_>,
+        body: Rect,
+        layout: Self::Layout,
+        rows: impl Iterator<Item = &'a Self>,
+        state: &mut TableState,
+    ) where
+        Self: 'a;
+}
+
+impl ListRow for Entry {
+    type Layout = Columns;
+    fn same_item(&self, other: &Self) -> bool {
+        self.name == other.name && self.detail == other.detail
+    }
+    fn matches(&self, needle: &str) -> bool {
+        [
+            &self.name,
+            self.status.label(),
+            self.status.native_service().unwrap_or_default(),
+            &self.detail,
+        ]
+        .iter()
+        .any(|field| field.to_lowercase().contains(needle))
+    }
+    fn summary(&self) -> String {
+        format!("{}  {}", self.name, self.detail)
+    }
+    fn tab(layout: &Columns) -> Tab {
+        layout.tab
+    }
+    fn render<'a>(
+        frame: &mut Frame<'_>,
+        body: Rect,
+        layout: Columns,
+        rows: impl Iterator<Item = &'a Self>,
+        state: &mut TableState,
+    ) {
+        data_table::draw(
+            frame,
+            body,
+            layout.labels.map(tr),
+            layout.status_width,
+            rows,
+            state,
+        );
+    }
+}
+
+pub struct EntryList<T = Entry> {
     pub filter: Filter,
     visible: Vec<usize>,
     locale: &'static str,
-    cached: Option<std::sync::Weak<Vec<Entry>>>,
+    cached: Option<std::sync::Weak<Vec<T>>>,
     index: usize,
-    selected: Option<(String, String)>,
+    selected: Option<T>,
     height: usize,
     offset: usize,
     scroll: super::scroll::ScrollArea,
     pub shortcuts: chrome::Shortcuts,
 }
-impl EntryList {
-    fn selected_row<'a>(&self, rows: &'a [Entry]) -> Option<&'a Entry> {
+impl<T> Default for EntryList<T> {
+    fn default() -> Self {
+        Self {
+            filter: Default::default(),
+            visible: Vec::new(),
+            locale: "",
+            cached: None,
+            index: 0,
+            selected: None,
+            height: 0,
+            offset: 0,
+            scroll: Default::default(),
+            shortcuts: Default::default(),
+        }
+    }
+}
+
+impl<T: ListRow> EntryList<T> {
+    fn selected_row<'a>(&self, rows: &'a [T]) -> Option<&'a T> {
         self.visible.get(self.index).and_then(|&i| rows.get(i))
     }
-    fn select(&mut self, index: usize, rows: &[Entry]) {
+    fn select(&mut self, index: usize, rows: &[T]) {
         self.index = index.min(self.visible.len().saturating_sub(1));
-        self.selected = self
-            .selected_row(rows)
-            .map(|row| (row.name.clone(), row.detail.clone()));
+        self.selected = self.selected_row(rows).cloned();
     }
-    pub fn selected<'a>(&self, view: &'a DomainView<Vec<Entry>>) -> Option<&'a Entry> {
+    pub fn selected<'a>(&self, view: &'a DomainView<Vec<T>>) -> Option<&'a T> {
         let data = view.data.as_ref()?;
         if !self
             .cached
@@ -48,7 +117,7 @@ impl EntryList {
         }
         self.selected_row(data)
     }
-    pub fn update(&mut self, view: &DomainView<Vec<Entry>>) {
+    pub fn update(&mut self, view: &DomainView<Vec<T>>) {
         let Some(data) = &view.data else {
             self.visible.clear();
             self.cached = None;
@@ -68,32 +137,22 @@ impl EntryList {
         self.visible = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                needle.is_empty()
-                    || [
-                        &row.name,
-                        row.status.label(),
-                        row.status.native_service().unwrap_or_default(),
-                        &row.detail,
-                    ]
-                    .iter()
-                    .any(|field| field.to_lowercase().contains(&needle))
-            })
+            .filter(|(_, row)| needle.is_empty() || row.matches(&needle))
             .map(|(i, _)| i)
             .collect();
         let index = self
             .selected
             .as_ref()
-            .and_then(|(name, detail)| {
+            .and_then(|selected| {
                 self.visible
                     .iter()
-                    .position(|&i| rows[i].name == *name && rows[i].detail == *detail)
+                    .position(|&i| rows[i].same_item(selected))
             })
             .unwrap_or(self.index);
         self.select(index, rows);
     }
 
-    pub fn handle(&mut self, action: PageAction, view: &DomainView<Vec<Entry>>) {
+    pub fn handle(&mut self, action: PageAction, view: &DomainView<Vec<T>>) {
         if let PageAction::Filter(edit) = action {
             if self.filter.update(edit) {
                 self.cached = None;
@@ -131,17 +190,16 @@ impl EntryList {
         &mut self,
         frame: &mut Frame<'_>,
         body: Rect,
-        rows: &[Entry],
-        columns: Columns,
+        rows: &[T],
+        columns: T::Layout,
     ) {
         self.height = body.height.saturating_sub(1) as usize;
         self.offset = selection::offset(self.offset, self.index, self.visible.len(), self.height);
         let selected = self.selected.as_ref().map(|_| self.index - self.offset);
-        data_table::draw(
+        T::render(
             frame,
             super::scroll::ScrollArea::table(body, self.visible.len()),
-            columns.labels.map(tr),
-            columns.status_width,
+            columns,
             self.visible
                 .iter()
                 .skip(self.offset)
@@ -158,12 +216,12 @@ impl EntryList {
         &mut self,
         frame: &mut Frame<'_>,
         ctx: &PageCtx<'_>,
-        view: &DomainView<Vec<Entry>>,
-        columns: Columns,
+        view: &DomainView<Vec<T>>,
+        columns: T::Layout,
         action: Option<(B, &'static str)>,
     ) -> Option<Rect> {
         let area = frame.area();
-        if !layout::fits(area, columns.tab) {
+        if !layout::fits(area, T::tab(&columns)) {
             frame.render_widget(tr("dialog.resize"), area);
             return None;
         }
@@ -175,7 +233,7 @@ impl EntryList {
         chrome::tabs(
             frame,
             title,
-            columns.tab,
+            T::tab(&columns),
             ctx.readonly,
             format!("  {position}/{}", self.visible.len()),
         );
@@ -194,10 +252,7 @@ impl EntryList {
             if !self.filter.query.is_empty() {
                 return status_bar::filter(&self.filter.query, self.visible.is_empty());
             }
-            selected.map_or_else(
-                || tr("listing.empty").into(),
-                |row| format!("{}  {}", row.name, row.detail),
-            )
+            selected.map_or_else(|| tr("listing.empty").into(), ListRow::summary)
         });
         if ctx.confirm.is_none() {
             let mut hints = vec![(B::Filter, tr("key.filter"))];

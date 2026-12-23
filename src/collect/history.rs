@@ -9,6 +9,9 @@ pub trait Project<H> {
 impl Project<()> for Vec<ProcessRow> {
     fn project(&self, _: &mut Arc<[String]>) {}
 }
+impl Project<()> for Vec<crate::core::EndpointRow> {
+    fn project(&self, _: &mut Arc<[String]>) {}
+}
 impl Project<()> for Vec<Entry> {
     fn project(&self, _: &mut Arc<[String]>) {}
 }

@@ -216,7 +216,7 @@ sysinfo 覆盖情况：
 - Windows 启动项：注册表 Run 键与 Startup 文件夹。
 - Linux 登录会话：utmp；Windows：WTS 会话枚举。
 
-服务、启动项和登录会话各用一个采样线程，分别发布只保留最新值的 `DomainView<Vec<Entry>>`。
+服务、启动项和登录会话各用一个采样线程，分别发布只保留最新值的 `DomainView<Vec<Entry>>`。网络端点按持有者拆分为 `EndpointRow`，保留结构化地址、端口和进程信息，界面仅为可见行生成表格单元格。
 三个页签分别在 `pages/services/`、`pages/startup/`、`pages/users/` 选择快照域、定义列和可用操作。
 各页签实现 `Page`，各自持有列表状态。过滤、导航、表格和确认框由 `ui/widgets/` 提供，页签可独立替换其中任一部分。
 `Entry.change` 保存可执行的目标与方向。会话、过渡中的服务和未知开关状态不提供写动作。
@@ -249,6 +249,7 @@ Linux XDG 写操作使用用户级覆盖文件和同目录原子替换。Windows
 | services | 服务 | 10s | 原生 |
 | startup | 启动项 | 60s | 原生 |
 | sessions | 登录会话 | 30s | 原生 |
+| endpoints | 网络端点，仅网络页采样 | 复用 networks | Linux procfs / Windows IP Helper |
 
 - CPU 与进程使用两个独立的 `System` 实例：
   `refresh_processes` 可能较慢，不能拖慢 CPU 曲线。
@@ -485,6 +486,7 @@ taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
 
 进程查询与应用分组：
 
+- Linux 启用 `query` 后可调用 `query::endpoints::sample()` 同步读取当前网络命名空间的 TCP 和 UDP 表，再扫描可见进程的文件描述符，按套接字 inode 关联持有者。归属可能不完整，空列表表示未知。PID 仅供展示和过滤，不能作为进程实例凭据。Windows 通过 IP Helper 读取 TCP 和 UDP 表，按 PID 补充进程名。网络页由独立线程调用相同的采集函数，切出后暂停，端点不写入录制。
 - `query.rs` 提供进程字段、文本搜索和订阅。`query` 特性启用 `query/filter.rs` 中的字段单位和 CPU、内存阈值组合过滤。缺值不匹配数值条件。
 - Windows 应用视图持有 `Store::subscribe_applications` 返回的订阅。最后一个订阅释放后，下一轮采样跳过窗口和应用标识查询。进程录制独立订阅详情。
 - 当前会话内按 PID 去重可见无所有者的顶层窗口。相同用户 SID 和应用标识（AUMID）的窗口以最早创建的实例为组根。无标识的主窗口各自成组。
@@ -800,7 +802,7 @@ filter = "f"
 3. 只读取分组下的键位字段，旧版直接写在 `[keybindings]` 下的动作会被警告并忽略。每个动作接受字符串或非空数组。数组首项用于提示，所有项均参与路由。按焦点交集检查最终映射，允许合法交换。冲突覆盖恢复默认值，继续检查直至没有新增冲突。
 4. `Page::focus` 报告页面焦点。`app/keymap.rs` 先处理紧急退出、文本输入和确认弹窗，然后按焦点查找动作。仅导航和输入允许重复按键，释放事件忽略。重载成功后换用整套新绑定。
 5. `ui/widgets/chrome.rs` 按实际显示宽度排布主键和操作说明。可配置键位由动作注册表提供，翻译资源仅保存操作说明。固定的文本编辑和确认键独立处理。
-6. 默认用 `PageUp` / `PageDown` 或 `Ctrl+Up` / `Ctrl+Down` 翻页。进程、服务、启动项和登录会话列表按可见行数移动，性能页按指标分类移动。各焦点的完整映射见[按键手册](KEYBINDINGS.md)。
+6. 默认用 `PageUp` / `PageDown` 或 `Ctrl+Up` / `Ctrl+Down` 翻页。进程、服务、启动项、网络端点和登录会话列表按可见行数移动，性能页按指标分类移动。各焦点的完整映射见[按键手册](KEYBINDINGS.md)。
 
 ## 10. 错误处理
 

@@ -284,7 +284,7 @@ fn filter_captures_global_and_destructive_shortcuts() {
 }
 
 #[test]
-fn five_tabs_cycle_both_ways_and_sessions_are_read_only() {
+fn tabs_cycle_both_ways_and_network_and_sessions_are_read_only() {
     use crossterm::event::KeyCode;
     let mut state = State::default();
     for tab in [
@@ -292,11 +292,15 @@ fn five_tabs_cycle_both_ways_and_sessions_are_read_only() {
         Tab::Services,
         Tab::Startup,
         Tab::Sessions,
+        Tab::Network,
         Tab::Processes,
     ] {
         press(&mut state, KeyCode::Tab);
         assert_eq!(state.pages.active, tab);
     }
+    press(&mut state, KeyCode::BackTab);
+    assert_eq!(state.pages.active, Tab::Network);
+    assert!(lookup(&state, KeyCode::Char(' ')).is_none());
     press(&mut state, KeyCode::BackTab);
     assert_eq!(state.pages.active, Tab::Sessions);
     assert!(lookup(&state, KeyCode::Char(' ')).is_none());

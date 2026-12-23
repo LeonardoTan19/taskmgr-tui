@@ -89,3 +89,6 @@ fn subscriptions_are_independent() {
     drop(b);
     assert!(!requests.applications());
 }
+
+#[cfg(feature = "query")]
+pub mod endpoints;

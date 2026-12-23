@@ -1,4 +1,7 @@
 mod change;
+#[cfg_attr(windows, path = "windows/endpoints.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/endpoints.rs")]
+pub(crate) mod endpoints;
 pub use change::apply;
 #[cfg(test)]
 mod tests;

@@ -18,7 +18,7 @@ impl Page for UsersPage {
         self.list.mouse(event)
     }
     fn focus(&self) -> Focus {
-        Focus::Sessions
+        Focus::ReadOnlyList
     }
     fn editing(&self) -> bool {
         self.list.filter.draft.is_some()

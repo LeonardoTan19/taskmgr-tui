@@ -31,7 +31,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Performance,
         Focus::Services,
         Focus::Startup,
-        Focus::Sessions,
+        Focus::ReadOnlyList,
         Focus::Settings,
         Focus::SettingsOption,
     ];
@@ -87,7 +87,7 @@ fn ctrl_arrows_page_every_list() {
         Focus::Performance,
         Focus::Services,
         Focus::Startup,
-        Focus::Sessions,
+        Focus::ReadOnlyList,
     ] {
         assert_eq!(lookup("Ctrl+Up", focus), Some(Binding::PageUp));
         assert_eq!(lookup("Ctrl+Down", focus), Some(Binding::PageDown));
@@ -116,7 +116,7 @@ fn swaps_aliases_and_disjoint_scopes() {
     );
     assert!(invalid.is_empty(), "{invalid:?}");
     for (key, focus, id) in [
-        ("r", Focus::Sessions, Quit),
+        ("r", Focus::ReadOnlyList, Quit),
         ("q", Focus::Header, Refresh),
         ("F6", Focus::Services, Refresh),
         ("x", Focus::Processes, Kill),
@@ -129,9 +129,9 @@ fn swaps_aliases_and_disjoint_scopes() {
     ] {
         assert_eq!(lookup(key, focus), Some(id))
     }
-    assert_eq!(lookup("F5", Focus::Sessions), None);
+    assert_eq!(lookup("F5", Focus::ReadOnlyList), None);
     assert_eq!(lookup("Space", Focus::Startup), None);
-    assert_eq!(lookup("Enter", Focus::Sessions), None);
+    assert_eq!(lookup("Enter", Focus::ReadOnlyList), None);
 }
 
 #[test]

@@ -10,13 +10,22 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; 5] {
-    let badge = readonly.then_some(tr("tab.read"));
+fn read_badge(width: usize, readonly: bool) -> Option<&'static str> {
+    readonly.then_some(if width < 24 {
+        tr("tab.read").trim()
+    } else {
+        tr("tab.read")
+    })
+}
+
+fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; Tab::ORDER.len()] {
+    let badge = read_badge(width, readonly);
     let labels = Tab::ORDER.map(|tab| match tab {
         Tab::Processes => (tr("tab.processes"), tr("tab.proc")),
         Tab::Performance => (tr("tab.performance"), tr("tab.perf")),
         Tab::Services => (tr("tab.services"), tr("tab.svc")),
         Tab::Startup => (tr("tab.startup"), tr("tab.boot")),
+        Tab::Network => (tr("tab.network"), tr("tab.net")),
         Tab::Sessions => (tr("tab.sessions"), tr("tab.login")),
     });
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
@@ -28,7 +37,7 @@ fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; 5] {
     labels.map(|(full, short)| {
         let label = if width < needed {
             format!(" {short}")
-        } else if width < needed + 5 {
+        } else if width < needed + labels.len() {
             format!(" {full}")
         } else {
             format!(" {full} ")
@@ -51,7 +60,7 @@ pub fn tab_at(width: u16, readonly: bool, column: u16) -> Option<Tab> {
 pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info: String) {
     let mut line = Line::default();
     let width = area.width as usize;
-    let badge = readonly.then_some(tr("tab.read"));
+    let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     for (tab, span) in Tab::ORDER.into_iter().zip(tab_labels(width, readonly)) {
         line.push_span(if tab == active {
