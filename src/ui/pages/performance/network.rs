@@ -12,7 +12,7 @@ pub(super) fn metric(
     };
 
     let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
-        return empty(tr("perf.network"), d);
+        return empty(Category::Network.title(), d);
     };
     let rx = |r: &[crate::core::NetworkInfo]| {
         peak(

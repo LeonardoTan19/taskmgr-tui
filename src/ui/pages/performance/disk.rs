@@ -46,7 +46,7 @@ pub(super) fn metric(
         _ => None,
     };
     let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
-        return empty(tr("perf.disk"), d);
+        return empty(Category::Disk.title(), d);
     };
     let selected = rows.iter().find(|v| Some(v.id.as_str()) == id);
     let aggregate = if id.is_none() {

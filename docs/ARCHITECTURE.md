@@ -517,6 +517,8 @@ taskmgr-tui record [--interval 1s] [--output <path>] [--duration 30m]
 
 性能页：
 
+- `ui/pages/performance/mod.rs` 的 `categories!` 统一声明分类顺序、标题、采样域和指标模块。菜单子项由 `ui/pages/performance/state.rs` 按分类构建。
+
 - `pages/performance/` 包含 `ui/pages/performance/cpu.rs`、`ui/pages/performance/memory.rs`、`ui/pages/performance/disk.rs`、
   `ui/pages/performance/network.rs`、`ui/pages/performance/gpu.rs`。
 - 分类默认收起，展开后按核心或设备浏览。按设备标识恢复选择。
