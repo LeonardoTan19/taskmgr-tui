@@ -235,24 +235,6 @@ fn settings_options_share_navigation_keys_but_reserve_save_and_cancel() {
 }
 
 #[test]
-fn handbook_matches_registered_defaults() {
-    let example = include_str!("../../../docs/KEYBINDINGS.md")
-        .split_once("```toml\n[keybindings.global]")
-        .unwrap()
-        .1
-        .split_once("```")
-        .unwrap()
-        .0;
-    let documented = format!("[keybindings.global]{example}")
-        .parse::<toml::Table>()
-        .unwrap();
-    let defaults = include_str!("../default.toml")
-        .parse::<toml::Table>()
-        .unwrap();
-    assert_eq!(documented["keybindings"], defaults["keybindings"]);
-}
-
-#[test]
 fn registry_matches_defaults_without_focus_conflicts() {
     use std::collections::BTreeSet;
     let config = include_str!("../default.toml")

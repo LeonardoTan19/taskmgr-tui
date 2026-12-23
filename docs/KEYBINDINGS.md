@@ -267,7 +267,7 @@
 
 - 配置文件位置：Linux 为 `~/.config/taskmgr-tui/config.toml`，
   Windows 为 `%APPDATA%\taskmgr-tui\config.toml`；也可用 `--config <路径>` 指定。
-- 内置默认值位于 `src/config/default.toml`，只需在配置文件中写出想修改的字段，其余保持默认。
+- 完整的按键映射见[默认配置文件](../src/config/default.toml)中的 `[keybindings.*]` 各组。只需在个人配置文件中写出想修改的字段。
 - 修改保存后，在界面中按 `R` 重载即可立即生效；重载失败会保留上一份生效配置。
   启动时也会读取一次配置。
 - 单个字段类型或取值非法时，仅该字段回退默认值，并在状态栏提示
@@ -291,69 +291,6 @@
 | `settings` | 设置页浏览和选项编辑。添加与恢复默认仅在浏览快捷键列表时生效 |
 
 登录会话页没有独立分组，只使用 `global` 和 `list`。
-
-默认配置如下（与 `src/config/default.toml` 保持一致）：
-
-```toml
-[keybindings.global]
-quit = "q"
-record = "o"
-refresh = ["r", "F5"]
-reload = "R"
-language = "L"
-settings = "F3"
-next_tab = "Tab"
-prev_tab = "Shift+Tab"
-
-[keybindings.list]
-up = ["Up", "k"]
-down = ["Down", "j"]
-page_up = ["PageUp", "Ctrl+Up"]
-page_down = ["PageDown", "Ctrl+Down"]
-home = "Home"
-end = "End"
-filter = "f"
-clear = "Esc"
-
-[keybindings.processes]
-record = "O"
-tree = "t"
-header = "s"
-descendants = "d"
-kill = ["x", "Delete"]
-kill_tree = "X"
-detail = "Enter"
-network = "n"
-fold = "Space"
-fold_all = "Ctrl+Space"
-left = "Left"
-right = "Right"
-sort = "Space"
-
-[keybindings.network]
-detail = "Enter"
-
-[keybindings.performance]
-left = "Left"
-right = "Right"
-toggle = ["Space", "Enter"]
-
-[keybindings.services]
-toggle = "Space"
-
-[keybindings.startup]
-toggle = "Space"
-
-[keybindings.settings]
-prev_category = "Left"
-next_category = "Right"
-edit = "Enter"
-back = "Esc"
-prev_option = "Left"
-next_option = ["Right", "Space"]
-add = "Insert"
-reset = "Delete"
-```
 
 字段含义与对照：
 
