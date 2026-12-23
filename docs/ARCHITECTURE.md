@@ -57,6 +57,11 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 平台数据解析和操作目标核验。采样线程与命令执行器分别创建数据源，互不共享可变状态。
 平台特有的句柄和第三方采集库类型留在适配器内。
 
+[Linux](../src/sources/linux/mod.rs) 和 [Windows](../src/sources/windows/mod.rs)
+分别实现进程和性能采样，按需组合 `sysinfo` 与原生接口。
+两个平台共享 `sources/process.rs` 中的用户缓存、CPU 和 I/O 采样基线，
+以及 `sources/performance.rs` 和 `sources/storage.rs` 中的数据转换和分区间隙计算。
+
 ## 4. 采样调度
 
 [采样器](../src/collect/sampler.rs)为每个刷新组安排独立线程，慢速进程枚举不会阻塞 CPU 曲线。

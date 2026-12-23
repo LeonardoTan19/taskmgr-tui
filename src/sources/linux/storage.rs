@@ -1,6 +1,6 @@
 //! Join sysfs block devices, mount namespace entries and diskstats by dev_t.
-use super::performance::gaps;
 use crate::core::{DiskCounters, DiskKind, DiskLayout};
+use crate::sources::storage::gaps;
 use std::{
     collections::HashMap,
     fs,

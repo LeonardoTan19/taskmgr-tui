@@ -1,4 +1,5 @@
-use super::{Change, Entries, Entry, SourceError, io_error, revision, win_error};
+use super::win_error;
+use crate::sources::{Change, Entries, Entry, SourceError, io_error, revision};
 use std::{
     env, fs,
     path::PathBuf,
@@ -190,7 +191,7 @@ fn current_stamp(machine: bool, group: &str, name: &str) -> Result<u64, SourceEr
     }
 }
 
-pub(super) fn set(id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
+pub(in crate::sources) fn set(id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
     let mut parts = id.splitn(3, '\\');
     let machine = match parts.next() {
         Some("HKLM") => true,

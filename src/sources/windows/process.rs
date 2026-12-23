@@ -1,7 +1,12 @@
-use super::remaining_ms;
-use crate::core::{ProcessKey, ProcessTarget, SourceError, Termination};
+use crate::core::{ProcessKey, ProcessRow, ProcessTarget, SourceError, Termination};
+use crate::sources::{
+    ProcessDemand, ProcessSource,
+    process::{History, refresh_kind},
+    remaining_ms,
+};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::time::{Instant, SystemTime};
+use sysinfo::{CpuRefreshKind, ProcessesToUpdate, System};
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, FILETIME, GetLastError,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -11,7 +16,64 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 
-pub(super) struct Identities {
+#[derive(Default)]
+pub(in crate::sources) struct Sampler {
+    system: Option<System>,
+    history: History,
+    applications: bool,
+}
+
+impl ProcessSource for Sampler {
+    fn applications(&mut self, enabled: bool) {
+        self.applications = enabled;
+    }
+
+    fn sample(&mut self, demand: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError> {
+        // Retry initialization after transient failures on the sampling thread.
+        if self.system.is_none() {
+            let mut system = System::new().map_err(|_| SourceError::Unavailable)?;
+            system.refresh_cpu_list(CpuRefreshKind::nothing());
+            self.system = Some(system);
+        }
+
+        self.history.refresh_users();
+        let identities = Identities::before_refresh();
+        let discover = matches!(demand, ProcessDemand::Discover);
+        let system = self.system.as_mut().ok_or(SourceError::Unavailable)?;
+        let count = system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            refresh_kind(discover),
+        );
+        // A successful local enumeration must include at least this process.
+        if count == 0 || system.processes().is_empty() {
+            self.history.clear();
+            return Err(SourceError::Unavailable);
+        }
+        let desktop = self.applications.then(Desktop::capture).flatten();
+        let mut batch = self.history.batch(demand, system.cpus().len());
+        let mut rows = Vec::with_capacity(count);
+        for p in system.processes().values() {
+            let mut row = batch.row(p, |key| identities.instance(key));
+            if let (Some(desktop), Some(instance), Some(uid)) =
+                (&desktop, row.instance, p.user_id())
+                && let Some(app) = desktop.application(row.key.pid, instance, uid.to_string())
+            {
+                row.metrics.get_or_insert_with(Default::default).application = Some(app);
+            }
+
+            rows.push(row);
+        }
+        if discover {
+            // Release the executable paths cached during the one-off name search.
+            self.system = None;
+        }
+        batch.finish(&mut rows);
+        Ok(rows)
+    }
+}
+
+struct Identities {
     cutoff: u64,
 }
 
@@ -80,7 +142,7 @@ fn last_error() -> SourceError {
     }
 }
 
-pub(super) fn terminate(
+pub(in crate::sources) fn terminate(
     target: &ProcessTarget,
     deadline: Instant,
 ) -> Result<Termination, SourceError> {
@@ -127,7 +189,7 @@ use windows_sys::Win32::{
     },
 };
 
-pub(super) struct Desktop {
+struct Desktop {
     session: u32,
     windows: HashSet<u32>,
 }

@@ -1,4 +1,4 @@
-use super::{Change, Entries, Entry, SourceError, io_error, revision};
+use crate::sources::{Change, Entries, Entry, SourceError, io_error, revision};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -155,7 +155,7 @@ fn toggle(dirs: &[PathBuf], id: &str, enable: bool, expected: u64) -> Result<(),
     };
     replace(&target, &updated(&text, enable), permissions)
 }
-pub(super) fn set(id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
+pub(in crate::sources) fn set(id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
     toggle(&dirs()?, id, enable, expected)
 }
 

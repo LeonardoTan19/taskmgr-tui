@@ -1,4 +1,5 @@
-use super::{Change, Entries, Entry, SourceError, remaining_ms, win_error};
+use super::win_error;
+use crate::sources::{Change, Entries, Entry, SourceError, remaining_ms};
 use std::time::{Duration, Instant};
 use windows::{
     Win32::{Foundation::ERROR_MORE_DATA, System::Services::*},
@@ -73,7 +74,11 @@ pub fn services() -> Entries {
     rows.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(rows)
 }
-pub(super) fn set(name: &str, start: bool, deadline: Instant) -> Result<(), SourceError> {
+pub(in crate::sources) fn set(
+    name: &str,
+    start: bool,
+    deadline: Instant,
+) -> Result<(), SourceError> {
     unsafe {
         let manager =
             Owned::new(OpenSCManagerW(None, None, SC_MANAGER_CONNECT).map_err(win_error)?);

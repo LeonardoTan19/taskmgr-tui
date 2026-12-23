@@ -1,9 +1,58 @@
-use super::remaining_ms;
-use crate::core::{ProcessKey, ProcessTarget, SourceError, Termination};
+use crate::core::{ProcessKey, ProcessRow, ProcessTarget, SourceError, Termination};
+use crate::sources::{
+    ProcessDemand, ProcessSource,
+    process::{History, refresh_kind},
+    remaining_ms,
+};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::{fs, io, time::Instant};
+use sysinfo::{CpuRefreshKind, ProcessesToUpdate, System};
 
-pub(super) struct Identities {
+#[derive(Default)]
+pub(in crate::sources) struct Sampler {
+    system: Option<System>,
+    history: History,
+}
+
+impl ProcessSource for Sampler {
+    fn sample(&mut self, demand: ProcessDemand) -> Result<Vec<ProcessRow>, SourceError> {
+        // Retry initialization after transient failures on the sampling thread.
+        if self.system.is_none() {
+            let mut system = System::new().map_err(|_| SourceError::Unavailable)?;
+            system.refresh_cpu_list(CpuRefreshKind::nothing());
+            self.system = Some(system);
+        }
+
+        self.history.refresh_users();
+        let identities = Identities::before_refresh();
+        let discover = matches!(demand, ProcessDemand::Discover);
+        let system = self.system.as_mut().ok_or(SourceError::Unavailable)?;
+        let count = system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            refresh_kind(discover),
+        );
+        // A successful local enumeration must include at least this process.
+        if count == 0 || system.processes().is_empty() {
+            self.history.clear();
+            return Err(SourceError::Unavailable);
+        }
+
+        let mut batch = self.history.batch(demand, system.cpus().len());
+        let mut rows = Vec::with_capacity(count);
+        for p in system.processes().values() {
+            rows.push(batch.row(p, |key| identities.instance(key)));
+        }
+        if discover {
+            // Release the executable paths cached during the one-off name search.
+            self.system = None;
+        }
+        batch.finish(&mut rows);
+        Ok(rows)
+    }
+}
+
+struct Identities {
     cutoff: Option<u64>,
 }
 
@@ -64,7 +113,7 @@ fn failure(error: io::Error) -> Result<Termination, SourceError> {
     }
 }
 
-pub(super) fn terminate(
+pub(in crate::sources) fn terminate(
     target: &ProcessTarget,
     deadline: Instant,
 ) -> Result<Termination, SourceError> {

@@ -79,7 +79,7 @@ impl Layout {
         let mut rows = Vec::new();
         for mut drive in self.0.into_values() {
             drive.parts.sort_by_key(|p| p.start);
-            drive.row.layout.unallocated = super::performance::gaps(
+            drive.row.layout.unallocated = crate::sources::storage::gaps(
                 drive.row.total,
                 drive.parts.iter().map(|p| (Some(p.start), p.len)).collect(),
             );
@@ -210,6 +210,24 @@ mod tests {
                 (parent.map(str::to_owned), backing),
                 "disk {disk} at {start}"
             );
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn storage_queries_keep_system_volume_links_resolvable() {
+        let drive = std::env::var("SystemDrive").expect("Windows system drive");
+        let mut layout = Layout::read();
+        let (parent, links) = layout.mount(std::path::Path::new(&format!("{drive}\\")));
+        let rows = layout.combine(Vec::new());
+        if let Some(parent) = parent {
+            assert!(links.is_empty());
+            assert!(rows.iter().any(|row| row.id == parent));
+        }
+        for row in &rows {
+            assert!(row.total > 0);
+            if let Some(parent) = &row.layout.parent {
+                assert!(rows.iter().any(|d| &d.id == parent));
+            }
         }
     }
 }

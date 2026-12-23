@@ -1,4 +1,4 @@
-use super::{Entries, Entry, io_error};
+use crate::sources::{Entries, Entry, io_error};
 use std::io::Read;
 
 fn field(bytes: &[libc::c_char]) -> String {
@@ -51,7 +51,7 @@ mod tests {
         assert!(rows[0].change.is_none());
         assert!(matches!(
             parse(&records[..records.len() - 1]),
-            Err(super::super::SourceError::Io)
+            Err(crate::core::SourceError::Io)
         ));
     }
 }
