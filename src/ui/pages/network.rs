@@ -9,22 +9,12 @@ pub(super) struct NetworkPage {
 }
 
 impl Page for NetworkPage {
-    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
-        self.list.shortcuts.at(x, y)
-    }
-    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
-        &self.list.shortcuts.menu
+    fn input(&self) -> crate::ui::PageInput<'_> {
+        self.list.input(Focus::Network, false)
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.list.mouse(event)
     }
-    fn focus(&self) -> Focus {
-        Focus::Network
-    }
-    fn editing(&self) -> bool {
-        self.list.filter.draft.is_some()
-    }
-
     fn on_snapshot(&mut self, ctx: &PageCtx<'_>) {
         self.list.update(&ctx.snapshot.endpoints);
     }
@@ -35,12 +25,19 @@ impl Page for NetworkPage {
         None
     }
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
+        let action = self.list.selected(&ctx.snapshot.endpoints).map(|_| {
+            (
+                crate::config::keys::Binding::ShowOwner,
+                tr("actions.detail"),
+            )
+        });
         self.list.draw(
             frame,
             ctx,
             &ctx.snapshot.endpoints,
             (),
-            Some((crate::config::keys::Binding::ShowOwner, "actions.detail")),
+            action.as_slice(),
+            None,
         );
     }
 }
@@ -51,14 +48,10 @@ use crate::{
     i18n::tr,
     ui::{
         Tab,
-        widgets::data_table::{self, Column},
+        widgets::{data_table::Order, entry_list::Column},
     },
 };
-use ratatui::{
-    Frame,
-    layout::{Constraint, Rect},
-    widgets::TableState,
-};
+use ratatui::layout::Constraint;
 use std::net::SocketAddr;
 
 fn address(addr: SocketAddr, constraint: Constraint) -> String {
@@ -76,6 +69,16 @@ fn address(addr: SocketAddr, constraint: Constraint) -> String {
     format!("{}…{suffix}", &text[..prefix])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EndpointKey {
+    Protocol,
+    Local,
+    Peer,
+    State,
+    Pid,
+    Process,
+}
+
 fn columns(width: u16) -> Vec<Column<EndpointRow>> {
     use Constraint::{Fill, Length};
     let mut columns = Vec::with_capacity(6);
@@ -90,17 +93,20 @@ fn columns(width: u16) -> Vec<Column<EndpointRow>> {
         _ => ((width - 49) / 2).min(53),
     };
     columns.push(Column::<EndpointRow>::new(
+        EndpointKey::Protocol,
         tr("network.columns.protocol"),
         Length(5),
         |row, _| row.protocol_label().into(),
     ));
     columns.push(Column::new(
+        EndpointKey::Local,
         tr("network.columns.local"),
         Length(address_width),
         |row, width| address(row.local, width).into(),
     ));
     if remote {
         columns.push(Column::new(
+            EndpointKey::Peer,
             tr("network.columns.peer"),
             Length(address_width),
             |row, width| {
@@ -112,17 +118,20 @@ fn columns(width: u16) -> Vec<Column<EndpointRow>> {
     }
     if state {
         columns.push(Column::new(
+            EndpointKey::State,
             tr("network.columns.tcp_state"),
             Length(if full { 14 } else { 11 }),
             |row, _| row.tcp_state.unwrap_or_default().into(),
         ));
     }
     columns.push(Column::new(
+        EndpointKey::Pid,
         "PID",
         Length(if full { 10 } else { 7 }),
         |row, _| row.pid().into(),
     ));
     columns.push(Column::new(
+        EndpointKey::Process,
         tr("network.columns.process"),
         Fill(1),
         |row, _| clean_name(row.process_name()),
@@ -144,14 +153,27 @@ impl ListRow for EndpointRow {
     fn summary(&self) -> String {
         self.search_summary()
     }
-    fn render<'a>(
-        frame: &mut Frame<'_>,
-        body: Rect,
-        _: (),
-        rows: impl Iterator<Item = &'a Self>,
-        state: &mut TableState,
-    ) {
-        data_table::draw(frame, body, &columns(body.width), rows, state);
+    type Key = EndpointKey;
+    fn columns(_: (), width: u16) -> Vec<Column<Self>> {
+        columns(width)
+    }
+    fn compare(a: &Self, b: &Self, order: Order<EndpointKey>) -> std::cmp::Ordering {
+        use EndpointKey::*;
+
+        match order.key {
+            Protocol => order.compare(Some(a.protocol_label()), Some(b.protocol_label())),
+            Local => order.compare(Some(a.local), Some(b.local)),
+            Peer => order.compare(a.remote, b.remote),
+            State => order.compare(a.tcp_state, b.tcp_state),
+            Pid => order.compare(
+                a.owner.as_ref().map(|o| o.pid),
+                b.owner.as_ref().map(|o| o.pid),
+            ),
+            Process => order.compare(
+                a.owner.as_ref().and_then(|o| o.name.as_deref()),
+                b.owner.as_ref().and_then(|o| o.name.as_deref()),
+            ),
+        }
     }
 }
 
@@ -164,6 +186,56 @@ mod tests {
         ui::FilterAction,
     };
     use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn pid_sort_tracks_the_field_across_resize_and_refresh() {
+        use crate::ui::pages::tests::mouse;
+        use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+        crate::i18n::select("en-US");
+        let row = |pid: Option<u32>| EndpointRow {
+            protocol: Protocol::Tcp,
+            local: "127.0.0.1:80".parse().unwrap(),
+            remote: None,
+            tcp_state: None,
+            owner: pid.map(|pid| Owner {
+                pid,
+                name: Some(format!("app{pid}")),
+            }),
+        };
+        let mut snapshot = Snapshot::default();
+        snapshot.endpoints.state = SampleState::Ready;
+        snapshot.endpoints.data = Some(vec![row(Some(10)), row(None), row(Some(2))].into());
+        let mut page = NetworkPage::default();
+        let render = |page: &mut NetworkPage, snapshot: &Snapshot, width: u16| {
+            let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            let ctx = PageCtx {
+                snapshot,
+                readonly: true,
+                confirm: None,
+                message: None,
+                termination: "",
+                recording: None,
+            };
+            term.draw(|f| page.render(false, f, &ctx)).unwrap();
+            [1, 2, 3, 4].map(|y| {
+                (0..width)
+                    .map(|x| term.backend().buffer()[(x, y)].symbol())
+                    .collect::<String>()
+            })
+        };
+        let header = render(&mut page, &snapshot, 120);
+        assert!(page.mouse(mouse(Down(Left), header[0].find("PID").unwrap() as u16, 1)));
+        let [title, first, second, unknown] = render(&mut page, &snapshot, 50);
+        assert!(title.contains("PID↑"));
+        assert!(first.contains("app2") && second.contains("app10") && second.starts_with('›'));
+        assert!(unknown.contains('?'));
+        snapshot.endpoints.data = Some(vec![row(None), row(Some(10)), row(Some(2))].into());
+        let [title, first, second, _] = render(&mut page, &snapshot, 120);
+        assert!(first.contains("app2") && second.starts_with('›'));
+        assert!(page.mouse(mouse(Down(Left), title.find("PID").unwrap() as u16, 1)));
+        let [title, first, _, unknown] = render(&mut page, &snapshot, 120);
+        assert!(title.contains("PID↓") && first.contains("app10") && unknown.contains('?'));
+    }
 
     #[test]
     fn responsive_columns_keep_the_port_visible() {

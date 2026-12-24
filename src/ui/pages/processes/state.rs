@@ -1,4 +1,4 @@
-use super::tree::{COLUMNS, View, Visible};
+use super::tree::{View, Visible};
 use crate::config::ProcessMode;
 use crate::core::process_tree::ProcessTree;
 use std::cell::OnceCell;
@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use crate::{
     collect::Snapshot,
     core::{ProcessKey, ProcessRow, ProcessTarget},
-    ui::PageAction,
+    ui::{PageAction, widgets::data_table::TableEvent},
 };
 
 pub(super) type Identity = (ProcessKey, Option<u64>);
@@ -15,10 +15,8 @@ pub(super) type Identity = (ProcessKey, Option<u64>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessAction {
     Tree,
-    Header,
     Left,
     Right,
-    Sort,
     Fold,
     FoldAll,
     Detail,
@@ -40,8 +38,7 @@ enum Selection {
 #[derive(Default)]
 pub struct ProcessPage {
     pub(super) view: View,
-    pub(super) header: Option<usize>,
-    pub(super) last_column: usize,
+    pub(super) table_input: crate::ui::widgets::data_table::DataTable<super::tree::Sort>,
     pub(super) visible: Vec<Visible>,
     pub(super) matches: usize,
     pub(super) detail: bool,
@@ -52,10 +49,7 @@ pub struct ProcessPage {
     rows: Option<Weak<Vec<ProcessRow>>>,
     selection: Option<Selection>,
     cursor: usize,
-    offset: usize,
-    height: usize,
     pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
-    pub(super) scroll: crate::ui::widgets::scroll::ScrollArea,
     pub(super) table: ratatui::layout::Rect,
     pub(super) confirm_visible: bool,
 }
@@ -189,7 +183,7 @@ impl ProcessPage {
         if let Some(page) = &self.inspector {
             return page.live(snapshot);
         }
-        if self.header.is_some() {
+        if self.table_input.focused.is_some() {
             return None;
         }
         let rows = snapshot.processes.data.as_ref()?;
@@ -201,44 +195,46 @@ impl ProcessPage {
     }
 
     pub(super) fn pointer(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        use crossterm::event::{MouseButton, MouseEventKind};
         if let Some(page) = &mut self.inspector {
             return page.mouse(event);
         }
-        let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
+        let Some(hit) = self.table_input.mouse(event, self.cursor) else {
             return false;
         };
-        if event.kind == MouseEventKind::Down(MouseButton::Left) && event.row == self.table.y {
-            let Some(column) = super::view::column_at(self.table, self.last_column, event.column)
-            else {
-                return false;
-            };
-            self.header = None;
-            self.sort_by(column, &rows);
-            return true;
-        }
-        let Some(hit) = self.scroll.hit(event, self.cursor) else {
-            return false;
-        };
-        self.header = None;
-        self.offset = hit.offset;
-        self.select(hit.index, &rows);
-        let row = &self.visible[hit.index];
-        if hit.clicked
-            && matches!(row.marker, "▸ " | "▾ ")
-            && usize::from(event.column)
-                == usize::from(self.table.x) + 2 + super::view::indent(self.table, row.depth)
-        {
-            self.handle(PageAction::Processes(ProcessAction::Fold));
-        }
+        self.apply_table(hit);
         true
     }
 
-    fn sort_by(&mut self, column: usize, rows: &[ProcessRow]) {
-        let sort = COLUMNS[column].field;
-        self.view.reversed = self.view.sort == sort && !self.view.reversed;
-        self.view.sort = sort;
-        self.rebuild(rows, false);
+    fn apply_table(&mut self, event: TableEvent) {
+        match event {
+            TableEvent::Focus => self.detail = false,
+            TableEvent::Sort => {
+                let Some(order) = self.table_input.order else {
+                    return;
+                };
+                self.view.sort = order.key;
+                self.view.reversed = order.descending ^ order.key.descending(false);
+                if let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) {
+                    self.rebuild(&rows, false);
+                }
+            }
+            TableEvent::Select { index, column } => {
+                let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
+                    return;
+                };
+                self.select(index, &rows);
+                if let Some(x) = column
+                    && let Some(row) = self.visible.get(index)
+                    && matches!(row.marker, "▸ " | "▾ ")
+                    && usize::from(x)
+                        == usize::from(self.table.x)
+                            + 2
+                            + super::view::indent(self.table, row.depth)
+                {
+                    self.handle(PageAction::Processes(ProcessAction::Fold));
+                }
+            }
+        }
     }
 
     pub fn inspecting(&self) -> bool {
@@ -264,51 +260,22 @@ impl ProcessPage {
             }
             return;
         }
+        if let Some(event) = self.table_input.handle(
+            action,
+            self.cursor,
+            self.selection.is_some(),
+            self.visible.len(),
+        ) {
+            self.apply_table(event);
+            return;
+        }
         let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
             return;
         };
         if let PageAction::Filter(edit) = action {
-            self.header = None;
             if self.view.filter.update(edit) {
                 self.rebuild(&rows, true);
             }
-            return;
-        }
-        if let Some(column) = self.header {
-            use PageAction::Processes;
-            use ProcessAction::*;
-            match action {
-                Processes(Left) => self.header = Some(column.saturating_sub(1)),
-                Processes(Right) => self.header = Some((column + 1).min(self.last_column)),
-                Processes(Sort) => self.sort_by(column, &rows),
-                Processes(Clear | Header) => self.header = None,
-                PageAction::Down | PageAction::Home | PageAction::End => {
-                    self.header = None;
-                    self.cursor = if action == PageAction::End {
-                        self.visible.len().saturating_sub(1)
-                    } else {
-                        0
-                    };
-                    self.selection = self.visible.get(self.cursor).map(|v| v.selection(&rows));
-                }
-                _ => {}
-            }
-            return;
-        }
-        if action == PageAction::Processes(ProcessAction::Header)
-            || (action == PageAction::Up && self.cursor == 0 && self.selection.is_some())
-        {
-            self.header = Some(if action == PageAction::Up {
-                0
-            } else {
-                COLUMNS
-                    .iter()
-                    .position(|c| c.field == self.view.sort)
-                    .unwrap_or(0)
-                    .min(self.last_column)
-            });
-            self.detail = false;
-            self.offset = 0;
             return;
         }
         if let PageAction::Processes(action) = action {
@@ -321,7 +288,7 @@ impl ProcessPage {
                         _ => ProcessMode::List,
                     }
                 }
-                Header | Sort | Left | Right => return,
+                Left | Right => return,
                 Descendants => self.view.descendants = !self.view.descendants,
                 Fold | FoldAll if self.applications() => {
                     if !self.view.filter.is_empty() {
@@ -397,18 +364,7 @@ impl ProcessPage {
                 Kill | KillTree => return,
             }
             self.rebuild(&rows, false);
-            return;
         }
-        let Some(index) = crate::ui::widgets::selection::navigate(
-            action,
-            self.cursor,
-            self.selection.is_some(),
-            self.visible.len(),
-            self.height,
-        ) else {
-            return;
-        };
-        self.select(index, &rows);
     }
 
     fn select(&mut self, index: usize, rows: &[ProcessRow]) {
@@ -419,19 +375,17 @@ impl ProcessPage {
         self.selection = self.visible.get(self.cursor).map(|v| v.selection(rows));
     }
 
-    pub(super) fn viewport(&mut self, len: usize, height: usize) -> (usize, Option<usize>) {
-        self.height = height;
-        if len == 0 {
-            return (0, None);
-        }
-        if self.header.is_some() {
-            self.offset = 0;
-            return (0, None);
-        }
-        self.offset = crate::ui::widgets::selection::offset(self.offset, self.cursor, len, height);
-        (
-            self.offset,
-            self.selection.map(|_| self.cursor - self.offset),
+    pub(super) fn viewport(
+        &mut self,
+        frame: &mut ratatui::Frame<'_>,
+        area: ratatui::layout::Rect,
+    ) -> (ratatui::layout::Rect, std::ops::Range<usize>, Option<usize>) {
+        self.table_input.viewport(
+            frame,
+            area,
+            self.visible.len(),
+            self.cursor,
+            self.selection.is_some(),
         )
     }
 

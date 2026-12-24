@@ -66,6 +66,32 @@ impl ScrollArea {
         ((self.offset.min(max) * (h - size) + max / 2) / max, size)
     }
 
+    pub fn row_at(&self, x: u16, y: u16) -> Option<Rect> {
+        self.row_where(x, y, |_| true)
+    }
+
+    pub fn row_where(
+        &self,
+        x: u16,
+        y: u16,
+        selectable: impl FnOnce(usize) -> bool,
+    ) -> Option<Rect> {
+        if !self.area.contains((x, y).into()) {
+            return None;
+        }
+        let overflow = self.len > usize::from(self.area.height);
+        if overflow && x == self.area.right() - 1 {
+            return Some(Rect::new(x, self.area.y, 1, self.area.height));
+        }
+        let index = self.offset + usize::from(y - self.area.y);
+        (index < self.len && selectable(index)).then_some(Rect::new(
+            self.area.x,
+            y,
+            self.area.width - u16::from(overflow),
+            1,
+        ))
+    }
+
     pub fn hit(&mut self, event: MouseEvent, current: usize) -> Option<Hit> {
         let area = self.area;
         let h = usize::from(area.height);

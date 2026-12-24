@@ -175,7 +175,6 @@ no_data = "暂无进程数据"
 no_match = "无匹配进程"
 reselect_hint = " %{keys} 重新选择进程"
 selection_required = "请先选择进程"
-sort_hint = " 按%{column}%{order}排序"
 started = " PPID %{parent}  启动时间 %{start}"
 tree = "进程树  "
 view_only = "仅供查看"
@@ -183,17 +182,13 @@ wait_for_refresh = "请等待进程列表刷新成功"
 
 [processes.actions]
 apps = "应用分组"
-column = "选择列"
 descendants = "后代"
-first_row = "返回首行"
-header = "表头"
 kill = "结束"
 kill_tree = "结束进程树"
 list = "进程列表"
 network = "网络"
 quick_view = "快速查看"
 record_process = "录制进程"
-sort = "排序/反向"
 tree = "进程树"
 
 [processes.confirmation]
@@ -487,7 +482,12 @@ user = "用户"
 
 [table.sort]
 ascending = "正序"
+column = "选择列"
 descending = "逆序"
+first_row = "返回首行"
+header = "表头"
+hint = " 按%{column}%{order}排序"
+toggle = "排序/反向"
 
 [tabs]
 network = "网络"

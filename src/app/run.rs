@@ -12,6 +12,7 @@ use crate::{
     events::{self, Input},
     ui::PageCtx,
 };
+use crossterm::event::MouseEventKind;
 use ratatui::DefaultTerminal;
 
 use super::{
@@ -198,13 +199,14 @@ fn run_loop(
         let action = match input {
             Input::Tick => continue,
             Input::Resize => {
+                state.pages.clear_hover();
                 dirty = true;
                 continue;
             }
             Input::Mouse(event) => {
                 if let Some(control) = state.pages.shortcut(event) {
                     keymap::click(control, state.pending.is_some(), &state.pages)
-                } else if state.pending.is_some() {
+                } else if state.pending.is_some() && event.kind != MouseEventKind::Moved {
                     continue;
                 } else {
                     if state.pages.mouse(event) {
@@ -217,6 +219,7 @@ fn run_loop(
             Input::Key(key) => keymap::map(key, state.pending.is_some(), &state.pages),
         };
         let Some(action) = action else { continue };
+        state.pages.clear_hover();
         pending_input = Some((input.kind(), received));
         dirty = true;
         let message = match state.dispatch(action, executor.is_readonly()) {

@@ -2,6 +2,7 @@ mod help;
 mod network;
 pub mod page;
 pub(super) mod performance;
+mod pointer;
 pub(super) mod processes;
 mod services;
 mod settings;
@@ -23,6 +24,8 @@ macro_rules! register_pages {
             pub active: Tab,
             entered: Option<Tab>,
             saved: Option<Box<SavedPage>>,
+            pointer: Option<(u16, u16)>,
+            hovered: Option<ratatui::layout::Rect>,
             screen: ratatui::layout::Rect,
             readonly: bool,
             tabs_width: u16,
@@ -186,73 +189,10 @@ impl Pages {
         }
         self.current_mut().handle(action, ctx)
     }
-    fn accepts_mouse(&self) -> bool {
-        !self.screen.is_empty() && !self.editing() && self.entered == Some(self.active)
-    }
-
-    pub(crate) fn shortcut(
-        &self,
-        event: crossterm::event::MouseEvent,
-    ) -> Option<crate::ui::Control> {
-        use crossterm::event::{MouseButton, MouseEventKind};
-        if event.kind != MouseEventKind::Down(MouseButton::Left) {
-            return None;
-        }
-        if let Some(page) = &self.settings {
-            return page.shortcuts.at(event.column, event.row);
-        }
-        if self.entered != Some(self.active) || (self.screen.is_empty() && !self.confirm_visible())
-        {
-            return None;
-        }
-        if let Some(help) = &self.help {
-            return help.at(event.column, event.row);
-        }
-        let control = self.current().shortcut(event.column, event.row)?;
-        let modal = self.editing() || self.confirm_visible();
-        (modal != matches!(control, crate::ui::Control::Key(_))).then_some(control)
-    }
-
-    pub(crate) fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        use crossterm::event::{MouseButton::Left, MouseEventKind::*};
-        if !matches!(
-            event.kind,
-            Down(Left) | Up(Left) | Drag(Left) | ScrollUp | ScrollDown
-        ) {
-            return false;
-        }
-        if let Some(page) = self.settings.as_mut() {
-            return page.mouse(event);
-        }
-        if let Some(help) = &mut self.help {
-            match event.kind {
-                ScrollUp => help.navigate(PageAction::Up),
-                ScrollDown => help.navigate(PageAction::Down),
-                _ => return false,
-            }
-            return true;
-        }
-        if !self.accepts_mouse() {
-            return false;
-        }
-        if event.kind == Down(Left)
-            && event.row == self.screen.y
-            && let Some(tab) = crate::ui::widgets::chrome::tab_at(
-                self.tabs_width,
-                self.readonly,
-                self.active,
-                event.column,
-            )
-        {
-            let changed = self.active != tab;
-            self.switch_to(tab);
-            return changed;
-        }
-        self.current_mut().mouse(event)
-    }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         if let Some(page) = self.settings.as_mut() {
             page.draw(frame, ctx.message);
+            self.paint_hover(frame);
             return;
         }
         let area = frame.area();
@@ -271,5 +211,6 @@ impl Pages {
             help.draw(frame, self.current().menu());
             self.help = Some(help);
         }
+        self.paint_hover(frame);
     }
 }

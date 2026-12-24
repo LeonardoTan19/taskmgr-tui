@@ -50,6 +50,19 @@ impl SettingsPage {
         self.list = ListState::default();
     }
 
+    pub fn body_at(&self, x: u16, y: u16) -> Option<ratatui::layout::Rect> {
+        if let Some(area) = self.shortcuts.more_at(x, y) {
+            return Some(area);
+        }
+        if self.draft.is_some() {
+            return None;
+        }
+        self.sidebar.row_at(x, y).or_else(|| {
+            self.fields
+                .row_where(x, y, |i| self.field_lines.binary_search(&i).is_ok())
+        })
+    }
+
     pub fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if self.shortcuts.advance(event) {
             return true;

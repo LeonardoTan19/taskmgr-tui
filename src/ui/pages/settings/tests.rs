@@ -35,19 +35,6 @@ impl SettingsPage {
 }
 
 #[test]
-fn save_intent_leaves_the_file_and_draft_untouched() {
-    use KeyCode::*;
-    let path = std::env::temp_dir().join(format!("taskmgr-intent-{}.toml", std::process::id()));
-    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    for code in [Right, Right, Right, Right, Down, Enter, Right] {
-        page.handle(code.into());
-    }
-    assert!(matches!(page.input(Enter.into(), None), Outcome::Save(..)));
-    assert!(page.draft.is_some());
-    assert!(!path.exists());
-}
-
-#[test]
 fn cancel_save_and_scroll() {
     crate::i18n::select("zh-CN");
     use KeyCode::*;
@@ -62,7 +49,13 @@ fn cancel_save_and_scroll() {
     for code in [Enter, Right] {
         page.handle(key(code));
     }
-    assert!(matches!(page.handle(key(Enter)), ResultState::Saved));
+    assert!(matches!(&page.draft, Some(Draft::Choice(text)) if text == "amber"));
+    assert!(!path.exists());
+    let intent = page.input(key(Enter), None);
+    assert!(matches!(intent, Outcome::Save(..)));
+    assert!(page.draft.is_some());
+    assert!(!path.exists());
+    assert!(crate::app::save_setting(&mut page, intent));
     assert_eq!(
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"

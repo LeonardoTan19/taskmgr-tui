@@ -15,6 +15,7 @@ impl Input {
         match self {
             Self::Key(_) => "key",
             Self::Mouse(mouse) => match mouse.kind {
+                Moved => "hover",
                 Drag(_) => "drag",
                 ScrollUp | ScrollDown | ScrollLeft | ScrollRight => "wheel",
                 _ => "click",

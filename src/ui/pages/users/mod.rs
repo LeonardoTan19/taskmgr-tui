@@ -8,22 +8,12 @@ use crate::{
 pub(super) use state::UsersPage;
 
 impl Page for UsersPage {
-    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
-        self.list.shortcuts.at(x, y)
-    }
-    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
-        &self.list.shortcuts.menu
+    fn input(&self) -> crate::ui::PageInput<'_> {
+        self.list.input(Focus::ReadOnlyList, false)
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.list.mouse(event)
     }
-    fn focus(&self) -> Focus {
-        Focus::ReadOnlyList
-    }
-    fn editing(&self) -> bool {
-        self.list.filter.draft.is_some()
-    }
-
     fn on_snapshot(&mut self, ctx: &PageCtx<'_>) {
         self.list.update(&ctx.snapshot.sessions);
     }

@@ -175,7 +175,6 @@ no_data = "No process data"
 no_match = "No matching processes"
 reselect_hint = " %{keys} Select a process"
 selection_required = "Select a process first"
-sort_hint = " Sort by %{column} %{order}"
 started = " PPID %{parent}  Started %{start}"
 tree = "Tree  "
 view_only = "View only"
@@ -183,17 +182,13 @@ wait_for_refresh = "Wait for a successful process refresh"
 
 [processes.actions]
 apps = "Apps"
-column = "Column"
 descendants = "Descendants"
-first_row = "First row"
-header = "Header"
 kill = "End"
 kill_tree = "End tree"
 list = "List"
 network = "Network"
 quick_view = "Quick view"
 record_process = "Record PID"
-sort = "Sort/reverse"
 tree = "Tree"
 
 [processes.confirmation]
@@ -487,7 +482,12 @@ user = "User"
 
 [table.sort]
 ascending = "ascending"
+column = "Column"
 descending = "descending"
+first_row = "First row"
+header = "Header"
+hint = " Sort by %{column} %{order}"
+toggle = "Sort/reverse"
 
 [tabs]
 network = "Network"

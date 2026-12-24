@@ -1,13 +1,46 @@
-use super::{chrome, data_table, filter::FilterState, selection, status_bar};
+use super::data_table::{DataTable, Heading, Order, TableEvent};
+use super::{chrome, filter::FilterState, status_bar};
 use crate::{
-    collect::{DomainView, SampleState},
+    collect::DomainView,
     config::keys::Binding as B,
     core::Entry,
     i18n::tr,
     query::{Query, field::Searchable},
     ui::{PageAction, PageCtx, Tab, layout},
 };
-use ratatui::{Frame, layout::Rect, widgets::TableState};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Rect},
+    style::Stylize,
+    widgets::Row,
+};
+use std::borrow::Cow;
+use std::cmp::Ordering;
+
+pub struct Column<R: ListRow> {
+    heading: Heading<R::Key>,
+    cell: fn(&R, Constraint) -> Cow<'_, str>,
+}
+
+impl<R: ListRow> Column<R> {
+    pub fn new(
+        key: R::Key,
+        title: &'static str,
+        width: Constraint,
+        cell: fn(&R, Constraint) -> Cow<'_, str>,
+    ) -> Self {
+        Self {
+            heading: Heading {
+                key,
+                title,
+                width,
+                numeric: false,
+                descending: false,
+            },
+            cell,
+        }
+    }
+}
 
 pub struct Columns {
     pub tab: Tab,
@@ -26,18 +59,42 @@ pub trait ListRow: Clone + Searchable {
     fn same_item(&self, other: &Self) -> bool;
     fn summary(&self) -> String;
     fn tab(layout: &Self::Layout) -> Tab;
-    fn render<'a>(
-        frame: &mut Frame<'_>,
-        body: Rect,
-        layout: Self::Layout,
-        rows: impl Iterator<Item = &'a Self>,
-        state: &mut TableState,
-    ) where
-        Self: 'a;
+    type Key: Copy + Eq;
+    fn columns(layout: Self::Layout, width: u16) -> Vec<Column<Self>>;
+    fn compare(a: &Self, b: &Self, order: Order<Self::Key>) -> Ordering;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EntryKey {
+    Name,
+    Status,
+    Detail,
+    Source,
+    Scope,
 }
 
 impl ListRow for Entry {
     type Layout = Columns;
+    type Key = EntryKey;
+    fn compare(a: &Self, b: &Self, order: Order<EntryKey>) -> Ordering {
+        use EntryKey::*;
+        match order.key {
+            Name => order.compare(Some(&a.name), Some(&b.name)),
+            Status => order.compare(Some(a.status.label()), Some(b.status.label())),
+            Detail => order.compare(
+                Some((&a.detail, a.status.native_service())),
+                Some((&b.detail, b.status.native_service())),
+            ),
+            Source => order.compare(
+                a.startup_info().map(|i| i.source),
+                b.startup_info().map(|i| i.source),
+            ),
+            Scope => order.compare(
+                a.startup_info().map(|i| i.scope),
+                b.startup_info().map(|i| i.scope),
+            ),
+        }
+    }
     fn query(text: &str) -> Query<Self> {
         Query::with_text_alias(text, Entry::STATUS, |entry| {
             Some(entry.status.label().into())
@@ -58,53 +115,53 @@ impl ListRow for Entry {
     fn tab(layout: &Columns) -> Tab {
         layout.tab
     }
-    fn render<'a>(
-        frame: &mut Frame<'_>,
-        body: Rect,
-        layout: Columns,
-        rows: impl Iterator<Item = &'a Self>,
-        state: &mut TableState,
-    ) {
+    fn columns(layout: Columns, width: u16) -> Vec<Column<Entry>> {
         use crate::common::clean_name;
-        use data_table::Column;
+        use EntryKey::*;
         use ratatui::layout::Constraint::{Fill, Length, Percentage};
 
         let [name, status, detail] = layout.labels.map(tr);
-        let [name_width, status_width, detail_width] = if body.width < 54 {
-            [Fill(1), Length(12), Length(0)]
+        let narrow = width < 54;
+        let name_width = if narrow || layout.tab == Tab::Startup {
+            Fill(1)
         } else {
-            [Percentage(37), Length(layout.status_width), Fill(1)]
+            Percentage(37)
         };
-        if layout.tab == Tab::Startup && body.width >= 54 {
-            let columns = [
-                Column::<Entry>::new(name, Fill(1), |r, _| clean_name(&r.name)),
-                Column::new(status, status_width, |r, _| clean_name(r.status.label())),
-                Column::new(detail, Length(14), |r, _| {
-                    r.startup_info().map_or("—", |i| i.source).into()
-                }),
-                Column::new(tr("startup.columns.scope"), Length(8), |r, _| {
-                    r.startup_info().map_or("—", |i| i.scope).into()
-                }),
-            ];
-            return data_table::draw(frame, body, &columns, rows, state);
+        let status_width = Length(if narrow { 12 } else { layout.status_width });
+        let mut columns = vec![
+            Column::<Entry>::new(Name, name, name_width, |r, _| clean_name(&r.name)),
+            Column::new(Status, status, status_width, |r, _| {
+                clean_name(r.status.label())
+            }),
+        ];
+        if narrow {
+            return columns;
         }
-        let columns = [
-            Column::<Entry>::new(name, name_width, |r, _| clean_name(&r.name)),
-            Column::new(status, status_width, |r, _| clean_name(r.status.label())),
-            Column::new(detail, detail_width, |r, _| {
+        if layout.tab == Tab::Startup {
+            columns.push(Column::new(Source, detail, Length(14), |r, _| {
+                r.startup_info().map_or("—", |i| i.source).into()
+            }));
+            columns.push(Column::new(
+                Scope,
+                tr("startup.columns.scope"),
+                Length(8),
+                |r, _| r.startup_info().map_or("—", |i| i.scope).into(),
+            ));
+        } else {
+            columns.push(Column::new(Detail, detail, Fill(1), |r, _| {
                 match r.status.native_service() {
                     Some(native) => {
                         format!("{}  [{}]", clean_name(&r.detail), clean_name(native)).into()
                     }
                     None => clean_name(&r.detail),
                 }
-            }),
-        ];
-        data_table::draw(frame, body, &columns, rows, state);
+            }));
+        }
+        columns
     }
 }
 
-pub struct EntryList<T = Entry> {
+pub struct EntryList<T: ListRow = Entry> {
     pub filter: FilterState<T>,
     pub returning: bool,
     visible: Vec<usize>,
@@ -112,12 +169,10 @@ pub struct EntryList<T = Entry> {
     cached: Option<std::sync::Weak<Vec<T>>>,
     index: usize,
     selected: Option<T>,
-    height: usize,
-    offset: usize,
-    scroll: super::scroll::ScrollArea,
+    table: DataTable<T::Key>,
     pub shortcuts: chrome::Shortcuts,
 }
-impl<T> Default for EntryList<T> {
+impl<T: ListRow> Default for EntryList<T> {
     fn default() -> Self {
         Self {
             filter: Default::default(),
@@ -127,9 +182,7 @@ impl<T> Default for EntryList<T> {
             cached: None,
             index: 0,
             selected: None,
-            height: 0,
-            offset: 0,
-            scroll: Default::default(),
+            table: Default::default(),
             shortcuts: Default::default(),
         }
     }
@@ -150,6 +203,9 @@ impl<T: ListRow> EntryList<T> {
         self.selected = self.selected_row(rows).cloned();
     }
     pub fn selected<'a>(&self, view: &'a DomainView<Vec<T>>) -> Option<&'a T> {
+        if self.table.focused.is_some() {
+            return None;
+        }
         let data = view.data.as_ref()?;
         if !self
             .cached
@@ -182,6 +238,14 @@ impl<T: ListRow> EntryList<T> {
             .filter(|(_, row)| row.is_item() && self.filter.matches(row))
             .map(|(i, _)| i)
             .collect();
+        self.sort_and_restore(rows);
+    }
+
+    fn sort_and_restore(&mut self, rows: &[T]) {
+        if let Some(order) = self.table.order {
+            self.visible
+                .sort_unstable_by(|&a, &b| T::compare(&rows[a], &rows[b], order).then(a.cmp(&b)));
+        }
         let index = self
             .selected
             .as_ref()
@@ -195,65 +259,56 @@ impl<T: ListRow> EntryList<T> {
     }
 
     pub fn handle(&mut self, action: PageAction, view: &DomainView<Vec<T>>) {
-        if let PageAction::Filter(edit) = action {
-            if self.filter.update_with(edit, T::query) {
-                self.cached = None;
-                self.selected = None;
-                self.index = 0;
-                self.update(view);
-            }
-            return;
-        }
-        if let Some(index) = selection::navigate(
+        if let Some(event) = self.table.handle(
             action,
             self.index,
             self.selected.is_some(),
             self.visible.len(),
-            self.height,
         ) {
-            self.select(index, view.data.as_deref().map_or(&[][..], Vec::as_slice));
+            if let Some(rows) = &view.data {
+                self.apply(event, rows);
+            }
+            return;
+        }
+        if let PageAction::Filter(edit) = action
+            && self.filter.update_with(edit, T::query)
+        {
+            self.cached = None;
+            self.selected = None;
+            self.index = 0;
+            self.update(view);
+        }
+    }
+
+    pub fn input(
+        &self,
+        focus: crate::config::keys::Focus,
+        confirming: bool,
+    ) -> crate::ui::PageInput<'_> {
+        crate::ui::PageInput::table(
+            &self.shortcuts,
+            &self.table,
+            focus,
+            self.filter.draft.is_some(),
+            confirming,
+        )
+    }
+    fn apply(&mut self, event: TableEvent, rows: &[T]) {
+        match event {
+            TableEvent::Sort => self.sort_and_restore(rows),
+            TableEvent::Select { index, .. } => self.select(index, rows),
+            TableEvent::Focus => {}
         }
     }
 
     pub fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        let Some(hit) = self.scroll.hit(event, self.index) else {
+        let Some(event) = self.table.mouse(event, self.index) else {
             return false;
         };
-        let Some(rows) = self.cached.as_ref().and_then(std::sync::Weak::upgrade) else {
-            return false;
-        };
-        self.offset = hit.offset;
-        self.select(hit.index, &rows);
+        if let Some(rows) = self.cached.as_ref().and_then(std::sync::Weak::upgrade) {
+            self.apply(event, &rows);
+        }
         true
-    }
-
-    /// Pages with custom layouts can place just the table in a smaller area.
-    pub fn draw_table(
-        &mut self,
-        frame: &mut Frame<'_>,
-        body: Rect,
-        rows: &[T],
-        columns: T::Layout,
-    ) {
-        self.height = body.height.saturating_sub(1) as usize;
-        self.offset = selection::offset(self.offset, self.index, self.visible.len(), self.height);
-        let selected = self
-            .visible
-            .get(self.index)
-            .map(|_| self.index - self.offset);
-        T::render(
-            frame,
-            super::scroll::ScrollArea::table(body, self.visible.len()),
-            columns,
-            self.visible
-                .iter()
-                .skip(self.offset)
-                .take(self.height)
-                .map(|&i| &rows[i]),
-            &mut TableState::default().with_selected(selected),
-        );
-        self.scroll
-            .draw_table(frame, body, self.visible.len(), self.offset);
     }
 
     /// Return the footer for page-specific overlays unless the editor owns it.
@@ -263,34 +318,51 @@ impl<T: ListRow> EntryList<T> {
         ctx: &PageCtx<'_>,
         view: &DomainView<Vec<T>>,
         columns: T::Layout,
-        action: Option<(B, &'static str)>,
+        actions: &[(B, &'static str)],
+        banner: Option<String>,
     ) -> Option<Rect> {
         let area = frame.area();
-        if !layout::fits(area, T::tab(&columns)) {
+        let tab = T::tab(&columns);
+        if !layout::fits(area, tab) {
             frame.render_widget(tr("confirmation.resize_or_cancel"), area);
             return None;
         }
 
         let warning = status_bar::health(view);
-        let show_status = warning.is_some()
+        let show_status = self.table.focused.is_some()
+            || warning.is_some()
             || ctx.message.is_some()
             || self.filter.draft.is_some()
             || !self.filter.is_empty()
             || self.visible.is_empty()
-            || area.width < 54;
-        let [title, body, status, footer] = layout::regions(area, show_status);
+            || (tab != Tab::Startup && area.width < 54);
+        let [title, mut body, status, footer] = layout::regions(area, show_status);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
-        let (position, _) = self.position();
-        chrome::tabs(
+        let (position, count) = self.position();
+        chrome::tabs(frame, title, tab, ctx, format!("  {position}/{count}"));
+        if let Some(text) = banner {
+            frame.render_widget(
+                ratatui::widgets::Paragraph::new(text).yellow(),
+                Rect { height: 1, ..body },
+            );
+            body.y += 1;
+            body.height -= 1;
+        }
+        let (area, range, selected) =
+            self.table
+                .viewport(frame, body, count, self.index, self.selected.is_some());
+        let columns = T::columns(columns, area.width);
+        let lines = self.visible[range]
+            .iter()
+            .map(|&i| Row::new(columns.iter().map(|c| (c.cell)(&rows[i], c.heading.width))));
+        self.table.draw(
             frame,
-            title,
-            T::tab(&columns),
-            ctx,
-            format!("  {position}/{}", self.visible.len()),
+            area,
+            columns.iter().map(|c| c.heading),
+            lines,
+            selected,
         );
-
-        self.draw_table(frame, body, rows, columns);
         if let Some(input) = &self.filter.draft {
             self.shortcuts.editor(frame, status, footer, input);
             return None;
@@ -298,12 +370,19 @@ impl<T: ListRow> EntryList<T> {
 
         let selected = self.selected_row(rows);
         status_bar::draw(frame, status, ctx.message, warning, || {
+            if let Some(hint) = self.table.hint() {
+                return hint;
+            }
             if !self.filter.is_empty() {
                 return status_bar::filter(self.filter.text(), self.visible.len());
             }
             selected.map_or_else(|| tr("table.empty").into(), ListRow::summary)
         });
         if ctx.confirm.is_none() {
+            if self.table.focused.is_some() {
+                super::data_table::header_actions(&mut self.shortcuts, frame, footer, ctx);
+                return Some(footer);
+            }
             let mut hints = vec![(B::Filter, tr("actions.filter"))];
 
             if self.returning {
@@ -311,12 +390,8 @@ impl<T: ListRow> EntryList<T> {
             } else if !self.filter.is_empty() {
                 hints.push((B::Clear, tr("actions.clear")));
             }
-            if selected.is_some()
-                && let Some((key, hint)) = action
-                && (key == B::ShowOwner || (!ctx.readonly && view.state == SampleState::Ready))
-            {
-                hints.push((key, tr(hint)));
-            }
+            hints.extend_from_slice(actions);
+            hints.push((B::Header, tr("table.sort.header")));
             hints.push((B::PageUp, tr("actions.page")));
             self.shortcuts.draw(frame, footer, &hints, ctx);
         }

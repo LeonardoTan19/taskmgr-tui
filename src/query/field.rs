@@ -60,20 +60,21 @@ impl<R> Accessor<R> {
     }
 
     pub fn compare(&self, a: &R, b: &R, descending: bool) -> Ordering {
-        fn order<T: PartialOrd>(a: Option<T>, b: Option<T>, descending: bool) -> Ordering {
-            match (a, b) {
-                (Some(a), Some(b)) => {
-                    let cmp = a.partial_cmp(&b).unwrap_or(Ordering::Equal);
-                    if descending { cmp.reverse() } else { cmp }
-                }
-                (a, b) => b.is_some().cmp(&a.is_some()),
-            }
-        }
         match self {
             Self::Text(get) => order(get(a), get(b), descending),
             Self::Identifier(get) => order(get(a), get(b), descending),
             Self::Percent(get) => order(get(a), get(b), descending),
             Self::Bytes(get) => order(get(a), get(b), descending),
         }
+    }
+}
+
+pub(crate) fn order<T: PartialOrd>(a: Option<T>, b: Option<T>, descending: bool) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let cmp = a.partial_cmp(&b).unwrap_or(Ordering::Equal);
+            if descending { cmp.reverse() } else { cmp }
+        }
+        (a, b) => b.is_some().cmp(&a.is_some()),
     }
 }

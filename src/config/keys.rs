@@ -25,15 +25,13 @@ const HEADER: u16 = Focus::Header as u16;
 const PERF: u16 = Focus::Performance as u16;
 const SETTINGS: u16 = Focus::Settings as u16;
 const OPTION: u16 = Focus::SettingsOption as u16;
-const ALL: u16 = INSPECT
-    | SETTINGS
-    | ROWS
+const TABLES: u16 = ROWS
     | HEADER
-    | PERF
     | Focus::Services as u16
     | Focus::Startup as u16
     | Focus::ReadOnlyList as u16
     | Focus::Network as u16;
+const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES;
 
 const GLOBAL: u16 = ALL | OPTION;
 
@@ -78,10 +76,10 @@ registry! {
     PageDown => "list.page_down", ALL & !(HEADER | SETTINGS), repeat;
     Home => "list.home", ALL, repeat;
     End => "list.end", ALL, repeat;
-    Filter => "list.filter", ALL & !(PERF | SETTINGS | INSPECT);
+    Filter => "list.filter", TABLES;
     Clear => "list.clear", ALL & !(PERF | SETTINGS);
     Tree => "processes.tree", ROWS;
-    Header => "processes.header", ROWS | HEADER;
+    Header => "processes.header", TABLES;
     Descendants => "processes.descendants", ROWS;
     Kill => "processes.kill", ROWS;
     KillTree => "processes.kill_tree", ROWS;

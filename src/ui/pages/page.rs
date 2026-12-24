@@ -11,6 +11,10 @@ pub enum PageAction {
     Toggle,
     Related,
     StartupDetail,
+    Header,
+    ColumnLeft,
+    ColumnRight,
+    Sort,
     Up,
     Down,
     PageUp,
@@ -55,14 +59,16 @@ pub struct PageCtx<'a> {
 }
 
 pub trait Page {
-    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control>;
-    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)];
+    fn input(&self) -> crate::ui::PageInput<'_>;
+    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
+        &self.input().shortcuts.menu
+    }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool;
     fn editing(&self) -> bool {
-        false
+        self.input().editing
     }
     fn confirm_visible(&self) -> bool {
-        false
+        self.input().confirming
     }
     fn render(&mut self, enter: bool, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         if enter {
@@ -73,7 +79,9 @@ pub trait Page {
     }
     fn on_enter(&mut self, _ctx: &PageCtx<'_>) {}
     fn on_snapshot(&mut self, _ctx: &PageCtx<'_>) {}
-    fn focus(&self) -> crate::config::keys::Focus;
+    fn focus(&self) -> crate::config::keys::Focus {
+        self.input().focus
+    }
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent>;
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>);
 }

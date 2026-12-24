@@ -314,6 +314,10 @@ impl PerformancePage {
             | PageAction::Filter(_)
             | PageAction::Toggle
             | PageAction::StartupDetail
+            | PageAction::Header
+            | PageAction::ColumnLeft
+            | PageAction::ColumnRight
+            | PageAction::Sort
             | PageAction::Processes(_) => return,
         };
     }

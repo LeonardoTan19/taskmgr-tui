@@ -14,34 +14,23 @@ mod tests;
 use crate::ui::{Page, PageAction, PageCtx, PageIntent};
 
 impl Page for ProcessPage {
-    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
-        self.shortcuts.at(x, y)
-    }
-    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
-        &self.shortcuts.menu
+    fn input(&self) -> crate::ui::PageInput<'_> {
+        if let Some(page) = &self.inspector {
+            return page.input(&self.shortcuts);
+        }
+        crate::ui::PageInput::table(
+            &self.shortcuts,
+            &self.table_input,
+            crate::config::keys::Focus::Processes,
+            self.view.filter.draft.is_some(),
+            self.confirm_visible,
+        )
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.pointer(event)
     }
-    fn editing(&self) -> bool {
-        self.view.filter.draft.is_some()
-    }
-    fn confirm_visible(&self) -> bool {
-        self.confirm_visible
-    }
-
     fn on_snapshot(&mut self, ctx: &PageCtx<'_>) {
         self.on_snapshot(ctx.snapshot);
-    }
-    fn focus(&self) -> crate::config::keys::Focus {
-        use crate::config::keys::Focus;
-        if self.inspecting() {
-            Focus::Inspector
-        } else if self.header.is_some() {
-            Focus::Header
-        } else {
-            Focus::Processes
-        }
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<PageIntent> {
         if let Some(page) = &self.inspector

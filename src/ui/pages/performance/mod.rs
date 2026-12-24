@@ -145,11 +145,11 @@ fn empty<T, H>(name: &str, d: &DomainView<Vec<T>, H>) -> Metric {
 mod tests;
 
 impl crate::ui::Page for PerformancePage {
-    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
-        self.shortcuts.at(x, y)
-    }
-    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
-        &self.shortcuts.menu
+    fn input(&self) -> crate::ui::PageInput<'_> {
+        crate::ui::PageInput {
+            scroll: Some(&self.scroll),
+            ..crate::ui::PageInput::new(&self.shortcuts, crate::config::keys::Focus::Performance)
+        }
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         let Some(hit) = self.scroll.hit(event, self.selected) else {
@@ -161,10 +161,6 @@ impl crate::ui::Page for PerformancePage {
             self.handle(PageAction::Performance(PerformanceAction::Toggle));
         }
         true
-    }
-    fn focus(&self) -> crate::config::keys::Focus {
-        use crate::config::keys::Focus;
-        Focus::Performance
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<crate::ui::PageIntent> {
         self.handle(action);

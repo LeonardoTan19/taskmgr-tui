@@ -195,15 +195,21 @@ impl Inspector {
         self.scroll = ScrollArea::default();
     }
 
+    pub fn input<'a>(&'a self, shortcuts: &'a chrome::Shortcuts) -> crate::ui::PageInput<'a> {
+        crate::ui::PageInput {
+            scroll: Some(&self.scroll),
+            regions: Some(&self.tabs),
+            ..crate::ui::PageInput::new(shortcuts, crate::config::keys::Focus::Inspector)
+        }
+    }
+
     pub fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         use crossterm::event::{MouseButton, MouseEventKind};
         if event.kind == MouseEventKind::Down(MouseButton::Left)
-            && let Some(&(_, section)) = self
-                .tabs
-                .iter()
-                .find(|(rect, _)| rect.contains((event.column, event.row).into()))
+            && let Some((i, _)) =
+                crate::ui::widgets::input::region(&self.tabs, event.column, event.row)
         {
-            self.switch_section(section);
+            self.switch_section(self.tabs[i].1);
             return true;
         }
         let Some(hit) = self.scroll.hit(event, self.cursor) else {

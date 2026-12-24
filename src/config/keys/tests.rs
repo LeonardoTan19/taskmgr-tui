@@ -56,7 +56,15 @@ fn every_default_alias_resolves_in_its_own_context() {
                     focus,
                     Focus::Performance | Focus::Settings | Focus::SettingsOption
                 ),
-                Header => matches!(focus, Focus::Processes | Focus::Header),
+                Header => matches!(
+                    focus,
+                    Focus::Processes
+                        | Focus::Header
+                        | Focus::Startup
+                        | Focus::Services
+                        | Focus::ReadOnlyList
+                        | Focus::Network
+                ),
                 ShowOwner => focus == Focus::Network,
                 RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionLeft | SectionRight => focus == Focus::Inspector,

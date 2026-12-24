@@ -14,6 +14,6 @@ const COLUMNS: Columns = Columns {
 impl UsersPage {
     pub(super) fn draw_list(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         let view = &ctx.snapshot.sessions;
-        self.list.draw(frame, ctx, view, COLUMNS, None);
+        self.list.draw(frame, ctx, view, COLUMNS, &[], None);
     }
 }

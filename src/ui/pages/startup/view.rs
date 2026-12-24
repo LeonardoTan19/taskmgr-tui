@@ -12,13 +12,7 @@ use crate::{
         widgets::{chrome, status_bar},
     },
 };
-use ratatui::{
-    Frame,
-    layout::Rect,
-    style::{Style, Stylize},
-    text::Span,
-    widgets::Paragraph,
-};
+use ratatui::{Frame, layout::Rect, style::Style, text::Span, widgets::Paragraph};
 
 const COLUMNS: Columns = Columns {
     tab: Tab::Startup,
@@ -50,17 +44,31 @@ impl StartupPage {
 
         let view = &ctx.snapshot.startup;
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
-        let selected = self.list.selected(view);
         let errors = missing(rows);
+        if !self.details {
+            let banner = (!errors.is_empty()).then(|| {
+                format!(
+                    "{} ({})  {}",
+                    tr("startup.state.missing"),
+                    errors.len(),
+                    errors.join("  |  ")
+                )
+            });
+            let mut actions = vec![];
+            if !ctx.readonly
+                && view.state == SampleState::Ready
+                && let Some((_, hint)) = self.action(view)
+            {
+                actions.push((B::Startup, tr(hint)));
+            }
+            actions.push((B::StartupDetail, tr("actions.detail")));
+            let footer = self.list.draw(frame, ctx, view, COLUMNS, &actions, banner);
+            self.confirm_visible =
+                dialog::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
+            return;
+        }
         let (position, count) = self.list.position();
-        let warning = status_bar::health(view);
-        let show_status = warning.is_some()
-            || ctx.message.is_some()
-            || self.list.filter.draft.is_some()
-            || !self.list.filter.is_empty()
-            || count == 0
-            || self.details;
-        let [title, mut body, status, footer] = layout::regions(frame.area(), show_status);
+        let [title, body, status, footer] = layout::regions(frame.area(), true);
         chrome::tabs(
             frame,
             title,
@@ -68,68 +76,24 @@ impl StartupPage {
             ctx,
             format!("  {position}/{count}"),
         );
-        if self.details {
-            self.draw_details(frame, body, selected, ctx.readonly, &errors);
-            status_bar::draw(frame, status, ctx.message, warning, || {
-                format!(
-                    "{}  {}/{}",
-                    tr("startup.detail.context"),
-                    self.offset + 1,
-                    self.lines
-                )
-            });
-            self.list.shortcuts.draw(
-                frame,
-                footer,
-                &[
-                    (B::Clear, tr("actions.back")),
-                    (B::PageUp, tr("actions.page")),
-                ],
-                ctx,
-            );
-            return;
-        }
-        if !errors.is_empty() {
-            let warning = format!(
-                "{} ({})  {}",
-                tr("startup.state.missing"),
-                errors.len(),
-                errors.join("  |  ")
-            );
-            frame.render_widget(Paragraph::new(warning).yellow(), Rect { height: 1, ..body });
-            body.y += 1;
-            body.height -= 1;
-        }
-        self.list.draw_table(frame, body, rows, COLUMNS);
-        if let Some(input) = &self.list.filter.draft {
-            self.list.shortcuts.editor(frame, status, footer, input);
-            return;
-        }
-        status_bar::draw(frame, status, ctx.message, warning, || {
-            if !self.list.filter.is_empty() {
-                return status_bar::filter(self.list.filter.text(), count);
-            }
-            tr("table.empty").into()
+        self.draw_details(frame, body, self.list.selected(view), ctx.readonly, &errors);
+        status_bar::draw(frame, status, ctx.message, status_bar::health(view), || {
+            format!(
+                "{}  {}/{}",
+                tr("startup.detail.context"),
+                self.offset + 1,
+                self.lines
+            )
         });
-        if ctx.confirm.is_none() {
-            let mut hints = vec![
-                (B::Filter, tr("actions.filter")),
-                (B::StartupDetail, tr("actions.detail")),
-            ];
-            if !self.list.filter.is_empty() {
-                hints.push((B::Clear, tr("actions.clear")));
-            }
-            if !ctx.readonly
-                && view.state == SampleState::Ready
-                && let Some((_, hint)) = self.action(view)
-            {
-                hints.insert(1, (B::Startup, tr(hint)));
-            }
-            hints.push((B::PageUp, tr("actions.page")));
-            self.list.shortcuts.draw(frame, footer, &hints, ctx);
-        }
-        self.confirm_visible =
-            dialog::confirm_change(frame, &mut self.list.shortcuts, Some(footer), &ctx.confirm);
+        self.list.shortcuts.draw(
+            frame,
+            footer,
+            &[
+                (B::Clear, tr("actions.back")),
+                (B::PageUp, tr("actions.page")),
+            ],
+            ctx,
+        );
     }
 
     fn draw_details(

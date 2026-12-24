@@ -17,3 +17,4 @@ mod text;
 pub mod theme;
 mod widgets;
 pub use widgets::chrome::Control;
+pub use widgets::input::PageInput;

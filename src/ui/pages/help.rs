@@ -46,16 +46,21 @@ impl Help {
         }
     }
 
-    pub(super) fn at(&self, x: u16, y: u16) -> Option<Control> {
+    pub(super) fn target(&self, x: u16, y: u16) -> Option<(Rect, Control)> {
         if !self.area.contains((x, y).into()) || y == self.area.bottom() - 1 {
-            return Some(Control::Key(B::Help));
+            return Some((Rect::default(), Control::Key(B::Help)));
         }
         if !self.body.contains((x, y).into()) {
             return None;
         }
         self.entries
             .get(self.offset + usize::from(y - self.body.y))
-            .map(|&(key, _)| Control::Key(key))
+            .map(|&(key, _)| {
+                (
+                    Rect::new(self.body.x, y, self.body.width, 1),
+                    Control::Key(key),
+                )
+            })
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame<'_>, menu: &[(B, &'static str)]) {
@@ -226,8 +231,14 @@ mod tests {
             assert_eq!(buf[(21, 11)].symbol(), "│");
             assert_eq!(buf[(58, 11)].symbol(), "│");
             assert_eq!(buf[(59, 11)].symbol(), " ");
-            assert_eq!(help.at(1, 11), Some(Control::Key(B::Help)));
-            assert_eq!(help.at(25, 11), Some(Control::Key(B::Filter)));
+            assert_eq!(
+                help.target(1, 11).map(|(_, c)| c),
+                Some(Control::Key(B::Help))
+            );
+            assert_eq!(
+                help.target(25, 11).map(|(_, c)| c),
+                Some(Control::Key(B::Filter))
+            );
         }
     }
 }

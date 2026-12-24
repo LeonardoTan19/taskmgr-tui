@@ -212,6 +212,35 @@ pub(super) fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
 }
 
 #[test]
+fn hover_respects_help_and_clears_on_keyboard_navigation() {
+    use crate::collect::Snapshot;
+    use ratatui::{Terminal, backend::TestBackend};
+    let ctx = PageCtx {
+        snapshot: &Snapshot::default(),
+        readonly: false,
+        confirm: None,
+        recording: None,
+        termination: "",
+        message: None,
+    };
+    let mut pages = Pages::default();
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    let original = term.backend().buffer()[(1, 23)].clone();
+    assert!(pages.mouse(mouse(MouseEventKind::Moved, 1, 23)));
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert_ne!(term.backend().buffer()[(1, 23)].style(), original.style());
+    pages.clear_hover();
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert_eq!(term.backend().buffer()[(1, 23)], original);
+    pages.toggle_help();
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(!pages.mouse(mouse(MouseEventKind::Moved, 1, 23)));
+    assert!(!pages.mouse(mouse(MouseEventKind::Moved, 1, 0)));
+    assert!(pages.mouse(mouse(MouseEventKind::Moved, 20, 11)));
+}
+
+#[test]
 fn tab_clicks_follow_display_width_and_modal_focus() {
     use crate::{collect::Snapshot, ui::FilterAction};
     use MouseEventKind::*;
@@ -238,7 +267,10 @@ fn tab_clicks_follow_display_width_and_modal_focus() {
         assert!(pages.mouse(click));
         assert_eq!(pages.active, Tab::Performance);
         term.draw(|f| pages.draw(f, &ctx)).unwrap();
-        assert!(!pages.mouse(mouse(Moved, 1, 0)));
+        assert!(pages.mouse(mouse(Moved, 1, 0)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_eq!(pages.active, Tab::Performance);
+        assert!(!pages.mouse(mouse(Moved, 2, 0)));
         assert!(pages.mouse(mouse(Down(Left), 1, 0)));
         let mut tiny = Terminal::new(TestBackend::new(16, 4)).unwrap();
         tiny.draw(|f| pages.draw(f, &ctx)).unwrap();
@@ -286,6 +318,24 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         };
         term.draw(|f| pages.draw(f, &ctx)).unwrap();
         assert_eq!(term.backend().buffer()[(79, 2)].symbol(), "█");
+        let original = term.backend().buffer().clone();
+        assert!(pages.mouse(mouse(Moved, 5, 3)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        let buf = term.backend().buffer();
+        assert_ne!(buf[(0, 3)].style(), original[(0, 3)].style());
+        assert_ne!(buf[(78, 3)].style(), original[(78, 3)].style());
+        assert_eq!(buf[(79, 3)], original[(79, 3)]);
+        assert_eq!(buf[(0, 2)], original[(0, 2)]);
+        assert!(!pages.mouse(mouse(Moved, 70, 3)));
+        assert!(pages.mouse(mouse(Moved, 79, 3)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_ne!(
+            term.backend().buffer()[(79, 2)].style(),
+            original[(79, 2)].style()
+        );
+        assert!(pages.mouse(mouse(Moved, 1, 1)));
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_eq!(term.backend().buffer(), &original);
         assert!(pages.mouse(mouse(ScrollDown, 5, 3)));
         term.draw(|f| pages.draw(f, &ctx)).unwrap();
         assert!(pages.mouse(mouse(Down(Left), 10, 4)));
@@ -556,6 +606,87 @@ fn recording_and_notices_keep_the_last_row_visible() {
                     h - 1
                 )) == Some(Key(B::Record))));
             }
+        }
+    }
+}
+
+#[test]
+fn table_headers_share_styles_and_preserve_selection_when_sorted() {
+    use crate::{
+        collect::{SampleState, Snapshot},
+        config::keys::Focus,
+        core::Entry,
+        ui::theme::palette,
+    };
+    use MouseEventKind::*;
+    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+    crate::i18n::select("en-US");
+    let mut snapshot = Snapshot::default();
+    for view in [
+        &mut snapshot.services,
+        &mut snapshot.sessions,
+        &mut snapshot.startup,
+    ] {
+        view.state = SampleState::Ready;
+        view.data = Some(
+            ["beta", "alpha"]
+                .map(|name| Entry {
+                    name: name.into(),
+                    status: "ready".into(),
+                    detail: String::new(),
+                    change: None,
+                })
+                .to_vec()
+                .into(),
+        );
+    }
+    snapshot.processes.data = Some(Vec::new().into());
+    snapshot.endpoints.data = Some(Vec::new().into());
+    let ctx = PageCtx {
+        snapshot: &snapshot,
+        readonly: false,
+        confirm: None,
+        recording: None,
+        termination: "",
+        message: None,
+    };
+    let mut terminal = Terminal::new(TestBackend::new(100, 12)).unwrap();
+    let mut pages = Pages::default();
+    for tab in [
+        Tab::Services,
+        Tab::Startup,
+        Tab::Sessions,
+        Tab::Processes,
+        Tab::Network,
+    ] {
+        pages.switch_to(tab);
+        terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+        let title = &terminal.backend().buffer()[(2, 1)];
+        assert_eq!(title.bg, palette().panel);
+        assert!(title.modifier.contains(Modifier::BOLD));
+        assert!(!pages.mouse(mouse(Down(Left), 1, 1)));
+        assert!(pages.mouse(mouse(Moved, 2, 1)));
+        terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_ne!(pages.focus(), Focus::Header);
+        assert!(pages.mouse(mouse(Down(Left), 2, 1)));
+        terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+        if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
+            let buf = terminal.backend().buffer();
+            assert_eq!(buf[(2, 2)].symbol(), "a");
+            assert_eq!(buf[(0, 3)].symbol(), "›");
+        }
+        pages.handle(PageAction::Header, &ctx);
+        terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_eq!(pages.focus(), Focus::Header);
+        assert_eq!(terminal.backend().buffer()[(2, 1)].bg, palette().accent);
+        assert!(pages.handle(PageAction::Sort, &ctx).is_none());
+        pages.handle(PageAction::Header, &ctx);
+        terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+        let buf = terminal.backend().buffer();
+        assert!((2..40).any(|x| buf[(x, 1)].symbol() == "↓"), "{tab:?}");
+        if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
+            assert_eq!(buf[(2, 2)].symbol(), "b");
+            assert_eq!(buf[(0, 2)].symbol(), "›");
         }
     }
 }

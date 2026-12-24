@@ -142,12 +142,13 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Home => Action::Navigate(PageAction::Home),
         End => Action::Navigate(PageAction::End),
         Filter => Action::Navigate(PageAction::Filter(FilterAction::Begin)),
+        Clear if pages.focus() == keys::Focus::Header => Action::Navigate(PageAction::Header),
         Clear if pages.active == Tab::Processes => {
             Action::Navigate(Processes(ProcessAction::Clear))
         }
         Clear => Action::Navigate(PageAction::Filter(FilterAction::Clear)),
         Tree => Action::Navigate(Processes(ProcessAction::Tree)),
-        Header => Action::Navigate(Processes(ProcessAction::Header)),
+        Header => Action::Navigate(PageAction::Header),
         Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),
         Kill => Action::Navigate(Processes(ProcessAction::Kill)),
         KillTree => Action::Navigate(Processes(ProcessAction::KillTree)),
@@ -160,9 +161,9 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Detail => Action::Navigate(Processes(ProcessAction::Detail)),
         Fold => Action::Navigate(Processes(ProcessAction::Fold)),
         FoldAll => Action::Navigate(Processes(ProcessAction::FoldAll)),
-        ColumnLeft => Action::Navigate(Processes(ProcessAction::Left)),
-        ColumnRight => Action::Navigate(Processes(ProcessAction::Right)),
-        Sort => Action::Navigate(Processes(ProcessAction::Sort)),
+        ColumnLeft => Action::Navigate(PageAction::ColumnLeft),
+        ColumnRight => Action::Navigate(PageAction::ColumnRight),
+        Sort => Action::Navigate(PageAction::Sort),
         Left => Action::Navigate(Performance(PerformanceAction::Left)),
         Right => Action::Navigate(Performance(PerformanceAction::Right)),
         Toggle => Action::Navigate(Performance(PerformanceAction::Toggle)),
@@ -178,6 +179,46 @@ mod tests {
     use super::*;
     fn map(key: KeyEvent, confirming: bool) -> Option<Action> {
         super::map(key, confirming, &Pages::default())
+    }
+
+    #[test]
+    fn table_focus_routes_space_to_sort_and_escape_back_to_the_list() {
+        use crate::{collect::Snapshot, ui::PageCtx};
+        use ratatui::{Terminal, backend::TestBackend};
+        let ctx = PageCtx {
+            snapshot: &Snapshot::default(),
+            readonly: false,
+            recording: None,
+            message: None,
+            confirm: None,
+            termination: "",
+        };
+        let mut pages = Pages::default();
+        let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
+        for tab in [
+            Tab::Services,
+            Tab::Startup,
+            Tab::Sessions,
+            Tab::Network,
+            Tab::Processes,
+        ] {
+            pages.switch_to(tab);
+            term.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+            for (code, expected) in [
+                (KeyCode::Char('s'), PageAction::Header),
+                (KeyCode::Right, PageAction::ColumnRight),
+                (KeyCode::Char(' '), PageAction::Sort),
+                (KeyCode::Esc, PageAction::Header),
+            ] {
+                assert_eq!(
+                    super::map(code.into(), false, &pages),
+                    Some(Action::Navigate(expected)),
+                    "{tab:?}"
+                );
+                assert!(pages.handle(expected, &ctx).is_none());
+            }
+            assert_ne!(pages.focus(), keys::Focus::Header);
+        }
     }
 
     #[test]

@@ -180,8 +180,13 @@ fn sibling_sort_filter_detail_and_reused_fold() {
             .collect::<Vec<_>>()
     };
     page.handle(PageAction::Processes(Tree));
-    for action in [Header, Right, Sort, Clear] {
-        page.handle(PageAction::Processes(action));
+    for action in [
+        PageAction::Header,
+        PageAction::ColumnRight,
+        PageAction::Sort,
+        PageAction::Header,
+    ] {
+        page.handle(action);
     }
     assert_eq!(order(&page), [(0, 0), (2, 1), (1, 1), (3, 2)]);
     page.handle(PageAction::Processes(Fold));
@@ -240,7 +245,7 @@ fn fold_all_toggles_every_branch_in_tree_view() {
 #[test]
 fn header_focus_sort_direction_and_visible_columns() {
     crate::i18n::select("zh-CN");
-    use super::ProcessAction::{Right, Sort};
+    use PageAction::{ColumnRight as Right, Sort};
     let mut a = row(2, 1);
     a.cpu_percent = Some(10.);
     let mut b = row(3, 1);
@@ -261,7 +266,7 @@ fn header_focus_sort_direction_and_visible_columns() {
             .contains("按名称正序排序"),
         "{header}"
     );
-    page.handle(PageAction::Processes(Sort));
+    page.handle(PageAction::Sort);
     let toggled = draw(&mut page, &data, 90, 12, None);
     assert!(
         toggled
@@ -271,7 +276,7 @@ fn header_focus_sort_direction_and_visible_columns() {
             .contains("按名称逆序排序"),
         "{toggled}"
     );
-    let key = |page: &mut ProcessPage, k| page.handle(PageAction::Processes(k));
+    let key = |page: &mut ProcessPage, k| page.handle(k);
     key(&mut page, Right);
     key(&mut page, Right);
     key(&mut page, Sort);
@@ -283,7 +288,7 @@ fn header_focus_sort_direction_and_visible_columns() {
     assert!(draw(&mut page, &data, 90, 12, None).contains("CPU↑"));
     draw(&mut page, &data, 24, 8, None);
     key(&mut page, Right);
-    assert_eq!(page.header, Some(1));
+    assert_eq!(page.table_input.focused, Some(1));
     key(&mut page, Sort);
     key(&mut page, Sort);
     page.handle(PageAction::Down);
@@ -303,14 +308,20 @@ fn user_column_sorts_filters_and_survives_in_narrow_details() {
     let mut page = ProcessPage::default();
     let wide = draw(&mut page, &data, 80, 12, None);
     assert!(wide.contains("用户") && wide.contains("Alice"));
-    for action in [Header, Right, Right, Right, Sort] {
-        page.handle(PageAction::Processes(action));
+    for action in [
+        PageAction::Header,
+        PageAction::ColumnRight,
+        PageAction::ColumnRight,
+        PageAction::ColumnRight,
+        PageAction::Sort,
+    ] {
+        page.handle(action);
     }
     let order = |page: &ProcessPage| page.visible.iter().map(|v| v.index).collect::<Vec<_>>();
     assert_eq!(order(&page), [1, 0, 2]);
-    page.handle(PageAction::Processes(Sort));
+    page.handle(PageAction::Sort);
     assert_eq!(order(&page), [0, 1, 2]);
-    page.handle(PageAction::Processes(Clear));
+    page.handle(PageAction::Header);
     for action in [
         FilterAction::Begin,
         FilterAction::Input('a'),
@@ -539,7 +550,10 @@ fn drag_scrollbar_then_click_and_fold_a_tree() {
 #[test]
 fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes() {
     use crate::ui::{Dialog, FilterAction, Pages, pages::tests::mouse};
-    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    use crossterm::event::{
+        MouseButton::Left,
+        MouseEventKind::{Down, Moved},
+    };
     let data = snapshot(vec![row(1, 1), row(2, 2), row(11, 3)]);
     let mut pages = Pages::default();
     let mut ctx = PageCtx {
@@ -552,6 +566,18 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     };
     let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
     term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(pages.mouse(mouse(Moved, 3, 1)));
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(
+        term.backend().buffer()[(3, 1)]
+            .modifier
+            .intersects(ratatui::style::Modifier::REVERSED)
+            || term.backend().buffer()[(3, 1)].bg == crate::ui::theme::palette().hover
+    );
+    assert!(!pages.mouse(mouse(Moved, 4, 1)));
+    assert!(pages.mouse(mouse(Moved, 4, 5)));
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(pages.hovered.is_none());
     for edit in [
         FilterAction::Begin,
         FilterAction::Input('1'),
@@ -565,6 +591,15 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     assert_eq!(target.key.pid, 11);
     ctx.confirm = Some(Dialog::Process(target, None));
     term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(!pages.mouse(mouse(Moved, 12, 2)));
+    assert!(!pages.mouse(mouse(Moved, 14, 0)));
+    let (x, y) = (0..12)
+        .flat_map(|y| (0..90).map(move |x| (x, y)))
+        .find(|&(x, y)| pages.shortcut(mouse(Down(Left), x, y)) == Some(crate::ui::Control::Accept))
+        .unwrap();
+    assert!(pages.mouse(mouse(Moved, x, y)));
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(pages.confirm_visible());
     assert!(!pages.mouse(mouse(Down(Left), 12, 2)));
     assert!(!pages.mouse(mouse(Down(Left), 14, 0)));
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 11);
@@ -822,7 +857,7 @@ fn inspector_buttons_follow_rendered_labels_and_resize() {
         crate::i18n::select(lang);
         let mut page = ProcessPage::default();
         draw(&mut page, &data, 100, 16, None);
-        assert!((0..100).any(|x| page.shortcut(x, 15) == Some(Key(B::Inspect))));
+        assert!((0..100).any(|x| page.input().shortcuts.at(x, 15) == Some(Key(B::Inspect))));
         page.handle(PageAction::Processes(super::ProcessAction::Inspect));
         for (width, perf, net) in [
             (
@@ -836,12 +871,15 @@ fn inspector_buttons_follow_rendered_labels_and_resize() {
             let command_y = (2..14)
                 .find(|&y| term.backend().buffer()[(1, y)].symbol() == "▸")
                 .unwrap();
-            assert_eq!(page.shortcut(1, command_y), Some(Key(B::Reveal)));
+            assert_eq!(
+                page.input().shortcuts.at(1, command_y),
+                Some(Key(B::Reveal))
+            );
             assert!(!page.mouse(mouse(Down(Right), net, 1)));
             assert!(page.mouse(mouse(Down(Left), net, 1)));
             assert!(page.inspection().1);
             draw(&mut page, &data, width, 16, None);
-            assert_eq!(page.shortcut(1, command_y), None);
+            assert_eq!(page.input().shortcuts.at(1, command_y), None);
             assert!(page.mouse(mouse(Down(Left), perf, 1)));
             assert!(!page.inspection().1);
             assert!(draw(&mut page, &data, width, 16, None).contains("CPU"));
@@ -850,14 +888,17 @@ fn inspector_buttons_follow_rendered_labels_and_resize() {
             let command_y = (2..14)
                 .find(|&y| term.backend().buffer()[(1, y)].symbol() == "▸")
                 .unwrap();
-            assert_eq!(page.shortcut(1, command_y), Some(Key(B::Reveal)));
+            assert_eq!(
+                page.input().shortcuts.at(1, command_y),
+                Some(Key(B::Reveal))
+            );
             assert!(!page.mouse(mouse(Down(Left), width - 1, 1)));
         }
         draw(&mut page, &data, 50, 8, None);
-        assert_eq!(page.shortcut(1, 10), None);
+        assert_eq!(page.input().shortcuts.at(1, 10), None);
         page.handle(PageAction::End);
         draw(&mut page, &data, 50, 8, None);
-        assert_eq!(page.shortcut(1, 6), Some(Key(B::Reveal)));
+        assert_eq!(page.input().shortcuts.at(1, 6), Some(Key(B::Reveal)));
     }
 }
 

@@ -50,14 +50,16 @@ fn tab_labels(width: usize, readonly: bool, active: Tab) -> [Span<'static>; Tab:
     })
 }
 
-pub fn tab_at(width: u16, readonly: bool, active: Tab, column: u16) -> Option<Tab> {
+pub fn tab_at(width: u16, readonly: bool, active: Tab, column: u16) -> Option<(Tab, Rect)> {
     let mut end = 0;
     Tab::ORDER
         .into_iter()
         .zip(tab_labels(width.into(), readonly, active))
         .find_map(|(tab, span)| {
-            end += span.width();
-            (usize::from(column) < end).then_some(tab)
+            let start = end;
+            end = (end + span.width()).min(usize::from(width));
+            (usize::from(column) < end)
+                .then_some((tab, Rect::new(start as u16, 0, (end - start) as u16, 1)))
         })
 }
 
@@ -144,11 +146,20 @@ impl Shortcuts {
         self.buttons.push((area, Control::Key(binding)));
     }
 
+    #[cfg(test)]
     pub fn at(&self, x: u16, y: u16) -> Option<Control> {
+        self.button(x, y).map(|(_, key)| key)
+    }
+
+    pub fn button(&self, x: u16, y: u16) -> Option<(Rect, Control)> {
         self.buttons
             .iter()
+            .copied()
             .find(|(area, _)| area.contains((x, y).into()))
-            .map(|(_, key)| *key)
+    }
+
+    pub fn more_at(&self, x: u16, y: u16) -> Option<Rect> {
+        self.more.contains((x, y).into()).then_some(self.more)
     }
 
     pub fn draw(

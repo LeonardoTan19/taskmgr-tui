@@ -9,11 +9,11 @@ use crate::{
 pub(super) use state::StartupPage;
 
 impl Page for StartupPage {
-    fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
-        self.list.shortcuts.at(x, y)
-    }
-    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
-        &self.list.shortcuts.menu
+    fn input(&self) -> crate::ui::PageInput<'_> {
+        if self.details {
+            return crate::ui::PageInput::new(&self.list.shortcuts, Focus::Startup);
+        }
+        self.list.input(Focus::Startup, self.confirm_visible)
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if self.details {
@@ -27,16 +27,6 @@ impl Page for StartupPage {
         }
         self.list.mouse(event)
     }
-    fn focus(&self) -> Focus {
-        Focus::Startup
-    }
-    fn editing(&self) -> bool {
-        self.list.filter.draft.is_some()
-    }
-    fn confirm_visible(&self) -> bool {
-        self.confirm_visible
-    }
-
     fn on_snapshot(&mut self, ctx: &PageCtx<'_>) {
         self.list.update(&ctx.snapshot.startup);
     }
