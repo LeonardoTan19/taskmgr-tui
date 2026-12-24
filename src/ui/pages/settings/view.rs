@@ -3,7 +3,11 @@ use crate::{
     common::clean_name,
     config::keys::Binding,
     i18n::tr,
-    ui::{layout, theme::palette, widgets::chrome},
+    ui::{
+        layout,
+        theme::{self, palette},
+        widgets::shortcuts,
+    },
 };
 use ratatui::{
     Frame,
@@ -36,7 +40,7 @@ impl SettingsPage {
                             .border_style(Style::new().fg(colors.secondary)),
                     )
                     .bg(colors.panel)
-                    .highlight_symbol("› ")
+                    .highlight_symbol(theme::SELECTION_MARKER)
                     .highlight_style(Style::new().fg(colors.accent).bold()),
                 sidebar,
                 &mut self.categories,
@@ -145,7 +149,11 @@ impl SettingsPage {
                 value
             };
             let mut line = Line::from(vec![
-                Span::raw(if i == self.row { "› " } else { "  " }),
+                Span::raw(if i == self.row {
+                    theme::SELECTION_MARKER
+                } else {
+                    "  "
+                }),
                 label,
                 Span::raw(" ".repeat(pad)),
             ]);
@@ -212,7 +220,7 @@ impl SettingsPage {
             super::field_label(&format!("{section}.{key}"))
         );
         use crate::ui::Control::{Accept, Cancel};
-        use chrome::hint;
+        use shortcuts::hint;
         let mut actions = vec![];
         if confirming {
             actions.extend([

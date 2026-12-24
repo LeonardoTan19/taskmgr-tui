@@ -203,7 +203,7 @@ impl Pages {
         };
         self.readonly = ctx.readonly;
         let enter = self.entered.replace(self.active) != Some(self.active);
-        self.tabs_width = super::widgets::chrome::tabs_width(area.width, ctx);
+        self.tabs_width = super::widgets::tabs::width(area.width, ctx);
         self.current_mut().render(enter, frame, ctx);
         if self.screen.is_empty() {
             self.help = None;

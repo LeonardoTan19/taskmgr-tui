@@ -2,7 +2,11 @@ use super::Pages;
 use crate::{
     config::keys::Binding as B,
     i18n::tr,
-    ui::{Control, PageAction, theme::palette, widgets::selection},
+    ui::{
+        Control, PageAction,
+        theme::{self, palette},
+        widgets::selection,
+    },
 };
 use ratatui::{
     Frame,
@@ -180,7 +184,11 @@ impl Help {
                 palette().accent
             };
             let line = Line::from(vec![
-                Span::raw(if selected { "› " } else { "  " }),
+                Span::raw(if selected {
+                    theme::SELECTION_MARKER
+                } else {
+                    "  "
+                }),
                 keys.fg(color).bold(),
                 Span::raw(" ".repeat(padding)),
                 label.into(),

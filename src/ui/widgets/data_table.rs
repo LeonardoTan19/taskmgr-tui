@@ -1,15 +1,18 @@
 //! Shared table navigation. Column identity is independent of its position on screen.
-use super::{chrome::Shortcuts, scroll::ScrollArea};
+use super::{scroll::ScrollArea, shortcuts::Shortcuts};
 use crate::{
     config::keys::Binding as B,
     i18n::tr,
-    ui::{PageAction, PageCtx, theme::palette},
+    ui::{
+        PageAction, PageCtx,
+        theme::{self, palette},
+    },
 };
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
-    style::{Style, Stylize},
+    style::Stylize,
     text::Line,
     widgets::{Cell, HighlightSpacing, Row, Table, TableState},
 };
@@ -127,7 +130,7 @@ impl<K: Copy + Eq> DataTable<K> {
             }
             let cell = Cell::from(line);
             if self.focused == Some(i) {
-                cell.bg(palette().accent).black().bold()
+                cell.style(palette().focused())
             } else {
                 cell
             }
@@ -137,13 +140,8 @@ impl<K: Copy + Eq> DataTable<K> {
         let table = Table::new(rows, self.columns.iter().map(|(_, c)| c.width))
             .header(header)
             .highlight_spacing(HighlightSpacing::Always)
-            .highlight_symbol("› ")
-            .row_highlight_style(
-                Style::new()
-                    .fg(palette().accent)
-                    .bg(palette().selection)
-                    .bold(),
-            );
+            .highlight_symbol(theme::SELECTION_MARKER)
+            .row_highlight_style(palette().selected_row());
         frame.render_stateful_widget(
             table,
             area,

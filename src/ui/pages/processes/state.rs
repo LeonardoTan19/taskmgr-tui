@@ -49,7 +49,7 @@ pub struct ProcessPage {
     rows: Option<Weak<Vec<ProcessRow>>>,
     selection: Option<Selection>,
     cursor: usize,
-    pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
+    pub(super) shortcuts: crate::ui::widgets::shortcuts::Shortcuts,
     pub(super) table: ratatui::layout::Rect,
     pub(super) confirm_visible: bool,
 }

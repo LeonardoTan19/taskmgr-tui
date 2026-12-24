@@ -1,5 +1,5 @@
 //! One read-only view of the controls and focus of the last rendered page.
-use super::{chrome::Shortcuts, data_table::DataTable, scroll::ScrollArea};
+use super::{data_table::DataTable, scroll::ScrollArea, shortcuts::Shortcuts};
 use crate::config::keys::Focus;
 use ratatui::layout::Rect;
 

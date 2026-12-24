@@ -21,7 +21,7 @@ pub(crate) struct SettingsPage {
     list: ListState,
     sidebar: crate::ui::widgets::scroll::ScrollArea,
     fields: crate::ui::widgets::scroll::ScrollArea,
-    pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
+    pub(super) shortcuts: crate::ui::widgets::shortcuts::Shortcuts,
     field_lines: Vec<usize>,
     draft: Option<Draft>,
     error: Option<String>,

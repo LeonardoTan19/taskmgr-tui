@@ -99,6 +99,14 @@ TUI 录制期间，性能和进程域恢复配置间隔。
 
 [页面](../src/ui/pages/)通过 `PageCtx` 读取帧，维护数据、过滤条件和选中项身份。页面不持有 Store，也不直接调用系统接口。
 
+[主题](../src/ui/theme/mod.rs)集中定义选中行、焦点样式和选中标记，具体颜色由[调色板](../src/ui/theme/palette.rs)提供。
+[顶部页签](../src/ui/widgets/tabs.rs)和[底部快捷键](../src/ui/widgets/shortcuts.rs)各自负责绘制与点击区域。
+[确认弹窗](../src/ui/widgets/modal.rs)负责展示操作目标和确认按钮。
+
+性能页负责选取指标和缓存历史数据，[指标卡片](../src/ui/widgets/metric_card.rs)绘制摘要与时间曲线，返回下一列的刷新时间。
+进程详情将[字段生成](../src/ui/pages/processes/inspector/fields.rs)与[布局和折行](../src/ui/pages/processes/inspector/view.rs)分开。
+[迷你曲线](../src/ui/widgets/sparkline.rs)用空格表示缺失的样本，用中点表示零值。
+
 [表格组件](../src/ui/widgets/data_table.rs)统一绘制表头和选中行，处理列焦点、排序方向、翻页和滚动。
 每张表按字段保存排序，列的位置随窗口宽度变化。普通列表排序可见行的索引，进程树只在同级节点间排序。
 

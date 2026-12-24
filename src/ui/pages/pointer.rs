@@ -1,6 +1,6 @@
 //! Resolve controls in display order. Hover and left-click share the same target.
 use super::{PageAction, Pages, Tab};
-use crate::ui::{Control, widgets::chrome};
+use crate::ui::{Control, widgets::tabs};
 use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
 use ratatui::layout::Rect;
 
@@ -36,7 +36,7 @@ impl Pages {
             return None;
         }
         if y == self.screen.y {
-            return chrome::tab_at(self.tabs_width, self.readonly, self.active, x)
+            return tabs::tab_at(self.tabs_width, self.readonly, self.active, x)
                 .map(|(tab, area)| (area, Target::Tab(tab)));
         }
         input.body(x, y).map(|area| (area, Target::Body))

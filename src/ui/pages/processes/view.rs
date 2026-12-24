@@ -4,19 +4,19 @@ use crate::i18n::tr;
 use crate::query::field::{Unit, Value};
 use crate::ui::{
     Tab, layout,
-    widgets::{chrome, status_bar},
+    widgets::{modal, status_bar, tabs},
 };
 
-use crate::ui::theme::palette;
+use crate::ui::theme::{MUTED, palette};
 use ratatui::{
     Frame,
     layout::{
         Constraint::{Fill, Length},
         Layout, Rect,
     },
-    style::{Color, Stylize},
+    style::Stylize,
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph, Row},
+    widgets::{Paragraph, Row},
 };
 
 use super::{
@@ -25,8 +25,6 @@ use super::{
 };
 use crate::config::ProcessMode;
 use crate::{collect::SampleState, core::ProcessRow, ui::PageCtx};
-
-const MUTED: Color = Color::Indexed(250);
 
 impl ProcessPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
@@ -82,7 +80,7 @@ impl ProcessPage {
             descending: c.field.descending(false),
         });
         let position = selected.map_or(0, |index| start + index + 1);
-        chrome::tabs(
+        tabs::draw(
             frame,
             title,
             Tab::Processes,
@@ -189,7 +187,7 @@ impl ProcessPage {
                 frame.render_widget(tr("confirmation.resize_or_cancel"), keys);
                 return;
             }
-            confirm(frame, target, ctx.termination, count, &mut self.shortcuts);
+            modal::confirm_process(frame, target, ctx.termination, count, &mut self.shortcuts);
             self.confirm_visible = true;
             return;
         }
@@ -282,45 +280,4 @@ fn process_row(
         });
     }
     Row::new(cells)
-}
-
-fn confirm(
-    frame: &mut Frame<'_>,
-    target: &ProcessRow,
-    termination: &str,
-    count: Option<usize>,
-    shortcuts: &mut chrome::Shortcuts,
-) {
-    let area = frame.area().centered(Length(54), Length(7));
-    let panel = if area.height >= 7 && area.width >= 26 {
-        Block::bordered().border_style(Color::Yellow)
-    } else {
-        Block::default()
-    }
-    .bg(palette().panel)
-    .white();
-    let inner = panel.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(panel, area);
-    let lines = vec![
-        Line::from(if count.is_some() {
-            msg!("processes.confirmation.tree", termination = termination)
-        } else {
-            msg!("processes.confirmation.process", termination = termination)
-        })
-        .yellow()
-        .bold(),
-        Line::from(clean_name(&target.name)).bold(),
-        Line::from(match count {
-            Some(n) => msg!(
-                "processes.confirmation.tree_summary",
-                pid = target.key.pid,
-                n = n
-            ),
-            None => format!("PID {}", target.key.pid),
-        }),
-        Line::from(tr("processes.confirmation.unsaved_warning")).fg(MUTED),
-    ];
-    frame.render_widget(Paragraph::new(lines).centered(), inner);
-    shortcuts.confirmation(frame, Rect::new(inner.x, inner.y + 4, inner.width, 1));
 }

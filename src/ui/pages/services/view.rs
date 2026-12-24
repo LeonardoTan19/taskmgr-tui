@@ -1,6 +1,6 @@
 use super::ServicesPage;
 use crate::ui::{PageCtx, Tab, widgets::entry_list::Columns};
-use crate::{config::keys::Binding, ui::widgets::dialog};
+use crate::{config::keys::Binding, ui::widgets::modal};
 
 const COLUMNS: Columns = Columns {
     tab: Tab::Services,
@@ -23,6 +23,6 @@ impl ServicesPage {
             .list
             .draw(frame, ctx, view, COLUMNS, hint.as_slice(), None);
         self.confirm_visible =
-            dialog::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
+            modal::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
     }
 }

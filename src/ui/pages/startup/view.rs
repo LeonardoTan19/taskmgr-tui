@@ -1,6 +1,6 @@
 use super::StartupPage;
 use crate::ui::{PageCtx, Tab, widgets::entry_list::Columns};
-use crate::{config::keys::Binding, ui::widgets::dialog};
+use crate::{config::keys::Binding, ui::widgets::modal};
 
 use crate::{
     collect::SampleState,
@@ -9,7 +9,7 @@ use crate::{
     i18n::tr,
     ui::{
         layout,
-        widgets::{chrome, status_bar},
+        widgets::{status_bar, tabs},
     },
 };
 use ratatui::{Frame, layout::Rect, style::Style, text::Span, widgets::Paragraph};
@@ -64,12 +64,12 @@ impl StartupPage {
             actions.push((B::StartupDetail, tr("actions.detail")));
             let footer = self.list.draw(frame, ctx, view, COLUMNS, &actions, banner);
             self.confirm_visible =
-                dialog::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
+                modal::confirm_change(frame, &mut self.list.shortcuts, footer, &ctx.confirm);
             return;
         }
         let (position, count) = self.list.position();
         let [title, body, status, footer] = layout::regions(frame.area(), true);
-        chrome::tabs(
+        tabs::draw(
             frame,
             title,
             Tab::Startup,

@@ -18,23 +18,7 @@ pub use state::{PerformanceAction, PerformancePage};
 use status_bar::health;
 use std::time::{Duration, Instant};
 
-struct Metric {
-    detail: String,
-    status: Option<status_bar::Status>,
-    series: Vec<Series>,
-    unit: Unit,
-}
-enum Unit {
-    Percent,
-    Bytes(f64),
-    Rate,
-}
-struct Series {
-    color: Color,
-    name: &'static str,
-
-    values: Vec<(Instant, f64)>,
-}
+use crate::ui::widgets::metric_card::{Metric, Series, Unit, Window, rate};
 
 macro_rules! categories {
     ($($category:ident => $module:ident($domain:ident), $label:expr;)+) => {
@@ -79,12 +63,6 @@ impl PerformancePage {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Window {
-    origin: Instant,
-    now: Instant,
-    span: Duration,
-}
 fn series<T, H>(
     window: Window,
     d: &DomainView<T, H>,
@@ -117,10 +95,6 @@ pub fn chart_points<T, H>(
 fn pct(v: Option<f32>) -> String {
     v.filter(|x| x.is_finite())
         .map(|v| format!("{v:.1}%"))
-        .unwrap_or_else(|| "—".into())
-}
-fn rate(v: Option<u64>) -> String {
-    v.map(|v| format!("{}/s", bytes(v)))
         .unwrap_or_else(|| "—".into())
 }
 // A group shows the highest observed value per metric, never a sum of

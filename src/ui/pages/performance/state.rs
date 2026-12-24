@@ -65,7 +65,7 @@ pub struct PerformancePage {
     expanded: HashSet<Category>,
     expanded_disks: HashSet<String>,
     pub(super) offset: usize,
-    pub(super) shortcuts: crate::ui::widgets::chrome::Shortcuts,
+    pub(super) shortcuts: crate::ui::widgets::shortcuts::Shortcuts,
     pub(super) scroll: crate::ui::widgets::scroll::ScrollArea,
 }
 
