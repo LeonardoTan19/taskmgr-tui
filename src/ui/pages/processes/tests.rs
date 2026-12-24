@@ -738,6 +738,18 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     assert_eq!(pages.processes.selected(&refreshed).unwrap().key.pid, 8);
     assert!(pages.processes.detail);
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
+
+    pages.handle(PageAction::Related, &next);
+    show(&mut pages, &next);
+    assert!(!pages.route(crate::ui::Route::Forward));
+    assert!(pages.route(crate::ui::Route::Back));
+    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.network.list.filter.text(), "LISTEN");
+    assert!(pages.route(crate::ui::Route::Back));
+    assert_eq!(pages.active, Tab::Network);
+    assert!(pages.route(crate::ui::Route::Forward));
+    assert_eq!(pages.active, Tab::Processes);
+    assert!(!pages.route(crate::ui::Route::Forward));
 }
 
 #[test]

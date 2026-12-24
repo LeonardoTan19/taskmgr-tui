@@ -6,12 +6,12 @@ use crate::{
     ui::{
         layout,
         theme::{self, palette},
-        widgets::shortcuts,
+        widgets::{editor, shortcuts},
     },
 };
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, Paragraph},
@@ -24,9 +24,7 @@ impl SettingsPage {
         let category = &self.menu[self.category];
         let group_label =
             |name: &str| label("groups", name, if name.is_empty() { "TOML" } else { name });
-        let body = if body.width >= 68 {
-            let [sidebar, content] =
-                Layout::horizontal([Constraint::Length(24), Constraint::Fill(1)]).areas(body);
+        let body = if let Some([sidebar, content]) = layout::sidebar(body) {
             let categories = self
                 .menu
                 .iter()
@@ -57,10 +55,7 @@ impl SettingsPage {
         let path = self.editor.path.display().to_string();
         frame.render_widget(
             Line::from(vec![
-                Span::raw(format!(" {} ", tr("settings.title")))
-                    .black()
-                    .bg(colors.accent)
-                    .bold(),
+                Span::raw(format!(" {} ", tr("settings.title"))).style(colors.focused()),
                 Span::raw(format!(
                     "  {}  {}/{}  {}",
                     group_label(&category.name),
@@ -111,10 +106,13 @@ impl SettingsPage {
                 self.list.select(Some(items.len()));
             }
             let field = &group.fields[field_index];
-            let label = Span::raw(label(
-                "fields",
-                &format!("{}.{}", group.name, field.key),
-                &field.key,
+            let label = Span::raw(editor::label(
+                label(
+                    "fields",
+                    &format!("{}.{}", group.name, field.key),
+                    &field.key,
+                ),
+                width,
             ));
             let pad = width.saturating_sub(label.width()).max(1);
             let text = match &self.draft {
@@ -130,21 +128,8 @@ impl SettingsPage {
                 clean_name(&text).into_owned()
             };
             let available = (rows.width as usize).saturating_sub(label.width() + pad + 2);
-            let value = if i == self.row
-                && matches!(self.draft, Some(Draft::Text(_)))
-                && Span::raw(value.as_str()).width() > available
-            {
-                let mut remaining = available.saturating_sub(1);
-                let mut start = value.len();
-                for (index, ch) in value.char_indices().rev() {
-                    let Some(left) = remaining.checked_sub(Span::raw(ch.to_string()).width())
-                    else {
-                        break;
-                    };
-                    remaining = left;
-                    start = index;
-                }
-                format!("…{}", &value[start..])
+            let value = if i == self.row && matches!(self.draft, Some(Draft::Text(_))) {
+                editor::tail(value, available)
             } else {
                 value
             };

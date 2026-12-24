@@ -5,7 +5,7 @@ use crate::{
     ui::{
         Control, PageAction,
         theme::{self, palette},
-        widgets::selection,
+        widgets::{panel, selection},
     },
 };
 use ratatui::{
@@ -13,7 +13,7 @@ use ratatui::{
     layout::Rect,
     style::Stylize,
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    widgets::{Block, Paragraph},
 };
 
 #[derive(Default)]
@@ -128,25 +128,10 @@ impl Help {
             height,
         );
         self.area = area;
-        // Clear both cells of a wide character when a border divides it.
-        // A leading cell left outside the popup would hide the border.
-        let buf = frame.buffer_mut();
         let footer = Rect::new(screen.x, screen.bottom() - 1, screen.width, 1);
-        buf.set_style(footer, ratatui::style::Style::new().dim());
-        for y in area.top()..area.bottom() {
-            if area.left() > screen.left() {
-                let cell = &mut buf[(area.left() - 1, y)];
-                if Span::raw(cell.symbol()).width() > 1 {
-                    cell.reset();
-                }
-            }
-            if area.right() < screen.right()
-                && Span::raw(buf[(area.right() - 1, y)].symbol()).width() > 1
-            {
-                buf[(area.right(), y)].reset();
-            }
-        }
-        frame.render_widget(Clear, area);
+        frame
+            .buffer_mut()
+            .set_style(footer, ratatui::style::Style::new().dim());
         let block = Block::bordered()
             .title(format!(
                 " {}  {}/{} ",
@@ -156,8 +141,7 @@ impl Help {
             ))
             .title_bottom(format!(" ↑↓  Enter  Esc {} ", tr("actions.back")))
             .bg(palette().panel);
-        self.body = block.inner(area);
-        frame.render_widget(block, area);
+        self.body = panel::overlay(frame, area, block);
         self.offset = selection::offset(
             self.offset,
             self.selected,

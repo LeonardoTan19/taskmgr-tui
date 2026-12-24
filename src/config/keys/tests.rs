@@ -42,6 +42,9 @@ fn every_default_alias_resolves_in_its_own_context() {
             let active = match binding {
                 Help | Quit | Refresh | Reload | Language | Settings | Record | NextTab
                 | PrevTab => true,
+                HistoryBack | HistoryForward => {
+                    !matches!(focus, Focus::Settings | Focus::SettingsOption)
+                }
                 Down | Home | End => focus != Focus::SettingsOption,
                 Up => !matches!(focus, Focus::Header | Focus::SettingsOption),
                 PageUp | PageDown => !matches!(

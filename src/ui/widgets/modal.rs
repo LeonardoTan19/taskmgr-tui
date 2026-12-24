@@ -1,4 +1,4 @@
-use super::shortcuts::Shortcuts;
+use super::{panel, shortcuts::Shortcuts};
 use crate::{common::clean_name, i18n::tr, ui::Dialog};
 use crate::{
     core::ProcessRow,
@@ -12,7 +12,7 @@ use ratatui::{
     },
     style::{Color, Stylize},
     text::Line,
-    widgets::{Block, Clear, Paragraph},
+    widgets::{Block, Paragraph},
 };
 
 /// Confirmation is only actionable when the entire target label fits.
@@ -33,13 +33,12 @@ pub fn confirm_change(
         return false;
     }
     let [_, popup, _] = Layout::vertical([Fill(1), Length(5), Fill(1)]).areas(area);
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(vec![line])
-            .centered()
-            .block(Block::bordered().title(tr("confirmation.title")).yellow()),
+    let inner = panel::overlay(
+        frame,
         popup,
+        Block::bordered().title(tr("confirmation.title")).yellow(),
     );
+    frame.render_widget(Paragraph::new(line).centered().yellow(), inner);
     shortcuts.confirmation(
         frame,
         Rect::new(popup.x + 1, popup.y + 3, popup.width - 2, 1),
@@ -62,9 +61,7 @@ pub fn confirm_process(
     }
     .bg(palette().panel)
     .white();
-    let inner = panel.inner(area);
-    frame.render_widget(Clear, area);
-    frame.render_widget(panel, area);
+    let inner = panel::overlay(frame, area, panel);
     let lines = vec![
         Line::from(if count.is_some() {
             msg!("processes.confirmation.tree", termination = termination)

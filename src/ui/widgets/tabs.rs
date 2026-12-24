@@ -17,7 +17,11 @@ fn read_badge(width: usize, readonly: bool) -> Option<&'static str> {
     })
 }
 
-fn tab_labels(width: usize, readonly: bool, active: Tab) -> [Span<'static>; Tab::ORDER.len()] {
+fn tab_labels(
+    width: usize,
+    readonly: bool,
+    active: Tab,
+) -> [(Tab, Span<'static>); Tab::ORDER.len()] {
     let badge = read_badge(width, readonly);
     let labels = Tab::ORDER.map(Tab::labels);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
@@ -35,8 +39,13 @@ fn tab_labels(width: usize, readonly: bool, active: Tab) -> [Span<'static>; Tab:
     std::array::from_fn(|index| {
         let tab = Tab::ORDER[index];
         let (full, short) = labels[index];
-        if compact && tab != active {
-            return Span::raw("");
+        if compact {
+            return match index {
+                0 => (active.adjacent(true), Span::raw("‹ ")),
+                1 => (active, Span::raw(format!(" {} ", active.labels().1))),
+                2 => (active.adjacent(false), Span::raw(" ›")),
+                _ => (active, Span::raw("")),
+            };
         }
         let label = if width < needed {
             format!(" {short}")
@@ -45,15 +54,14 @@ fn tab_labels(width: usize, readonly: bool, active: Tab) -> [Span<'static>; Tab:
         } else {
             format!(" {full} ")
         };
-        Span::raw(label)
+        (tab, Span::raw(label))
     })
 }
 
 pub fn tab_at(width: u16, readonly: bool, active: Tab, column: u16) -> Option<(Tab, Rect)> {
     let mut end = 0;
-    Tab::ORDER
+    tab_labels(width.into(), readonly, active)
         .into_iter()
-        .zip(tab_labels(width.into(), readonly, active))
         .find_map(|(tab, span)| {
             let start = end;
             end = (end + span.width()).min(usize::from(width));
@@ -87,10 +95,7 @@ pub fn draw(
     let width = usize::from(width(area.width, ctx));
     let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
-    for (tab, span) in Tab::ORDER
-        .into_iter()
-        .zip(tab_labels(width, readonly, active))
-    {
+    for (tab, span) in tab_labels(width, readonly, active) {
         line.push_span(if tab == active {
             span.style(palette().focused())
         } else {

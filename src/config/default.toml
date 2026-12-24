@@ -39,6 +39,8 @@ language = "L"
 settings = "F3"
 next_tab = "Tab"
 prev_tab = "Shift+Tab"
+history_back = "Alt+Left"
+history_forward = "Alt+Right"
 help = "?"
 
 [keybindings.list]

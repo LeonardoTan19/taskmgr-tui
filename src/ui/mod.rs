@@ -1,12 +1,12 @@
 //! The application supplies the frame and owns all pending actions.
 mod pages;
+pub(crate) use pages::{InputLayer, Route, SettingsIntent, SettingsPage};
 pub use pages::{
     Pages, Tab,
     page::{Dialog, FilterAction, Page, PageAction, PageCtx, PageIntent},
     performance::PerformanceAction,
     processes::ProcessAction,
 };
-pub(crate) use pages::{SettingsIntent, SettingsPage};
 #[cfg(feature = "bench")]
 pub use pages::{
     performance::chart_points,

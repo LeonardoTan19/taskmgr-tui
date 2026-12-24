@@ -690,3 +690,83 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         }
     }
 }
+
+#[test]
+fn compact_tabs_work_during_recording_and_on_a_resize_notice() {
+    use MouseEventKind::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    crate::i18n::select("zh-CN");
+    let mut pages = Pages::default();
+    let ctx = PageCtx {
+        snapshot: &Default::default(),
+        readonly: true,
+        recording: Some("● REC 00:00:05"),
+        confirm: None,
+        message: None,
+        termination: "",
+    };
+    let mut term = Terminal::new(TestBackend::new(22, 5)).unwrap();
+    for tab in Tab::ORDER {
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        assert_eq!(pages.active, tab);
+        let buf = term.backend().buffer();
+        let title = term
+            .backend()
+            .to_string()
+            .lines()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert!(title.contains("● REC") && title.contains("只读"), "{title}");
+        let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "›").unwrap();
+        assert!(pages.mouse(mouse(Down(Left), x, 0)));
+        assert!(!pages.mouse(mouse(Down(Left), x, 0)), "stale hit area");
+    }
+    assert_eq!(pages.active, Tab::Processes);
+    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    assert!(pages.mouse(mouse(Down(Left), 0, 0)));
+    assert_eq!(pages.active, Tab::Network);
+}
+
+#[test]
+fn tab_wheel_respects_input_layers_and_long_filters_keep_the_cursor() {
+    use crate::ui::FilterAction;
+    use MouseEventKind::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut pages = Pages::default();
+    let ctx = PageCtx {
+        snapshot: &Default::default(),
+        readonly: false,
+        recording: None,
+        confirm: None,
+        message: None,
+        termination: "",
+    };
+    let mut term = Terminal::new(TestBackend::new(36, 10)).unwrap();
+    let mut draw = |pages: &mut Pages| {
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        term.backend().to_string()
+    };
+    draw(&mut pages);
+    let wheel = mouse(ScrollDown, 1, 0);
+    assert!(pages.mouse(wheel));
+    assert_eq!(pages.active, Tab::Performance);
+    pages.route(Route::Back);
+    draw(&mut pages);
+    pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
+    for c in "很长的过滤表达式".repeat(4).chars() {
+        pages.handle(PageAction::Filter(FilterAction::Input(c)), &ctx);
+    }
+    let screen = draw(&mut pages);
+    assert!(screen.contains("表达式▏"), "{screen}");
+    assert!(!pages.mouse(wheel));
+    pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
+    pages.toggle_help();
+    draw(&mut pages);
+    pages.mouse(wheel);
+    assert_eq!(pages.active, Tab::Processes);
+    pages.toggle_help();
+    draw(&mut pages);
+    assert!(pages.route(Route::Forward));
+    assert_eq!(pages.active, Tab::Performance);
+}

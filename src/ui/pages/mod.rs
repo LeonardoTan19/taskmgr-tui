@@ -3,6 +3,8 @@ mod network;
 pub mod page;
 pub(super) mod performance;
 mod pointer;
+mod router;
+pub(crate) use router::Route;
 pub(super) mod processes;
 mod services;
 mod settings;
@@ -13,7 +15,18 @@ mod tests;
 mod users;
 pub use crate::core::Domain as Tab;
 
-use page::{Page, PageAction, PageCtx, PageIntent};
+#[cfg(test)]
+use page::PageAction;
+use page::{Page, PageCtx};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputLayer {
+    Confirmation,
+    Settings(Option<crate::config::keys::Focus>),
+    Filter,
+    Help(Option<super::Control>),
+    Page,
+}
 
 macro_rules! register_pages {
     ($($tab:ident => $vis:vis $field:ident: $page:ident, $full:literal, $short:literal;)+) => {
@@ -23,11 +36,12 @@ macro_rules! register_pages {
             pub(crate) settings: Option<SettingsPage>,
             pub active: Tab,
             entered: Option<Tab>,
-            saved: Option<Box<SavedPage>>,
+            router: router::Router,
             pointer: Option<(u16, u16)>,
             hovered: Option<ratatui::layout::Rect>,
             screen: ratatui::layout::Rect,
             readonly: bool,
+            confirming: bool,
             tabs_width: u16,
             pub(crate) help: Option<help::Help>,
         }
@@ -63,66 +77,7 @@ register_pages! {
     Network => network: NetworkPage, "tabs.network", "tabs.network_short";
 }
 
-// A linked view temporarily replaces the destination. The source page stays
-// intact and reconciles its selection against the latest rows on re-entry.
-enum SavedPage {
-    Processes(processes::ProcessPage),
-    Network(network::NetworkPage),
-}
-
 impl Pages {
-    pub(crate) fn set_process_mode(&mut self, mode: crate::config::ProcessMode) {
-        // Configuration applies to the regular tab, even while inspecting an owner.
-        match self.saved.as_deref_mut() {
-            Some(SavedPage::Processes(page)) => page.set_mode(mode),
-            _ => self.processes.set_mode(mode),
-        }
-    }
-
-    pub(crate) fn switch_to(&mut self, tab: Tab) {
-        if tab != self.active {
-            self.processes.close_inspector();
-            if let Some(saved) = self.saved.take() {
-                match *saved {
-                    SavedPage::Processes(page) => self.processes = page,
-                    SavedPage::Network(page) => self.network = page,
-                }
-            }
-            self.active = tab;
-        }
-    }
-
-    fn related(&mut self, ctx: &PageCtx<'_>) -> Option<PageIntent> {
-        use std::mem::replace;
-        let saved = match self.active {
-            Tab::Network => {
-                let row = self.network.list.selected(&ctx.snapshot.endpoints)?;
-                let Some(owner) = &row.owner else {
-                    return Some(PageIntent::Notice(crate::i18n::tr("network.unknown_owner")));
-                };
-                self.active = Tab::Processes;
-                SavedPage::Processes(replace(
-                    &mut self.processes,
-                    processes::ProcessPage::for_owner(owner.pid),
-                ))
-            }
-            Tab::Processes => {
-                let row = self
-                    .processes
-                    .selected(ctx.snapshot)
-                    .filter(|row| !row.exited)?;
-                let mut page = network::NetworkPage::default();
-                page.list.returning = true;
-                page.list.filter.set(format!("pid={}", row.key.pid));
-                self.active = Tab::Network;
-                SavedPage::Network(replace(&mut self.network, page))
-            }
-            _ => return None,
-        };
-        self.saved = Some(Box::new(saved));
-        None
-    }
-
     pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
         fn stale<T>(view: &crate::collect::DomainView<T>) -> Option<u64> {
             super::widgets::status_bar::age(view).map(|age| age.as_secs())
@@ -154,6 +109,21 @@ impl Pages {
     pub fn set_history_window(&mut self, window: std::time::Duration) {
         self.performance.window = Some(window);
     }
+    // A pending confirmation owns input even if the window cannot show its buttons.
+    pub(crate) fn input_layer(&self, confirming: bool) -> InputLayer {
+        if confirming {
+            InputLayer::Confirmation
+        } else if let Some(settings) = &self.settings {
+            InputLayer::Settings(settings.focus())
+        } else if self.editing() {
+            InputLayer::Filter
+        } else if let Some(help) = &self.help {
+            InputLayer::Help(help.selected())
+        } else {
+            InputLayer::Page
+        }
+    }
+
     pub fn editing(&self) -> bool {
         self.current().editing()
     }
@@ -163,33 +133,8 @@ impl Pages {
     pub fn focus(&self) -> crate::config::keys::Focus {
         self.current().focus()
     }
-    pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
-        use crate::ui::{FilterAction, ProcessAction};
-        if self.active == Tab::Processes && self.processes.inspecting() {
-            return Page::handle(&mut self.processes, action, ctx);
-        }
-        if self.saved.is_some()
-            && matches!(
-                action,
-                PageAction::Related
-                    | PageAction::Filter(FilterAction::Clear)
-                    | PageAction::Processes(ProcessAction::Clear)
-            )
-            && self.focus() != crate::config::keys::Focus::Header
-        {
-            self.switch_to(if self.active == Tab::Network {
-                Tab::Processes
-            } else {
-                Tab::Network
-            });
-            return None;
-        }
-        if action == PageAction::Related {
-            return self.related(ctx);
-        }
-        self.current_mut().handle(action, ctx)
-    }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
+        self.confirming = ctx.confirm.is_some();
         if let Some(page) = self.settings.as_mut() {
             page.draw(frame, ctx.message);
             self.paint_hover(frame);
@@ -203,8 +148,20 @@ impl Pages {
         };
         self.readonly = ctx.readonly;
         let enter = self.entered.replace(self.active) != Some(self.active);
-        self.tabs_width = super::widgets::tabs::width(area.width, ctx);
+        let tabs_fit = super::layout::fits(area, Tab::Processes);
+        self.tabs_width = if tabs_fit {
+            super::widgets::tabs::width(area.width, ctx)
+        } else {
+            0
+        };
         self.current_mut().render(enter, frame, ctx);
+        // A narrower tab may still be reachable when this table cannot fit.
+        if self.screen.is_empty() && tabs_fit && !self.confirming {
+            let [title, body, ..] = super::layout::regions(area, false);
+            frame.render_widget(ratatui::widgets::Clear, area);
+            super::widgets::tabs::draw(frame, title, self.active, ctx, String::new());
+            frame.render_widget(crate::i18n::tr("app.terminal_too_small"), body);
+        }
         if self.screen.is_empty() {
             self.help = None;
         } else if let Some(mut help) = self.help.take() {

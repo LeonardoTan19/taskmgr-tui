@@ -28,7 +28,10 @@ fn settings_preserve_monitoring_tab_and_capture_navigation() {
     assert_eq!(state.dispatch(back, false), Effect::Redraw);
     assert!(state.pages.settings.is_none());
     assert_eq!(state.pages.active, crate::ui::Tab::Services);
-    assert_eq!(lookup(&state, Tab), Some(Action::SwitchTab));
+    assert_eq!(
+        lookup(&state, Tab),
+        Some(Action::Route(crate::ui::Route::Next))
+    );
 }
 
 fn kill(state: &State) -> Action {
@@ -219,7 +222,7 @@ fn confirmation_blocks_tab_switching() {
     draw(&mut state, frame(1), 80);
     state.dispatch(kill(&state), false);
     assert!(state.pending.is_some());
-    state.dispatch(Action::SwitchTab, false);
+    state.dispatch(Action::Route(crate::ui::Route::Next), false);
     assert_eq!(state.pages.active, Tab::Processes);
 }
 
@@ -711,4 +714,41 @@ fn help_is_modal_and_runs_only_the_selected_action() {
     assert!(state.pending.is_some());
     assert!(state.pages.help.is_none());
     assert_eq!(lookup(&state, Char('?')), None);
+}
+
+#[test]
+fn history_keys_are_isolated_from_editors_help_and_confirmation() {
+    use crate::ui::Route;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let key = |state: &State, code| {
+        crate::app::keymap::map(
+            KeyEvent::new(code, KeyModifiers::ALT),
+            state.pending.is_some(),
+            &state.pages,
+        )
+    };
+    let mut state = State::default();
+    state.pages.switch_to(Tab::Network);
+    let back = key(&state, KeyCode::Left).unwrap();
+    assert_eq!(back, Action::Route(Route::Back));
+    state.dispatch(back, false);
+    draw(&mut state, frame(1), 80);
+    assert_eq!(state.pages.active, Tab::Processes);
+    assert_eq!(
+        key(&state, KeyCode::Right),
+        Some(Action::Route(Route::Forward))
+    );
+    for code in [KeyCode::Char('f'), KeyCode::Char('?')] {
+        state.dispatch(lookup(&state, code).unwrap(), false);
+        draw(&mut state, frame(1), 80);
+        assert_eq!(key(&state, KeyCode::Right), None);
+        state.dispatch(lookup(&state, KeyCode::Esc).unwrap(), false);
+    }
+    state.dispatch(kill(&state), false);
+    draw(&mut state, frame(1), 16);
+    assert!(state.pending.is_some());
+    assert_eq!(key(&state, KeyCode::Right), None);
+    state.dispatch(Action::Cancel, false);
+    state.dispatch(key(&state, KeyCode::Right).unwrap(), false);
+    assert_eq!(state.pages.active, Tab::Network);
 }

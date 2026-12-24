@@ -70,6 +70,8 @@ registry! {
     RecordProcess => "processes.record", ROWS | INSPECT;
     NextTab => "global.next_tab", GLOBAL;
     PrevTab => "global.prev_tab", GLOBAL;
+    HistoryBack => "global.history_back", ALL & !SETTINGS;
+    HistoryForward => "global.history_forward", ALL & !SETTINGS;
     Up => "list.up", ALL & !HEADER => Down, repeat;
     Down => "list.down", ALL, repeat;
     PageUp => "list.page_up", ALL & !(HEADER | SETTINGS) => PageDown, repeat;

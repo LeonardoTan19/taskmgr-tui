@@ -110,7 +110,10 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
         ));
         assert!(!path.exists());
     }
-    let combo = KeyEvent::new(Left, KeyModifiers::ALT);
+    let back = KeyEvent::new(Left, KeyModifiers::ALT);
+    assert!(matches!(page.handle(back), ResultState::Stay));
+    assert!(page.error.as_deref().unwrap().contains("全局 › 后退"));
+    let combo = KeyEvent::new(Up, KeyModifiers::ALT);
     assert!(matches!(page.handle(combo), ResultState::Saved));
     assert!(page.draft.is_none() && page.error.is_none());
     let saved = std::fs::read_to_string(&path)
@@ -118,7 +121,7 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
         .parse::<toml::Table>()
         .unwrap();
     let keys = &saved["keybindings"]["global"]["refresh"];
-    assert_eq!(keys[0].as_str(), Some("Alt+Left"));
+    assert_eq!(keys[0].as_str(), Some("Alt+Up"));
     assert_eq!(keys[1].as_str(), Some("F5"));
     std::fs::remove_file(path).unwrap();
 }

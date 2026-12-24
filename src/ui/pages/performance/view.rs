@@ -50,12 +50,15 @@ impl PerformancePage {
         let [title, body, status, keys] =
             layout::regions(area, ctx.message.is_some() || metric.status.is_some());
         tabs::draw(frame, title, Tab::Performance, ctx, String::new());
-        let side_by_side = body.width >= 68;
-        let [list, detail] = if side_by_side {
-            Layout::horizontal([Length(24), Fill(1)]).areas(body)
-        } else {
-            Layout::vertical([Length((body.height / 3).clamp(1, 5)), Fill(1)]).areas(body)
-        };
+        let columns = layout::sidebar(body);
+        let [list, detail] = columns.unwrap_or_else(|| {
+            // Leave room for the summary and at least four chart rows when possible.
+            let rows = body
+                .height
+                .saturating_sub(metric.detail.lines().count() as u16 + 4);
+            let height = (body.height / 3).min(rows).clamp(1, 5);
+            Layout::vertical([Length(height), Fill(1)]).areas(body)
+        });
         let height = usize::from(list.height);
         self.offset = crate::ui::widgets::selection::offset(
             self.offset,
@@ -71,7 +74,7 @@ impl PerformancePage {
             .highlight_style(theme::palette().selected_row())
             .highlight_symbol(theme::SELECTION_MARKER);
         let mut menu_area = list;
-        if side_by_side {
+        if columns.is_some() {
             menu = menu.block(Block::new().borders(ratatui::widgets::Borders::RIGHT));
         } else if self.rows.len() > height {
             menu_area.width -= 1;

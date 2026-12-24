@@ -90,6 +90,14 @@ impl Shortcuts {
                 B::PrevTab,
                 tr("settings.fields.keybindings.global.prev_tab"),
             ),
+            (
+                B::HistoryBack,
+                tr("settings.fields.keybindings.global.history_back"),
+            ),
+            (
+                B::HistoryForward,
+                tr("settings.fields.keybindings.global.history_forward"),
+            ),
             (B::Settings, tr("settings.title")),
             (B::Refresh, tr("actions.refresh")),
             (B::Reload, tr("actions.reload")),
@@ -238,9 +246,12 @@ impl Shortcuts {
 
     pub fn editor(&mut self, frame: &mut Frame<'_>, status: Rect, keys: Rect, input: &str) {
         frame.render_widget(
-            Paragraph::new(msg!("filter.edit", input = input))
-                .bg(palette().panel)
-                .fg(palette().accent),
+            Paragraph::new(super::editor::tail(
+                msg!("filter.edit", input = input),
+                status.width.into(),
+            ))
+            .bg(palette().panel)
+            .fg(palette().accent),
             status,
         );
         self.render(

@@ -1,5 +1,5 @@
 //! Resolve controls in display order. Hover and left-click share the same target.
-use super::{PageAction, Pages, Tab};
+use super::{InputLayer, Pages, Route, Tab, page::PageAction};
 use crate::ui::{Control, widgets::tabs};
 use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
 use ratatui::layout::Rect;
@@ -12,32 +12,39 @@ enum Target {
 
 impl Pages {
     fn target(&self, x: u16, y: u16) -> Option<(Rect, Target)> {
-        if let Some(settings) = &self.settings {
+        let layer = self.input_layer(self.confirming);
+        if let InputLayer::Settings(_) = layer {
+            let settings = self.settings.as_ref()?;
             if let Some((area, button)) = settings.shortcuts.button(x, y) {
                 return Some((area, Target::Control(button)));
             }
             return settings.body_at(x, y).map(|area| (area, Target::Body));
         }
         let input = self.current().input();
-        if self.entered != Some(self.active) || (self.screen.is_empty() && !input.confirming) {
+        if self.entered != Some(self.active) {
             return None;
         }
-        if let Some(help) = &self.help {
-            return help
+        if layer == InputLayer::Page && y == self.screen.y && x < self.tabs_width {
+            return tabs::tab_at(self.tabs_width, self.readonly, self.active, x)
+                .map(|(tab, area)| (area, Target::Tab(tab)));
+        }
+        if self.screen.is_empty() && !input.confirming {
+            return None;
+        }
+        if let InputLayer::Help(_) = layer {
+            return self
+                .help
+                .as_ref()?
                 .target(x, y)
                 .map(|(area, button)| (area, Target::Control(button)));
         }
-        let modal = input.editing || input.confirming;
+        let modal = matches!(layer, InputLayer::Filter | InputLayer::Confirmation);
         if let Some((area, button)) = input.shortcuts.button(x, y) {
             return (modal != matches!(button, Control::Key(_)))
                 .then_some((area, Target::Control(button)));
         }
         if modal {
             return None;
-        }
-        if y == self.screen.y {
-            return tabs::tab_at(self.tabs_width, self.readonly, self.active, x)
-                .map(|(tab, area)| (area, Target::Tab(tab)));
         }
         input.body(x, y).map(|area| (area, Target::Body))
     }
@@ -101,28 +108,39 @@ impl Pages {
         if event.kind == Down(Left) {
             match self.target(event.column, event.row) {
                 Some((_, Target::Tab(tab))) => {
-                    let changed = self.active != tab;
-                    self.switch_to(tab);
-                    self.clear_hover();
-                    return changed;
+                    return self.switch_to(tab);
                 }
                 Some((_, Target::Body)) => {}
                 _ => return false,
             }
         }
-        let changed = if let Some(page) = &mut self.settings {
-            page.mouse(event)
-        } else if let Some(help) = &mut self.help {
-            match event.kind {
-                ScrollUp => help.navigate(PageAction::Up),
-                ScrollDown => help.navigate(PageAction::Down),
-                _ => return false,
+        let changed = match self.input_layer(self.confirming) {
+            InputLayer::Settings(_) => self.settings.as_mut().is_some_and(|page| page.mouse(event)),
+            InputLayer::Help(_) => {
+                let action = match event.kind {
+                    ScrollUp => PageAction::Up,
+                    ScrollDown => PageAction::Down,
+                    _ => return false,
+                };
+                if let Some(help) = &mut self.help {
+                    help.navigate(action);
+                }
+                true
             }
-            true
-        } else if self.screen.is_empty() || self.editing() || self.entered != Some(self.active) {
-            false
-        } else {
-            self.current_mut().mouse(event)
+            InputLayer::Filter | InputLayer::Confirmation => false,
+            InputLayer::Page if self.entered != Some(self.active) => false,
+            InputLayer::Page
+                if event.row == self.screen.y
+                    && event.column < self.tabs_width
+                    && matches!(event.kind, ScrollUp | ScrollDown) =>
+            {
+                self.route(if event.kind == ScrollUp {
+                    Route::Previous
+                } else {
+                    Route::Next
+                })
+            }
+            InputLayer::Page => !self.screen.is_empty() && self.current_mut().mouse(event),
         };
         if changed && matches!(event.kind, Down(Left) | Drag(Left)) {
             self.clear_hover();

@@ -1,9 +1,11 @@
 pub(super) mod data_table;
+pub(super) mod editor;
 pub(super) mod entry_list;
 pub(super) mod filter;
 pub(super) mod input;
 pub(super) mod metric_card;
 pub(super) mod modal;
+pub(super) mod panel;
 pub(super) mod scroll;
 pub(super) mod selection;
 pub(super) mod shortcuts;

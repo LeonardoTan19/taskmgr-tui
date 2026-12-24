@@ -297,6 +297,8 @@ system = "系统采样间隔"
 
 [settings.fields.keybindings.global]
 help = "帮助"
+history_back = "后退"
+history_forward = "前进"
 language = "切换语言"
 next_tab = "下一页"
 prev_tab = "上一页"

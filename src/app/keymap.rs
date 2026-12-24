@@ -2,7 +2,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::{
     config::keys::{self, Binding, Chord},
-    ui::{FilterAction, PageAction, Pages, PerformanceAction, ProcessAction, Tab},
+    ui::{
+        FilterAction, InputLayer, PageAction, Pages, PerformanceAction, ProcessAction, Route, Tab,
+    },
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -18,8 +20,7 @@ pub enum Action {
     Click(PageAction),
     Reload,
     Refresh,
-    SwitchTab,
-    PreviousTab,
+    Route(Route),
     Navigate(PageAction),
     Confirm,
     Cancel,
@@ -33,61 +34,64 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
     if chord.emergency() {
         return Some(Action::Quit);
     }
-    if let Some(page) = &pages.settings {
-        let binding = page.focus().and_then(|focus| keys::resolve(chord, focus));
-        return Some(Action::SettingsKey(key, binding));
-    }
-    if pages.editing() {
-        if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
-            return None;
-        }
-        let edit = match key.code {
-            KeyCode::Char(c) if !c.is_control() => FilterAction::Input(c),
-            KeyCode::Backspace => FilterAction::Erase,
-            KeyCode::Enter => FilterAction::Apply,
-            KeyCode::Esc => FilterAction::Cancel,
-            _ => return None,
-        };
-        return Some(Action::Navigate(PageAction::Filter(edit)));
-    }
     let press = key.kind == KeyEventKind::Press;
-    let binding = keys::resolve(chord, pages.focus());
-    if confirming {
-        if !press {
-            return None;
+    let binding = || keys::resolve(chord, pages.focus());
+    match pages.input_layer(confirming) {
+        InputLayer::Settings(focus) => {
+            let binding = focus.and_then(|focus| keys::resolve(chord, focus));
+            return Some(Action::SettingsKey(key, binding));
         }
-        if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
-            match key.code {
-                KeyCode::Char('y' | 'Y') => return Some(Action::Confirm),
-                KeyCode::Char('n' | 'N') | KeyCode::Esc => return Some(Action::Cancel),
-                _ => {}
+        InputLayer::Filter => {
+            if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
+                return None;
             }
+            let edit = match key.code {
+                KeyCode::Char(c) if !c.is_control() => FilterAction::Input(c),
+                KeyCode::Backspace => FilterAction::Erase,
+                KeyCode::Enter => FilterAction::Apply,
+                KeyCode::Esc => FilterAction::Cancel,
+                _ => return None,
+            };
+            return Some(Action::Navigate(PageAction::Filter(edit)));
         }
-        return (binding == Some(Binding::Reload)).then_some(Action::Reload);
-    }
-    if let Some(help) = &pages.help {
-        if !press
-            && !matches!(
-                key.code,
-                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
-            )
-        {
-            return None;
+        InputLayer::Confirmation => {
+            if !press {
+                return None;
+            }
+            if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
+                match key.code {
+                    KeyCode::Char('y' | 'Y') => return Some(Action::Confirm),
+                    KeyCode::Char('n' | 'N') | KeyCode::Esc => return Some(Action::Cancel),
+                    _ => {}
+                }
+            }
+            return (binding() == Some(Binding::Reload)).then_some(Action::Reload);
         }
-        return Some(match key.code {
-            KeyCode::Esc => Action::Help,
-            KeyCode::Enter => return click(help.selected()?, false, pages),
-            KeyCode::Up => Action::HelpMove(PageAction::Up),
-            KeyCode::Down => Action::HelpMove(PageAction::Down),
-            KeyCode::PageUp => Action::HelpMove(PageAction::PageUp),
-            KeyCode::PageDown => Action::HelpMove(PageAction::PageDown),
-            KeyCode::Home => Action::HelpMove(PageAction::Home),
-            KeyCode::End => Action::HelpMove(PageAction::End),
-            _ if binding == Some(Binding::Help) => Action::Help,
-            _ => return None,
-        });
+        InputLayer::Help(selected) => {
+            if !press
+                && !matches!(
+                    key.code,
+                    KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                )
+            {
+                return None;
+            }
+            return Some(match key.code {
+                KeyCode::Esc => Action::Help,
+                KeyCode::Enter => return click(selected?, false, pages),
+                KeyCode::Up => Action::HelpMove(PageAction::Up),
+                KeyCode::Down => Action::HelpMove(PageAction::Down),
+                KeyCode::PageUp => Action::HelpMove(PageAction::PageUp),
+                KeyCode::PageDown => Action::HelpMove(PageAction::PageDown),
+                KeyCode::Home => Action::HelpMove(PageAction::Home),
+                KeyCode::End => Action::HelpMove(PageAction::End),
+                _ if binding() == Some(Binding::Help) => Action::Help,
+                _ => return None,
+            });
+        }
+        InputLayer::Page => {}
     }
-    let binding = binding?;
+    let binding = binding()?;
     if !press && !binding.repeatable() {
         return None;
     }
@@ -96,22 +100,23 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
 
 pub fn click(control: crate::ui::Control, confirming: bool, pages: &Pages) -> Option<Action> {
     use crate::ui::Control::*;
-    if confirming {
-        return match control {
-            Accept if pages.confirm_visible() => Some(Action::Confirm),
-            Cancel => Some(Action::Cancel),
-            _ => None,
-        };
-    }
-    if pages.settings.is_some() {
-        return Some(Action::SettingsClick(control));
-    }
-    if pages.editing() {
-        return Some(Action::Navigate(PageAction::Filter(match control {
-            Accept => FilterAction::Apply,
-            Cancel => FilterAction::Cancel,
-            Key(_) => return None,
-        })));
+    match pages.input_layer(confirming) {
+        InputLayer::Confirmation => {
+            return match control {
+                Accept if pages.confirm_visible() => Some(Action::Confirm),
+                Cancel => Some(Action::Cancel),
+                _ => None,
+            };
+        }
+        InputLayer::Settings(_) => return Some(Action::SettingsClick(control)),
+        InputLayer::Filter => {
+            return Some(Action::Navigate(PageAction::Filter(match control {
+                Accept => FilterAction::Apply,
+                Cancel => FilterAction::Cancel,
+                Key(_) => return None,
+            })));
+        }
+        InputLayer::Help(_) | InputLayer::Page => {}
     }
     let Key(binding) = control else { return None };
     match action_for(binding, pages)? {
@@ -133,8 +138,10 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Reload => Action::Reload,
         Language => Action::Language,
         Settings => Action::Settings,
-        NextTab => Action::SwitchTab,
-        PrevTab => Action::PreviousTab,
+        NextTab => Action::Route(Route::Next),
+        PrevTab => Action::Route(Route::Previous),
+        HistoryBack => Action::Route(Route::Back),
+        HistoryForward => Action::Route(Route::Forward),
         Up => Action::Navigate(PageAction::Up),
         Down => Action::Navigate(PageAction::Down),
         PageUp => Action::Navigate(PageAction::PageUp),
@@ -228,7 +235,7 @@ mod tests {
         assert_eq!(map(key('j'), true), None);
         let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
         assert_eq!(map(tab, true), None);
-        assert_eq!(map(tab, false), Some(Action::SwitchTab));
+        assert_eq!(map(tab, false), Some(Action::Route(Route::Next)));
         assert_eq!(map(key('y'), false), None);
         assert_eq!(map(key('y'), true), Some(Action::Confirm));
         assert_eq!(map(key('n'), true), Some(Action::Cancel));

@@ -269,15 +269,26 @@ impl ProcessPage {
             self.apply_table(event);
             return;
         }
-        let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
-            return;
-        };
+        // The editor must still accept text and Esc between process snapshots.
+        let rows = self.rows.as_ref().and_then(Weak::upgrade);
         if let PageAction::Filter(edit) = action {
             if self.view.filter.update(edit) {
-                self.rebuild(&rows, true);
+                if let Some(rows) = rows {
+                    self.rebuild(&rows, true);
+                } else {
+                    self.selection = None;
+                    self.detail = false;
+                }
             }
             return;
         }
+        let Some(rows) = rows else {
+            if action == PageAction::Processes(ProcessAction::Clear) {
+                self.view.filter.update(crate::ui::FilterAction::Clear);
+                self.detail = false;
+            }
+            return;
+        };
         if let PageAction::Processes(action) = action {
             use ProcessAction::*;
             match action {

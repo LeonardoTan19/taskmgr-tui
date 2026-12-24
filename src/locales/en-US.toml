@@ -297,6 +297,8 @@ system = "System interval"
 
 [settings.fields.keybindings.global]
 help = "Help"
+history_back = "Go back"
+history_forward = "Go forward"
 language = "Switch language"
 next_tab = "Next tab"
 prev_tab = "Previous tab"
