@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.3...v0.3.4) - 2026-12-24
+
+### Added
+
+- *(ui)* 精简监控界面提示，新增可操作的快捷键帮助浮窗
+- *(startup)* 支持多来源启动项管理与 systemd 用户单元启停
+- *(processes)* 新增完整进程详情、可点击的分栏及实例级 TCP 流量历史
+
 ## [0.3.3](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.2...v0.3.3) - 2026-12-23
 
 ### Added
