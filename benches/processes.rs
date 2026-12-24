@@ -3,8 +3,8 @@ use std::{cell::OnceCell, hint::black_box, sync::Arc, time::Instant};
 use criterion::{Criterion, criterion_group, criterion_main};
 use ratatui::{Terminal, backend::TestBackend};
 use taskmgr_tui::bench::{
-    DomainView, PageAction, PageCtx, Pages, ProcessKey, ProcessRow, ProcessSort, ProcessView,
-    SampleState, Snapshot,
+    DomainView, PageAction, PageCtx, Pages, ProcessKey, ProcessMode, ProcessRow, ProcessSort,
+    ProcessView, SampleState, Snapshot,
 };
 
 fn processes(c: &mut Criterion) {
@@ -16,7 +16,7 @@ fn processes(c: &mut Criterion) {
                 start_time: 42,
             },
             instance: Some(1),
-            parent: None,
+            parent: (pid > 1).then_some(pid / 2),
             can_terminate: true,
             exited: false,
             name: format!("Worker-{pid}"),
@@ -27,17 +27,38 @@ fn processes(c: &mut Criterion) {
         })
         .collect::<Vec<_>>();
 
-    let tree = OnceCell::new();
+    for (name, query) in [("sort", ""), ("filter_sort", "worker-1")] {
+        let mut view = ProcessView {
+            sort: ProcessSort::Memory,
+            ..Default::default()
+        };
+        view.filter.set(query.into());
+        let tree = OnceCell::new();
+        c.bench_function(&format!("processes/list/{name}/10000"), |b| {
+            b.iter(|| black_box(view.flatten(black_box(&rows), &tree)))
+        });
+    }
+
     let mut view = ProcessView {
+        mode: ProcessMode::Tree,
         sort: ProcessSort::Memory,
         ..Default::default()
     };
     for (name, query) in [("sort", ""), ("filter_sort", "worker-1")] {
         view.filter.set(query.into());
-        c.bench_function(&format!("processes/{name}/10000"), |b| {
-            b.iter(|| view.flatten(black_box(&rows), &tree))
+        let tree = OnceCell::new();
+        let _ = view.flatten(&rows, &tree);
+        c.bench_function(&format!("processes/tree/{name}/10000"), |b| {
+            b.iter(|| black_box(view.flatten(black_box(&rows), &tree)))
         });
     }
+    view.filter.set("worker-1".into());
+    c.bench_function("processes/tree_rebuild/filter_sort/10000", |b| {
+        b.iter(|| {
+            let tree = OnceCell::new();
+            black_box(view.flatten(black_box(&rows), &tree))
+        })
+    });
 
     let snapshot = Snapshot {
         processes: DomainView {

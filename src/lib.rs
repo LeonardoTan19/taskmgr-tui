@@ -35,6 +35,7 @@ use color_eyre::eyre::{Result, eyre};
 #[cfg(feature = "bench")]
 pub mod bench {
     pub use crate::collect::{DomainView, SampleState, Snapshot, Store, history::Project};
+    pub use crate::config::ProcessMode;
     pub use crate::core::{Domain, ProcessKey, ProcessRow, SystemInfo};
     pub use crate::ui::{
         PageAction, PageCtx, Pages, PerformanceAction, ProcessSort, ProcessView, chart_points,

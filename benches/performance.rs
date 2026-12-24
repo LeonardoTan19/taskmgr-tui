@@ -9,39 +9,47 @@ use taskmgr_tui::bench::{Domain, PageAction, PageCtx, Pages, PerformanceAction};
 use taskmgr_tui::bench::{Project, Snapshot, SystemInfo, chart_points};
 
 fn performance(c: &mut Criterion) {
-    let mut snapshot = Snapshot::default();
     let sample = SystemInfo {
         cpu_percent: Some(50.),
         cores: vec![Some(25.); 256],
         ..Default::default()
     };
+    // Compress 1000 samples into 5 seconds so wall-clock runs do not age the
+    // oldest points out of the 60 second window while a benchmark is running.
+    let snapshot = |now: Instant| {
+        let mut snapshot = Snapshot::default();
+        for i in (0..1000).rev() {
+            snapshot.system.history.push_back((
+                now - Duration::from_millis(i * 5),
+                Arc::new(sample.project(&mut Arc::default())),
+            ));
+        }
+        snapshot
+    };
     let now = Instant::now();
-    for i in (0..1000).rev() {
-        snapshot.system.history.push_back((
-            now - Duration::from_millis(i * 50),
-            Arc::new(sample.project(&mut Arc::default())),
-        ));
-    }
+    let history = snapshot(now);
     c.bench_function("performance/cpu_points/1000", |b| {
         b.iter(|| {
-            chart_points(
-                black_box(&snapshot.system),
-                now,
+            black_box(chart_points(
+                black_box(&history.system),
+                black_box(now),
                 Duration::from_secs(60),
                 |p| p.cpu_percent.get(),
-            )
+            ))
         })
     });
-    snapshot.system.data = Some(Arc::new(sample));
-    let ctx = PageCtx {
-        snapshot: &snapshot,
-        readonly: true,
-        message: None,
-        confirm: None,
-        recording: None,
-        termination: "",
-    };
+
     for (width, height) in [(80, 24), (160, 50)] {
+        let mut snapshot = snapshot(Instant::now());
+        snapshot.system.data = Some(Arc::new(sample.clone()));
+        let ctx = PageCtx {
+            snapshot: &snapshot,
+            readonly: true,
+            message: None,
+            confirm: None,
+            recording: None,
+            termination: "",
+        };
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut pages = Pages::default();
         pages.active = Domain::Performance;
@@ -57,6 +65,17 @@ fn performance(c: &mut Criterion) {
                 }
             })
         });
+        // Same frame with only the timeline advancing: reuse the cached metric
+        // and history projection instead of recomputing for the selected core.
+        c.bench_function(
+            &format!("performance/cores_256/reuse/{width}x{height}"),
+            |b| {
+                b.iter(|| {
+                    black_box(pages.prepare_chart_tick(Instant::now() + Duration::from_secs(1)));
+                    terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+                })
+            },
+        );
     }
 }
 

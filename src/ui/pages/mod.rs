@@ -96,7 +96,7 @@ impl Pages {
     }
 
     /// Called only when neither the snapshot, input nor the status has changed.
-    pub(crate) fn prepare_chart_tick(&mut self, now: std::time::Instant) -> bool {
+    pub fn prepare_chart_tick(&mut self, now: std::time::Instant) -> bool {
         self.performance.reuse_metric = self.active == Tab::Performance
             && self.settings.is_none()
             && self

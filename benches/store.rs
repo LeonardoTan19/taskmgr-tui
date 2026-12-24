@@ -29,6 +29,16 @@ fn history(c: &mut Criterion) {
         );
     });
     assert_eq!(frame.system.history.len(), 1000);
+    assert!(!store.update_frame(&mut frame, Domain::Performance, window));
+    c.bench_function("store/update_frame/idle/1000", |b| {
+        b.iter(|| {
+            std::hint::black_box(store.update_frame(
+                std::hint::black_box(&mut frame),
+                Domain::Performance,
+                window,
+            ))
+        })
+    });
 }
 
 criterion_group!(benches, history);
