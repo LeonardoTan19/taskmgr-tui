@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.4...v0.3.5) - 2026-12-24
+
+### Added
+
+- *(ui)* 统一页面路由和输入分层，支持历史导航与自适应布局
+- *(ui)* 统一表头与鼠标交互，支持五张数据表排序和悬停高亮
+
+### Other
+
+- *(ui)* 精简页面路由与输入处理，复用测试工具并合并重复用例
+- *(ui)* 拆分进程详情与性能图表，统一主题样式和确认弹窗
+
 ## [0.3.4](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.3...v0.3.4) - 2026-12-24
 
 ### Added
