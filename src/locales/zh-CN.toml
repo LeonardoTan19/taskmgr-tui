@@ -366,6 +366,7 @@ prev_option = "上一选项"
 reset = "恢复默认按键"
 
 [settings.fields.keybindings.startup]
+detail = "查看启动项详情"
 toggle = "启用或禁用"
 
 [settings.fields.logging]
@@ -434,11 +435,44 @@ disable = "禁用启动项"
 enable = "启用启动项"
 
 [startup.columns]
+scope = "作用域"
 source = "来源"
 
+[startup.detail]
+command = "命令"
+context = "详细信息"
+path = "路径"
+readonly = "只读"
+
+[startup.reason]
+exec = "缺少启动命令或 D-Bus 激活配置"
+generated = "由系统动态创建，无法直接修改持久启用状态"
+incomplete = "高优先级目录读取失败，无法确认生效项"
+masked = "单元已屏蔽，需要先解除屏蔽"
+once = "一次性登录启动项"
+protected = "受保护的文件或无法识别的启动审批状态"
+reload = "无法核验单元文件或配置已变化，请重新加载用户管理器后刷新"
+runtime = "仅在本次运行期间生效，不支持持久切换"
+static = "静态单元由依赖或事件触发，无法直接切换启用状态"
+systemd = "此单元文件状态不支持直接切换"
+task = "禁用整个任务可能影响其他触发器"
+view = "另一注册表视图的启停尚未验证"
+
 [startup.state]
+alias = "别名"
+bad = "配置错误"
 disabled = "已禁用"
 enabled = "已启用"
+enabled_runtime = "临时启用"
+generated = "自动生成"
+indirect = "间接启用"
+linked = "已链接"
+linked_runtime = "临时链接"
+masked = "已屏蔽"
+masked_runtime = "临时屏蔽"
+missing = "来源缺失"
+static = "静态"
+transient = "瞬态"
 unknown = "未知"
 
 [table]

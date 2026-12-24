@@ -141,6 +141,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Left => Action::Navigate(Performance(PerformanceAction::Left)),
         Right => Action::Navigate(Performance(PerformanceAction::Right)),
         Toggle => Action::Navigate(Performance(PerformanceAction::Toggle)),
+        StartupDetail => Action::Navigate(PageAction::StartupDetail),
         Service | Startup => Action::Navigate(PageAction::Toggle),
         PrevCategory | NextCategory | EditSetting | BackSetting | PrevOption | NextOption
         | AddShortcut | ResetShortcut => return None,

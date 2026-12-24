@@ -9,7 +9,8 @@
 | 页面 | 可用字段 | 示例 |
 |---|---|---|
 | 进程 | `name`、`user`、`pid`、`ppid`、`cpu`、`memory` | `name:worker`、`ppid=42`、`cpu>=10%`、`memory>512MiB` |
-| 服务、启动项、用户 | `name`、`status`、`detail` | `status=运行中`、`detail:system` |
+| [启动项](KEYBINDINGS.md#启动项页) | `name`、`status`、`detail`（路径）、`source`、`scope` | `source=systemd`、`scope=machine`、`status=disabled`、`status=static`、`status=generated` |
+| 服务、用户 | `name`、`status`、`detail` | `status=运行中`、`detail:system` |
 | 网络 | `protocol`、`local`、`remote`、`ip`、`port`、`state`、`pid`、`name` | `port:443`、`state=LISTEN`、`remote:192.168.` |
 
 - 文本用 `:` 匹配子串，用 `=` 匹配完整字段。状态可用稳定的英文名称查询，例如 `status=running`。TUI 还匹配当前语言的译文，服务状态也匹配系统原文。

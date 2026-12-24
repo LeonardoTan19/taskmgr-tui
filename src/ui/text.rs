@@ -39,11 +39,24 @@ impl EntryStatus {
     pub fn label(&self) -> &str {
         match self {
             Self::Native(s) => s,
-            Self::Startup(enabled) => tr(match enabled {
-                Some(true) => "startup.state.enabled",
-                Some(false) => "startup.state.disabled",
-                None => "startup.state.unknown",
-            }),
+            Self::Missing(_) => tr("startup.state.missing"),
+            Self::Startup(info) => match info.state.as_str() {
+                "enabled" => tr("startup.state.enabled"),
+                "disabled" => tr("startup.state.disabled"),
+                "unknown" => tr("startup.state.unknown"),
+                "static" => tr("startup.state.static"),
+                "generated" => tr("startup.state.generated"),
+                "masked" => tr("startup.state.masked"),
+                "masked-runtime" => tr("startup.state.masked_runtime"),
+                "enabled-runtime" => tr("startup.state.enabled_runtime"),
+                "linked" => tr("startup.state.linked"),
+                "linked-runtime" => tr("startup.state.linked_runtime"),
+                "indirect" => tr("startup.state.indirect"),
+                "transient" => tr("startup.state.transient"),
+                "alias" => tr("startup.state.alias"),
+                "bad" => tr("startup.state.bad"),
+                other => other,
+            },
             Self::Session(state) => tr(match state {
                 SessionState::Active => "sessions.state.active",
                 SessionState::Disconnected => "sessions.state.disconnected",

@@ -64,7 +64,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
                 Left | Right | Toggle => focus == Focus::Performance,
                 Service => focus == Focus::Services,
-                Startup => focus == Focus::Startup,
+                StartupDetail | Startup => focus == Focus::Startup,
             };
             for alias in aliases {
                 let key = alias.as_str().unwrap();

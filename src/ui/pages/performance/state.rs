@@ -313,6 +313,7 @@ impl PerformancePage {
             PageAction::Related
             | PageAction::Filter(_)
             | PageAction::Toggle
+            | PageAction::StartupDetail
             | PageAction::Processes(_) => return,
         };
     }

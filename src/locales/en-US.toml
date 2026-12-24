@@ -366,6 +366,7 @@ prev_option = "Previous option"
 reset = "Reset shortcuts"
 
 [settings.fields.keybindings.startup]
+detail = "Startup details"
 toggle = "Toggle startup item"
 
 [settings.fields.logging]
@@ -434,11 +435,44 @@ disable = "Disable"
 enable = "Enable"
 
 [startup.columns]
+scope = "Scope"
 source = "Source"
 
+[startup.detail]
+command = "Command"
+context = "Details"
+path = "Path"
+readonly = "Read only"
+
+[startup.reason]
+exec = "No command or D-Bus activation"
+generated = "Dynamically created units cannot be persistently enabled or disabled"
+incomplete = "A higher priority directory could not be read"
+masked = "Unmask the unit before changing its enablement"
+once = "One-time logon entry"
+protected = "Protected file or unrecognized approval state"
+reload = "Unit file unavailable or changed. Reload the user manager and refresh."
+runtime = "Runtime-only configuration cannot be toggled persistently here"
+static = "Static units have no direct enable or disable operation"
+systemd = "This unit file state cannot be toggled directly"
+task = "Disabling a task may affect other triggers"
+view = "Changes in the alternate registry view are unverified"
+
 [startup.state]
+alias = "Alias"
+bad = "Invalid"
 disabled = "Disabled"
 enabled = "Enabled"
+enabled_runtime = "Temp. on"
+generated = "Generated"
+indirect = "Indirect"
+linked = "Linked"
+linked_runtime = "Temp. link"
+masked = "Masked"
+masked_runtime = "Temp. masked"
+missing = "Missing"
+static = "Static"
+transient = "Transient"
 unknown = "Unknown"
 
 [table]

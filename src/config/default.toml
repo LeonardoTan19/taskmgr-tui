@@ -85,6 +85,7 @@ toggle = "Space"
 
 [keybindings.startup]
 toggle = "Space"
+detail = "i"
 
 [keybindings.settings]
 prev_category = "Left"

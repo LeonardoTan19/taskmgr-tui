@@ -10,6 +10,7 @@ pub enum PageAction {
     Filter(FilterAction),
     Toggle,
     Related,
+    StartupDetail,
     Up,
     Down,
     PageUp,

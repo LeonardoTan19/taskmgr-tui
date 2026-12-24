@@ -34,47 +34,116 @@ fn desktop(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn list(dirs: &[PathBuf]) -> Entries {
-    let mut rows = BTreeMap::new();
-    for dir in dirs {
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut complete = true;
+    for (index, dir) in dirs.iter().enumerate() {
         let files = match fs::read_dir(dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            other => other.map_err(io_error)?,
+            Err(e) => {
+                rows.push(Entry::missing(
+                    format!("XDG {}", dir.display()),
+                    io_error(e),
+                ));
+                complete = false;
+                continue;
+            }
+            Ok(files) => files,
         };
         for file in files {
-            let file = file.map_err(io_error)?;
+            let file = match file {
+                Ok(file) => file,
+                Err(e) => {
+                    rows.push(Entry::missing(
+                        format!("XDG {}", dir.display()),
+                        io_error(e),
+                    ));
+                    complete = false;
+                    continue;
+                }
+            };
             let path = file.path();
             let Ok(id) = file.file_name().into_string() else {
                 continue;
             };
-            if !id.ends_with(".desktop") || rows.contains_key(&id) || !path.is_file() {
+            if !id.ends_with(".desktop") || !seen.insert(id.clone()) {
                 continue;
             }
-            let text = fs::read_to_string(&path).map_err(io_error)?;
+            if let Ok(meta) = fs::metadata(&path)
+                && !meta.is_file()
+            {
+                rows.push(Entry::missing(
+                    format!("XDG {}", path.display()),
+                    SourceError::Io,
+                ));
+                continue;
+            }
+            let (meta, text) = match fs::symlink_metadata(&path)
+                .and_then(|m| Ok((m, fs::read_to_string(&path)?)))
+            {
+                Ok(pair) => pair,
+                Err(e) => {
+                    rows.push(Entry::missing(
+                        format!("XDG {}", path.display()),
+                        io_error(e),
+                    ));
+                    continue;
+                }
+            };
             let fields: BTreeMap<_, _> = desktop(&text).filter_map(property).collect();
             let hidden = fields.get("Hidden") == Some(&"true")
                 || fields.get("X-GNOME-Autostart-enabled") == Some(&"false");
-            let writable = (!file.file_type().map_err(io_error)?.is_symlink() || dir != &dirs[0])
-                && (fields.contains_key("Exec") || fields.get("DBusActivatable") == Some(&"true"));
-            rows.insert(
-                id.clone(),
-                Entry {
-                    name: fields.get("Name").copied().unwrap_or(&id).into(),
-                    status: crate::core::EntryStatus::Startup(Some(!hidden)),
-                    detail: path.display().to_string(),
-                    change: writable.then(|| Change::Startup {
-                        id,
-                        enable: hidden,
-                        revision: revision((&path, &text)),
-                    }),
-                },
-            );
+            let reason = if !complete {
+                Some("startup.reason.incomplete")
+            } else if index == 0 && (meta.is_symlink() || meta.permissions().readonly()) {
+                Some("startup.reason.protected")
+            } else if fields.get("Exec").is_none_or(|s| s.is_empty())
+                && fields.get("DBusActivatable") != Some(&"true")
+            {
+                Some("startup.reason.exec")
+            } else {
+                None
+            };
+            rows.push(Entry {
+                name: fields.get("Name").copied().unwrap_or(&id).into(),
+                status: crate::core::EntryStatus::Startup(Box::new(crate::core::StartupInfo {
+                    source: "xdg",
+                    scope: if index == 0 { "user" } else { "system" },
+                    state: crate::core::StartupInfo::state(complete.then_some(!hidden)),
+                    command: fields.get("Exec").copied().unwrap_or_default().into(),
+                    context: ["DBusActivatable", "OnlyShowIn", "NotShowIn", "TryExec"]
+                        .iter()
+                        .filter_map(|key| fields.get(key).map(|v| format!("{key}={v}")))
+                        .collect::<Vec<_>>()
+                        .join("  "),
+                    reason,
+                })),
+                detail: path.display().to_string(),
+                change: reason.is_none().then(|| Change::Startup {
+                    id,
+                    enable: hidden,
+                    revision: revision((&dirs[0], &path, &text)),
+                }),
+            });
         }
     }
-    Ok(rows.into_values().collect())
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(rows)
+}
+
+pub fn writable(id: &str, deadline: std::time::Instant) -> Entries {
+    if let Some(unit) = id.strip_prefix(super::user_units::PREFIX) {
+        return super::user_units::current(unit, deadline);
+    }
+    list(&dirs()?)
 }
 
 pub fn startup() -> Entries {
-    list(&dirs()?)
+    let mut rows = dirs()
+        .and_then(|paths| list(&paths))
+        .unwrap_or_else(|e| vec![Entry::missing("XDG".into(), e)]);
+    super::user_units::collect(&mut rows);
+    Ok(rows)
 }
 
 fn updated(text: &str, enable: bool) -> String {
@@ -130,17 +199,26 @@ fn replace(
     result.map_err(io_error)
 }
 fn toggle(dirs: &[PathBuf], id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
+    if !id.ends_with(".desktop") || id.contains('/') {
+        return Err(SourceError::Changed);
+    }
     let path = dirs
         .iter()
         .map(|dir| dir.join(id))
         .find(|p| p.is_file())
         .ok_or(SourceError::Changed)?;
     let text = fs::read_to_string(&path).map_err(io_error)?;
-    if revision((&path, &text)) != expected {
+    if revision((&dirs[0], &path, &text)) != expected {
         return Err(SourceError::Changed);
     }
     fs::create_dir_all(&dirs[0]).map_err(io_error)?;
     let target = dirs[0].join(id);
+    if path != target {
+        match fs::symlink_metadata(&target) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            _ => return Err(SourceError::Changed),
+        }
+    }
     let permissions = if path == target {
         let meta = fs::symlink_metadata(&path).map_err(io_error)?;
         if !meta.is_file() {
@@ -155,13 +233,50 @@ fn toggle(dirs: &[PathBuf], id: &str, enable: bool, expected: u64) -> Result<(),
     };
     replace(&target, &updated(&text, enable), permissions)
 }
-pub(in crate::sources) fn set(id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
+pub(in crate::sources) fn set(
+    id: &str,
+    enable: bool,
+    expected: u64,
+    deadline: std::time::Instant,
+) -> Result<(), SourceError> {
+    if let Some(unit) = id.strip_prefix(super::user_units::PREFIX) {
+        return super::user_units::set(unit, enable, deadline);
+    }
     toggle(&dirs()?, id, enable, expected)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn broken_override_does_not_expose_lower_priority_item_or_hide_neighbors() {
+        let base = env::temp_dir().join(format!(
+            "taskmgr-xdg-{}-{}",
+            std::process::id(),
+            revision(std::time::SystemTime::now())
+        ));
+        let dirs = [base.join("user"), base.join("system")];
+        for dir in &dirs {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let original = include_str!("../../../tests/fixtures/demo.desktop");
+        fs::write(dirs[0].join("bad.desktop"), [0xff]).unwrap();
+        fs::write(dirs[1].join("bad.desktop"), original).unwrap();
+        fs::write(dirs[1].join("good.desktop"), original).unwrap();
+        let rows = list(&dirs).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|row| matches!(row.status, crate::core::EntryStatus::Missing(_)))
+        );
+        let item = rows.iter().find_map(Entry::startup_info).unwrap();
+        assert_eq!(
+            (item.source, item.scope, item.command.as_str()),
+            ("xdg", "system", "demo")
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn user_override_preserves_system_and_other_groups() {
         let base = env::temp_dir().join(format!(
@@ -197,10 +312,7 @@ mod tests {
                     .ends_with("[Other]\nHidden=true\n")
             );
         }
-        assert_eq!(
-            list(&dirs).unwrap()[0].status,
-            crate::core::EntryStatus::Startup(Some(true))
-        );
+        assert_eq!(list(&dirs).unwrap()[0].status.code(), "enabled");
         fs::remove_dir_all(base).unwrap();
     }
 }

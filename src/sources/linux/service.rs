@@ -16,7 +16,7 @@ fn drain(pipe: &mut (impl Read + AsRawFd), data: &mut Vec<u8>) -> Result<(), Sou
         _ => Ok(()),
     }
 }
-fn systemctl(args: &[&str], deadline: Instant) -> Result<String, SourceError> {
+pub(super) fn systemctl(args: &[&str], deadline: Instant) -> Result<String, SourceError> {
     remaining_ms(deadline)?;
     let mut child = Command::new("systemctl")
         .env("LC_ALL", "C")

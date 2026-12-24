@@ -16,6 +16,10 @@ mod tests;
 #[path = "windows/storage.rs"]
 mod windows_storage;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "windows/startup/tasks.rs"]
+mod windows_tasks;
+
 pub use change::apply;
 pub(crate) use process::Inspector;
 
@@ -106,7 +110,16 @@ pub trait ServiceSource {
 
 pub trait StartupSource {
     fn startup(&self) -> Entries;
-    fn set_startup(&self, id: &str, enable: bool, revision: u64) -> Result<(), SourceError>;
+    fn writable_startup(&self, _id: &str, _deadline: Instant) -> Entries {
+        self.startup()
+    }
+    fn set_startup(
+        &self,
+        id: &str,
+        enable: bool,
+        revision: u64,
+        deadline: Instant,
+    ) -> Result<(), SourceError>;
 }
 
 pub trait SessionSource {
@@ -131,8 +144,17 @@ impl StartupSource for Native {
     fn startup(&self) -> Entries {
         startup::startup()
     }
-    fn set_startup(&self, id: &str, enable: bool, revision: u64) -> Result<(), SourceError> {
-        startup::set(id, enable, revision)
+    fn writable_startup(&self, id: &str, deadline: Instant) -> Entries {
+        startup::writable(id, deadline)
+    }
+    fn set_startup(
+        &self,
+        id: &str,
+        enable: bool,
+        revision: u64,
+        deadline: Instant,
+    ) -> Result<(), SourceError> {
+        startup::set(id, enable, revision, deadline)
     }
 }
 

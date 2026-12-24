@@ -15,22 +15,25 @@ pub fn apply(
             revision,
         } => {
             if !source
-                .startup()?
+                .writable_startup(id, deadline)?
                 .iter()
                 .any(|row| row.change.as_ref() == Some(change))
             {
                 return Err(SourceError::Changed);
             }
             remaining_ms(deadline)?;
-            source.set_startup(id, *enable, *revision)?;
-            let verified = source.startup()?.into_iter().any(|row| match row.change {
-                Some(Change::Startup {
-                    id: key,
-                    enable: next,
-                    ..
-                }) => key == *id && next != *enable,
-                _ => false,
-            });
+            source.set_startup(id, *enable, *revision, deadline)?;
+            let verified = source
+                .writable_startup(id, deadline)?
+                .into_iter()
+                .any(|row| match row.change {
+                    Some(Change::Startup {
+                        id: key,
+                        enable: next,
+                        ..
+                    }) => key == *id && next != *enable,
+                    _ => false,
+                });
             if verified {
                 Ok(())
             } else {
@@ -64,7 +67,7 @@ mod tests {
                 }),
             }])
         }
-        fn set_startup(&self, _: &str, _: bool, _: u64) -> Result<(), SourceError> {
+        fn set_startup(&self, _: &str, _: bool, _: u64, _: Instant) -> Result<(), SourceError> {
             self.writes.set(self.writes.get() + 1);
             Ok(())
         }

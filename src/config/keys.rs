@@ -102,6 +102,7 @@ registry! {
     Toggle => "performance.toggle", PERF;
     Service => "services.toggle", Focus::Services as u16;
     Startup => "startup.toggle", Focus::Startup as u16;
+    StartupDetail => "startup.detail", Focus::Startup as u16;
     PrevCategory => "settings.prev_category", SETTINGS => NextCategory;
     NextCategory => "settings.next_category", SETTINGS;
     EditSetting => "settings.edit", SETTINGS;

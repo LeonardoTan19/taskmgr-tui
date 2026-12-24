@@ -1,5 +1,5 @@
 mod entry;
-pub use entry::{Entry, EntryStatus, ServiceState, SessionState};
+pub use entry::{Entry, EntryStatus, ServiceState, SessionState, StartupInfo};
 mod endpoint;
 pub use endpoint::{Endpoint, EndpointRow, Owner, Protocol};
 mod metrics;

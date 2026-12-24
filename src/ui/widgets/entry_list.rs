@@ -20,6 +20,9 @@ pub trait ListRow: Clone + Searchable {
     fn query(text: &str) -> Query<Self> {
         Query::new(text)
     }
+    fn is_item(&self) -> bool {
+        true
+    }
     fn same_item(&self, other: &Self) -> bool;
     fn summary(&self) -> String;
     fn tab(layout: &Self::Layout) -> Tab;
@@ -40,8 +43,14 @@ impl ListRow for Entry {
             Some(entry.status.label().into())
         })
     }
+    fn is_item(&self) -> bool {
+        !matches!(self.status, crate::core::EntryStatus::Missing(_))
+    }
     fn same_item(&self, other: &Self) -> bool {
-        self.name == other.name && self.detail == other.detail
+        self.name == other.name
+            && self.detail == other.detail
+            && self.startup_info().map(|i| (i.source, i.scope))
+                == other.startup_info().map(|i| (i.source, i.scope))
     }
     fn summary(&self) -> String {
         format!("{}  {}", self.name, self.detail)
@@ -66,6 +75,19 @@ impl ListRow for Entry {
         } else {
             [Percentage(37), Length(layout.status_width), Fill(1)]
         };
+        if layout.tab == Tab::Startup && body.width >= 54 {
+            let columns = [
+                Column::<Entry>::new(name, Fill(1), |r, _| clean_name(&r.name)),
+                Column::new(status, status_width, |r, _| clean_name(r.status.label())),
+                Column::new(detail, Length(14), |r, _| {
+                    r.startup_info().map_or("—", |i| i.source).into()
+                }),
+                Column::new(tr("startup.columns.scope"), Length(8), |r, _| {
+                    r.startup_info().map_or("—", |i| i.scope).into()
+                }),
+            ];
+            return data_table::draw(frame, body, &columns, rows, state);
+        }
         let columns = [
             Column::<Entry>::new(name, name_width, |r, _| clean_name(&r.name)),
             Column::new(status, status_width, |r, _| clean_name(r.status.label())),
@@ -114,6 +136,12 @@ impl<T> Default for EntryList<T> {
 }
 
 impl<T: ListRow> EntryList<T> {
+    pub fn position(&self) -> (usize, usize) {
+        (
+            self.visible.get(self.index).map_or(0, |_| self.index + 1),
+            self.visible.len(),
+        )
+    }
     fn selected_row<'a>(&self, rows: &'a [T]) -> Option<&'a T> {
         self.visible.get(self.index).and_then(|&i| rows.get(i))
     }
@@ -151,7 +179,7 @@ impl<T: ListRow> EntryList<T> {
         self.visible = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| self.filter.matches(row))
+            .filter(|(_, row)| row.is_item() && self.filter.matches(row))
             .map(|(i, _)| i)
             .collect();
         let index = self
@@ -246,7 +274,7 @@ impl<T: ListRow> EntryList<T> {
         let [title, body, status, footer] = layout::regions(area);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
-        let position = self.visible.get(self.index).map_or(0, |_| self.index + 1);
+        let (position, _) = self.position();
         chrome::tabs(
             frame,
             title,

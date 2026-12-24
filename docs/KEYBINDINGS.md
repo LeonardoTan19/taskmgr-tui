@@ -214,14 +214,30 @@
 
 ### 启动项页
 
-启动项页列出名称、状态和来源，支持列表通用按键（含按可见高度翻页）与过滤：
+启动项页列出名称、状态、来源和作用域，支持列表通用按键（含按可见高度翻页）与过滤：
 
 | 按键 | 动作 | 说明 |
 |---|---|---|
-| `f` / `Esc` | 过滤 / 清除过滤 | 匹配名称、状态和来源 |
+| `f` / `Esc` | 过滤 / 清除过滤 | 按名称、路径、来源、作用域或状态[过滤](QUERY.md)，如 `source=xdg` |
+| `i` | 查看详情 | 查看路径、命令、只读原因和缺失来源。方向键、翻页键或滚轮滚动，按 `Esc` 或 `i` 返回原列表 |
 | `Space` | 启用 / 禁用启动项 | 对选中启动项执行当前可用的操作，底部提示显示“启用启动项”或“禁用启动项” |
 
 数据未就绪、条目不可变更或只读模式下会拒绝并提示；默认需要确认框（同服务页），完成后自动刷新列表。
+
+| 来源 | 作用域 | 操作与状态 |
+|---|---|---|
+| `xdg` | `user`、`system` | 按文件名合并，用户配置优先。切换系统项时创建用户覆盖文件，系统原件保持不变 |
+| `systemd` | `user` | 对已加载且可核验的 `enabled`、`disabled` 单元切换持久启用状态，详情另列活动状态和登录目标依赖 |
+| `Run`、`StartupFolder` | `user`、`machine` | 可识别审批状态时支持启停。启动目录显示文件路径，快捷方式保留为原文件 |
+| `Run32` | `machine` | 只读枚举另一注册表视图，审批状态未知 |
+| `RunOnce`、`RunOnce32` | `user`、`machine` | 一次性登录启动，只读。32 位独立视图仅列机器项 |
+| `TaskScheduler` | `machine` | 只读。列出包含登录触发器的任务，详情显示执行账户、所有触发器及任务状态 |
+
+在 systemd 单元上按 `Space` 确认后执行 `systemctl --user enable` 或 `disable`，不立即启动或停止单元。操作前重新核对单元文件及状态，操作后验证结果。静态、自动生成、已屏蔽或临时启用等状态按原状态显示，按 `i` 可查看限制原因。
+
+Linux 使用 `systemctl --user` 读取服务、套接字、定时器和路径单元。详情中的 `default/graphical-session.target` 表示从这两个目标之一沿 `Wants`、`Requires` 或 `BindsTo` 可达。条件判断、会话类型等也会影响实际启动。系统服务仍在服务页管理。
+
+Windows 登录任务通过 Windows PowerShell 的 `Get-ScheduledTask` 读取。某个来源不可用时，列表上方保留提示，按 `i` 可查看全部错误。详情中的命令可能包含敏感参数，分享截图前请检查。
 
 ### 登录会话页
 
@@ -338,6 +354,7 @@
 | `performance.left` / `performance.right` | 性能页返回上级/折叠、展开/下移 | `Left` / `Right` |
 | `performance.toggle` | 性能页展开/折叠分类 | `Space`、`Enter` |
 | `services.toggle` | 启动/停止服务 | `Space` |
+| `startup.detail` | 查看启动项详情 | `i` |
 | `startup.toggle` | 启用/禁用启动项 | `Space` |
 | `settings.prev_category` / `settings.next_category` | 切换分类 | `Left` / `Right` |
 | `settings.edit` | 开始编辑或捕获按键 | `Enter` |

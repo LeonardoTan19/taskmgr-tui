@@ -6,6 +6,7 @@ pub(super) mod session;
 pub(super) mod startup;
 mod storage;
 pub(crate) mod traffic;
+mod user_units;
 
 pub fn config_path() -> Option<std::path::PathBuf> {
     let dir = std::env::home_dir()?.join(".config");
