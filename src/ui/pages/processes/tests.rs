@@ -734,9 +734,9 @@ fn inspector_hides_arguments_and_copies_whole_wrapped_field() {
     draw(&mut page, &data, 24, 6, None);
     page.handle(PageAction::End);
     assert_eq!(page.inspector.as_ref().unwrap().copy(), Some(command));
-    page.handle(Processes(Right));
+    page.handle(Processes(SectionNext));
     assert!(draw(&mut page, &data, 80, 15, None).contains("1.0 KiB/s"));
-    page.handle(Processes(Left));
+    page.handle(Processes(SectionPrevious));
     assert!(!draw(&mut page, &data, 90, 19, None).contains("secret"));
     page.handle(Processes(Clear));
     assert!(page.detail && !page.inspecting());
@@ -751,7 +751,7 @@ fn inspector_pauses_recovers_and_freezes_on_same_second_reuse() {
     let mut page = ProcessPage::default();
     page.on_snapshot(&first);
     page.handle(Processes(Inspect));
-    page.handle(Processes(Right));
+    page.handle(Processes(SectionNext));
     draw(&mut page, &first, 100, 15, None);
     let mut unknown = row(42, 100);
     unknown.instance = None;
@@ -782,7 +782,7 @@ fn inspector_keeps_last_connections_after_exit() {
     page.on_snapshot(&data);
     page.handle(Processes(Inspect));
     assert!(!page.inspection().1);
-    page.handle(Processes(Left));
+    page.handle(Processes(SectionPrevious));
     assert!(page.inspection().1);
     data.endpoints.state = SampleState::Ready;
     data.endpoints.data = Some(
@@ -874,7 +874,7 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
     let mut page = ProcessPage::default();
     page.on_snapshot(&data);
     page.handle(Processes(Inspect));
-    page.handle(Processes(Right));
+    page.handle(Processes(SectionNext));
     let target = page.inspection().0.unwrap();
     let start = Instant::now();
     let mut show = |n, instance, rates| {

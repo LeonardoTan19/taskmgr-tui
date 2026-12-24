@@ -53,10 +53,15 @@ end = "End"
 filter = "f"
 clear = "Esc"
 
+[keybindings.header]
+toggle = "s"
+left = "Left"
+right = "Right"
+sort = "Space"
+
 [keybindings.processes]
 record = "O"
 tree = "t"
-header = "s"
 descendants = "d"
 kill = ["x", "Delete"]
 kill_tree = "X"
@@ -65,9 +70,6 @@ inspect = "i"
 network = "n"
 fold = "Space"
 fold_all = "Ctrl+Space"
-left = "Left"
-right = "Right"
-sort = "Space"
 
 [keybindings.inspector]
 reveal = "Space"

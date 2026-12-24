@@ -5,11 +5,11 @@ use crate::{
     config::keys::Focus,
     ui::{Page, PageAction, PageCtx, PageIntent},
 };
-pub(super) use state::UsersPage;
+pub(super) use state::SessionsPage;
 
-impl Page for UsersPage {
+impl Page for SessionsPage {
     fn input(&self) -> crate::ui::PageInput<'_> {
-        self.list.input(Focus::ReadOnlyList, false)
+        self.list.input(Focus::Sessions, false)
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.list.mouse(event)

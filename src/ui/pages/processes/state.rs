@@ -15,8 +15,8 @@ pub(super) type Identity = (ProcessKey, Option<u64>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessAction {
     Tree,
-    Left,
-    Right,
+    SectionPrevious,
+    SectionNext,
     Fold,
     FoldAll,
     Detail,
@@ -299,7 +299,7 @@ impl ProcessPage {
                         _ => ProcessMode::List,
                     }
                 }
-                Left | Right => return,
+                SectionPrevious | SectionNext => return,
                 Descendants => self.view.descendants = !self.view.descendants,
                 Fold | FoldAll if self.applications() => {
                     if !self.view.filter.is_empty() {

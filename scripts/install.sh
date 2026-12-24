@@ -4,16 +4,16 @@ set -eu
 
 REPO="LeonardoTan19/taskmgr-tui"
 BIN="taskmgr-tui"
-VERSION="${TASKMRG_TUI_VERSION:-}"
-INSTALL_DIR="${TASKMRG_TUI_INSTALL_DIR:-${HOME}/.local/bin}"
+VERSION="${TASKMGR_TUI_VERSION:-}"
+INSTALL_DIR="${TASKMGR_TUI_INSTALL_DIR:-${HOME}/.local/bin}"
 
 usage() {
   cat <<'EOF'
 用法: install.sh [--version <vX.Y.Z>]
 
 环境变量:
-  TASKMRG_TUI_VERSION       指定版本，默认使用最新 Release
-  TASKMRG_TUI_INSTALL_DIR   安装目录，默认 ~/.local/bin
+  TASKMGR_TUI_VERSION       指定版本，默认使用最新 Release
+  TASKMGR_TUI_INSTALL_DIR   安装目录，默认 ~/.local/bin
 EOF
 }
 

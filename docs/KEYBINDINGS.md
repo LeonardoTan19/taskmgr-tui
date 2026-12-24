@@ -79,11 +79,11 @@
 | `R` | 重载配置 | 重新读取配置文件并应用键位、主题、语言、采样间隔等；同时取消待确认操作。文件损坏或无效时保留原配置并提示；日志目录与保留天数在重启后生效 |
 | `L` | 切换界面语言 | 按语言注册表顺序循环切换全部已注册语言，不写入配置文件，重启后仍由配置与环境决定 |
 | `o` | 开始 / 停止录制 | 启动或停止系统性能录制并保存结果；已有录制进行时再按即停止 |
-| `O` | 录制选中进程 | 仅在进程列表焦点可用，见[进程页](#进程页)；录制进行中按 `o` 或 `O` 均停止当前录制 |
+| `O` | 录制选中进程 | 在进程页或完整详情焦点可用，表头焦点不可用，见[进程页](#进程页)；录制进行中按 `o` 或 `O` 均停止当前录制 |
 
 浏览设置时也可用 `global.prev_tab` 和 `global.next_tab` 切换分类，用列表的上下键、首行键和末行键移动。浏览和选项编辑可以复用按键，默认左右键在浏览时切换分类，在编辑时切换选项。编辑选项或文本时固定用 `Enter` 保存、`Esc` 取消，文本输入时用 `Backspace` 删除字符。
 
-设置页的「快捷键」下按 `[keybindings.*]` 子表列出全局、列表、进程、性能、服务、启动项和设置。
+设置页的「快捷键」下按 `[keybindings.*]` 子表列出全局、列表、表头、进程、进程详情、网络、性能、服务、启动项和设置。
 各组在同一列表中以居中的方括号标题分隔。上下键选择动作并跳过标题。按 `Enter` 进入等待状态，再按下目标键或组合键（如 `Ctrl+r`），通过检查后立即保存。替换或追加按键时，先按 `Esc` 进入确认状态。此时按 `Enter` 绑定 `Esc`，再按一次 `Esc` 则取消录入。确认期间只接受这两个按键，`Ctrl+C` 仍会退出程序。
 设置页会检查全局、同组及作用范围重叠的快捷键，包括备用键。遇到冲突会显示占用该键的动作并继续等待。不同页面的独立动作可复用按键。
 有多个绑定时只替换主键，保留其余备用键。若选择已有备用键作为主键，会自动去重。在未等待按键时，按 `Ins` 可追加备用键，按 `Del` 可移除当前动作的自定义配置并恢复全部默认键。这两项可在「快捷键」的「设置」分组中改键。等待期间以浅灰色显示原按键，添加和恢复默认的快捷键本身也作为候选键接受冲突检查。要单独删除某个备用键，可编辑 TOML 数组。
@@ -183,7 +183,7 @@
   - 操作基于列表中冻结的进程实例（PID、启动时间等）提交，避免 PID 复用导致误操作；
     若目标集合中存在受保护或身份无法核验的进程，整个批量操作会被拒绝。
   - 进程树终止始终按父子关系计算整棵子树，即使当前处于平铺列表模式。
-- **录制（`O`）**：仅在进程列表焦点可用（表头焦点不可用）。需要选中可核验身份的进程；
+- **录制（`O`）**：在进程页或完整详情焦点可用（表头焦点不可用）。需要选中可核验身份的进程；
   已有录制进行时按下会停止并保存当前录制。
 
 ### 性能页
@@ -320,14 +320,16 @@ Windows 登录任务通过 Windows PowerShell 的 `Get-ScheduledTask` 读取。�
 |---|---|
 | `global` | 全局，所有页面焦点都生效（受编辑与弹窗优先级约束） |
 | `list` | 列表通用按键：进程列表（不含表头）、性能、服务、启动项、登录会话；`filter` 与 `clear` 在性能页不生效 |
-| `processes` | `header`、`left`、`right`、`sort` 由五张数据表共用，其余按键用于进程页 |
+| `header` | 五张数据表的表头焦点：进入/退出表头、选择排序列、排序 |
+| `processes` | 进程页列表焦点与进程相关操作 |
+| `inspector` | 完整进程详情页 |
 | `network` | 网络页列表焦点 |
 | `performance` | 性能页焦点 |
 | `services` | 服务页焦点 |
 | `startup` | 启动项页焦点 |
 | `settings` | 设置页浏览和选项编辑。添加与恢复默认仅在浏览快捷键列表时生效 |
 
-登录会话页没有独立分组，只使用 `global` 和 `list`。
+登录会话页没有独立分组，只使用 `global`、`list` 和 `header`。
 
 字段含义与对照：
 
@@ -346,9 +348,11 @@ Windows 登录任务通过 Windows PowerShell 的 `Get-ScheduledTask` 读取。�
 | `list.page_up` / `list.page_down` | 上一页 / 下一页 | `PageUp`、`Ctrl+Up` / `PageDown`、`Ctrl+Down` |
 | `list.home` / `list.end` | 首行 / 末行 | `Home` / `End` |
 | `list.filter` / `list.clear` | 过滤 / 清除过滤 | `f` / `Esc` |
-| `processes.record` | 录制选中进程 | `O` |
+| `header.toggle` | 进入/退出表头焦点 | `s` |
+| `header.left` / `header.right` | 表头选择排序列 | `Left` / `Right` |
+| `header.sort` | 表头排序 / 反向 | `Space` |
+| `processes.record` | 录制选中进程（进程页与完整详情） | `O` |
 | `processes.tree` | 切换进程视图 | `t` |
-| `processes.header` | 进入/退出表头焦点 | `s` |
 | `processes.descendants` | 过滤时包含/排除后代 | `d` |
 | `processes.kill` / `processes.kill_tree` | 结束进程 / 结束进程树 | `x`、`Delete` / `X` |
 | `processes.inspect` | 打开完整详情 | `i` |
@@ -359,8 +363,6 @@ Windows 登录任务通过 Windows PowerShell 的 `Get-ScheduledTask` 读取。�
 | `processes.network` | 查看选中进程的网络端点 | `n` |
 | `network.detail` | 查看端点所属进程的详情 | `Enter` |
 | `processes.fold` / `processes.fold_all` | 折叠或展开分支 / 展开或折叠全部 | `Space` / `Ctrl+Space` |
-| `processes.left` / `processes.right` | 表头选择排序列 | `Left` / `Right` |
-| `processes.sort` | 表头排序 / 反向 | `Space` |
 | `performance.left` / `performance.right` | 性能页返回上级/折叠、展开/下移 | `Left` / `Right` |
 | `performance.toggle` | 性能页展开/折叠分类 | `Space`、`Enter` |
 | `services.toggle` | 启动/停止服务 | `Space` |

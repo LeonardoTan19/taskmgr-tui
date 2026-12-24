@@ -7,9 +7,9 @@ $ProgressPreference = 'SilentlyContinue'
 $Repo = 'LeonardoTan19/taskmgr-tui'
 $Bin = 'taskmgr-tui'
 $Target = 'x86_64-pc-windows-msvc'
-$Version = $env:TASKMRG_TUI_VERSION
-$InstallDir = if ($env:TASKMRG_TUI_INSTALL_DIR) {
-    $env:TASKMRG_TUI_INSTALL_DIR
+$Version = $env:TASKMGR_TUI_VERSION
+$InstallDir = if ($env:TASKMGR_TUI_INSTALL_DIR) {
+    $env:TASKMGR_TUI_INSTALL_DIR
 } else {
     Join-Path $env:LOCALAPPDATA 'Programs\taskmgr-tui'
 }
@@ -26,7 +26,7 @@ if (-not $Version) {
     $Version = $release.tag_name
 }
 if (-not $Version) {
-    throw '无法获取最新版本，请设置 TASKMRG_TUI_VERSION，例如 "v0.1.0"。'
+    throw '无法获取最新版本，请设置 TASKMGR_TUI_VERSION，例如 "v0.1.0"。'
 }
 if (-not $Version.StartsWith('v')) {
     $Version = "v$Version"

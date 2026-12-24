@@ -512,12 +512,13 @@ fn remapped_keys_drive_hints_header_filter_and_modal() {
         [list]
         filter="/"
         clear="F4"
-        [processes]
-        header="F2"
+        [header]
+        toggle="F2"
         sort="Enter"
-        kill="Alt+k"
         left="h"
         right="l"
+        [processes]
+        kill="Alt+k"
     "#
     .parse::<toml::Table>()
     .unwrap();

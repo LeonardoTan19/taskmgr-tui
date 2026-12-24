@@ -61,7 +61,7 @@ impl Inspector {
             footer,
             &[
                 (B::Clear, tr("actions.back")),
-                (B::SectionLeft, tr("inspector.title")),
+                (B::SectionPrevious, tr("inspector.title")),
                 (
                     B::Reveal,
                     if self.section != Section::Overview {

@@ -25,7 +25,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Performance,
         Focus::Services,
         Focus::Startup,
-        Focus::ReadOnlyList,
+        Focus::Sessions,
         Focus::Network,
         Focus::Settings,
         Focus::SettingsOption,
@@ -65,12 +65,12 @@ fn every_default_alias_resolves_in_its_own_context() {
                         | Focus::Header
                         | Focus::Startup
                         | Focus::Services
-                        | Focus::ReadOnlyList
+                        | Focus::Sessions
                         | Focus::Network
                 ),
                 ShowOwner => focus == Focus::Network,
                 RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
-                Reveal | CopyField | SectionLeft | SectionRight => focus == Focus::Inspector,
+                Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,
                 ShowNetwork | Inspect | Tree | Descendants | Kill | KillTree | Detail | Fold
                 | FoldAll => focus == Focus::Processes,
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
@@ -101,7 +101,7 @@ fn swaps_aliases_and_disjoint_scopes() {
         [global]
         quit="r"
         refresh=["q","F6"]
-        [processes]
+        [header]
         sort="x"
         [performance]
         toggle="f"
@@ -113,7 +113,7 @@ fn swaps_aliases_and_disjoint_scopes() {
     );
     assert!(invalid.is_empty(), "{invalid:?}");
     for (key, focus, id) in [
-        ("r", Focus::ReadOnlyList, Quit),
+        ("r", Focus::Sessions, Quit),
         ("q", Focus::Header, Refresh),
         ("F6", Focus::Services, Refresh),
         ("x", Focus::Processes, Kill),
@@ -126,9 +126,9 @@ fn swaps_aliases_and_disjoint_scopes() {
     ] {
         assert_eq!(lookup(key, focus), Some(id))
     }
-    assert_eq!(lookup("F5", Focus::ReadOnlyList), None);
+    assert_eq!(lookup("F5", Focus::Sessions), None);
     assert_eq!(lookup("Space", Focus::Startup), None);
-    assert_eq!(lookup("Enter", Focus::ReadOnlyList), None);
+    assert_eq!(lookup("Enter", Focus::Sessions), None);
 }
 
 #[test]

@@ -218,8 +218,8 @@ impl Inspector {
         use ProcessAction::*;
         use Section::*;
         match action {
-            Processes(Left | Right) => {
-                self.switch_section(match (self.section, action == Processes(Right)) {
+            Processes(SectionPrevious | SectionNext) => {
+                self.switch_section(match (self.section, action == Processes(SectionNext)) {
                     (Overview, true) | (Connections, false) => Performance,
                     (Performance, true) | (Overview, false) => Connections,
                     _ => Overview,

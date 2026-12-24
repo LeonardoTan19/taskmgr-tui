@@ -147,7 +147,7 @@ fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
     page.handle(Enter.into());
     for (code, owner) in [
         (Char('z'), "全局 › 退出"),
-        (Right, "进程 › 右移一列"),
+        (Char('x'), "进程 › 结束进程"),
         (Char('j'), "列表 › 下移"),
     ] {
         page.handle(code.into());
@@ -160,6 +160,16 @@ fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
     page.handle(Esc.into());
     assert!(page.draft.is_none() && page.error.is_none());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    page.handle(Enter.into());
+    assert!(matches!(page.handle(Right.into()), ResultState::Saved));
+    let saved = std::fs::read_to_string(&path)
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(
+        saved["keybindings"]["processes"]["tree"].as_str(),
+        Some("Right")
+    );
     page.row = page.menu[page.category]
         .rows
         .iter()

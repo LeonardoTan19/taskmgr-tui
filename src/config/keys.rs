@@ -12,7 +12,7 @@ pub enum Focus {
     Performance = 4,
     Services = 8,
     Startup = 16,
-    ReadOnlyList = 32,
+    Sessions = 32,
     Settings = 64,
     SettingsOption = 128,
     Network = 256,
@@ -29,7 +29,7 @@ const TABLES: u16 = ROWS
     | HEADER
     | Focus::Services as u16
     | Focus::Startup as u16
-    | Focus::ReadOnlyList as u16
+    | Focus::Sessions as u16
     | Focus::Network as u16;
 const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES;
 
@@ -87,23 +87,23 @@ registry! {
     Filter => "list.filter", TABLES;
     Clear => "list.clear", ALL & !(PERF | SETTINGS);
     Tree => "processes.tree", ROWS;
-    Header => "processes.header", TABLES;
+    Header => "header.toggle", TABLES;
     Descendants => "processes.descendants", ROWS;
     Kill => "processes.kill", ROWS;
     KillTree => "processes.kill_tree", ROWS;
     Inspect => "processes.inspect", ROWS;
     Reveal => "inspector.reveal", INSPECT;
     CopyField => "inspector.copy", INSPECT;
-    SectionLeft => "inspector.previous", INSPECT => SectionRight;
-    SectionRight => "inspector.next", INSPECT;
+    SectionPrevious => "inspector.previous", INSPECT => SectionNext;
+    SectionNext => "inspector.next", INSPECT;
     Detail => "processes.detail", ROWS;
     ShowNetwork => "processes.network", ROWS;
     ShowOwner => "network.detail", Focus::Network as u16;
     Fold => "processes.fold", ROWS;
     FoldAll => "processes.fold_all", ROWS;
-    ColumnLeft => "processes.left", HEADER => ColumnRight;
-    ColumnRight => "processes.right", HEADER;
-    Sort => "processes.sort", HEADER;
+    ColumnLeft => "header.left", HEADER => ColumnRight;
+    ColumnRight => "header.right", HEADER;
+    Sort => "header.sort", HEADER;
     Left => "performance.left", PERF => Right;
     Right => "performance.right", PERF;
     Toggle => "performance.toggle", PERF;
