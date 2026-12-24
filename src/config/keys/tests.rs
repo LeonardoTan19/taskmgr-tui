@@ -20,6 +20,7 @@ fn every_default_alias_resolves_in_its_own_context() {
     use Binding::*;
     let focuses = [
         Focus::Processes,
+        Focus::Inspector,
         Focus::Header,
         Focus::Performance,
         Focus::Services,
@@ -49,14 +50,17 @@ fn every_default_alias_resolves_in_its_own_context() {
                 PrevCategory | NextCategory | EditSetting | BackSetting | AddShortcut
                 | ResetShortcut => focus == Focus::Settings,
                 PrevOption | NextOption => focus == Focus::SettingsOption,
+                Filter if focus == Focus::Inspector => false,
                 Filter | Clear => !matches!(
                     focus,
                     Focus::Performance | Focus::Settings | Focus::SettingsOption
                 ),
                 Header => matches!(focus, Focus::Processes | Focus::Header),
                 ShowOwner => focus == Focus::Network,
-                ShowNetwork | RecordProcess | Tree | Descendants | Kill | KillTree | Detail
-                | Fold | FoldAll => focus == Focus::Processes,
+                RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
+                Reveal | CopyField | SectionLeft | SectionRight => focus == Focus::Inspector,
+                ShowNetwork | Inspect | Tree | Descendants | Kill | KillTree | Detail | Fold
+                | FoldAll => focus == Focus::Processes,
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
                 Left | Right | Toggle => focus == Focus::Performance,
                 Service => focus == Focus::Services,

@@ -22,7 +22,7 @@ impl Sampling {
     fn domain(self) -> Domain {
         match self {
             Self::System | Self::Disks | Self::Networks | Self::Gpus => Domain::Performance,
-            Self::Processes => Domain::Processes,
+            Self::Processes | Self::Traffic => Domain::Processes,
             Self::Services => Domain::Services,
             Self::Startup => Domain::Startup,
             Self::Sessions => Domain::Sessions,
@@ -40,6 +40,9 @@ struct Schedule {
 
 impl Schedule {
     fn interval(self, kind: Sampling) -> Duration {
+        if kind == Sampling::Traffic {
+            return super::worker::PAUSED;
+        }
         let base = self.intervals.get(kind);
         let domain = kind.domain();
         if domain == self.active
@@ -146,7 +149,20 @@ impl Sampler {
                     || |_| Native.sessions(),
                 )
             })?,
+            plan.worker(Sampling::Traffic, |interval| {
+                let request = store.subscriptions.inspection.clone();
+                Worker::spawn(
+                    store,
+                    "process-traffic",
+                    interval,
+                    0,
+                    |s| &mut s.traffic,
+                    None,
+                    move || super::traffic::sampler(request),
+                )
+            })?,
             plan.worker(Sampling::Endpoints, |interval| {
+                let inspection = store.subscriptions.inspection.clone();
                 Worker::spawn(
                     store,
                     "endpoints",
@@ -154,7 +170,7 @@ impl Sampler {
                     0,
                     |s| &mut s.endpoints,
                     None,
-                    || |_| super::endpoints::sample(),
+                    move || move |_| super::endpoints::sample_with_inspection(&inspection),
                 )
             })?,
         ]);
@@ -229,6 +245,7 @@ impl Sampler {
             first,
             move || {
                 let mut source = factory();
+                let mut inspector = crate::sources::Inspector::default();
                 move |_| {
                     let request = requests.lock().unwrap().upgrade();
                     let demand = request
@@ -238,7 +255,11 @@ impl Sampler {
                             instance: Some(r.instance),
                         });
                     source.applications(subscriptions.applications());
-                    let result = source.sample(demand);
+                    let mut result = source.sample(demand);
+                    if let Ok(rows) = &mut result {
+                        let target = subscriptions.inspection.lock().unwrap().target;
+                        inspector.enrich(rows, target);
+                    }
                     if result.is_ok() {
                         initial = ProcessDemand::List;
                     }
@@ -318,7 +339,18 @@ impl Sampler {
     }
 
     pub fn update_frame(&self, frame: &mut Snapshot, domain: Domain, window: Duration) -> bool {
-        self.store.update_frame(frame, domain, window)
+        let mut changed = self.store.update_frame(frame, domain, window);
+        if domain == Domain::Processes {
+            let request = self.store.subscriptions.inspection.lock().unwrap();
+            let view = &request.endpoints;
+            if view.state != frame.endpoints.state
+                || !super::same_data(&view.data, &frame.endpoints.data)
+            {
+                frame.endpoints = view.clone();
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn refresh(&self, domain: Domain) {
@@ -338,22 +370,46 @@ impl Sampler {
         active: Domain,
         recording: bool,
         switched: bool,
+        inspection: (Option<crate::core::ProcessTarget>, bool),
     ) {
         let plan = Schedule {
             intervals,
             active,
             recording,
         };
+        let (target, connections) = inspection;
+        let mut request = self.store.subscriptions.inspection.lock().unwrap();
+        let changed_target = request.target != target;
+        let changed = changed_target || request.connections != connections;
+        if changed {
+            *request = super::store::Inspection {
+                generation: request.generation.wrapping_add(u64::from(changed_target)),
+                target,
+                connections,
+                ..Default::default()
+            };
+        }
+        drop(request);
         for (kind, worker) in &self.workers {
             let domain = kind.domain();
             worker.configure(
-                plan.interval(*kind),
+                if (connections && *kind == Sampling::Endpoints)
+                    || (target.is_some() && *kind == Sampling::Traffic)
+                {
+                    intervals.networks
+                } else {
+                    plan.interval(*kind)
+                },
                 if domain == Domain::Performance {
                     points
                 } else {
                     0
                 },
-                switched && domain == active,
+                if *kind == Sampling::Traffic {
+                    changed_target && target.is_some()
+                } else {
+                    (switched || changed) && domain == active
+                },
             );
         }
     }

@@ -3,6 +3,7 @@ mod endpoints;
 pub mod history;
 mod sampler;
 mod store;
+pub(crate) mod traffic;
 mod worker;
 
 pub use sampler::Sampler;

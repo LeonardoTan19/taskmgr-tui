@@ -12,6 +12,45 @@ pub(super) fn sample() -> Result<Vec<EndpointRow>, SourceError> {
         .collect())
 }
 
+pub(super) fn sample_with_inspection(
+    inspection: &std::sync::Mutex<super::store::Inspection>,
+) -> Result<Vec<EndpointRow>, SourceError> {
+    let target = {
+        let request = inspection.lock().unwrap();
+        request.target.filter(|_| request.connections)
+    };
+    let Some(target) = target else {
+        return sample();
+    };
+    // Owners expose only a PID. Bracket enumeration with native identity checks.
+    // Keep the full result for the network tab even if the inspected process exits.
+    let before = crate::sources::verified(target);
+    let result = sample();
+    let filtered = match &result {
+        Ok(rows) if before && crate::sources::verified(target) => Ok(std::sync::Arc::new(
+            rows.iter()
+                .filter(|row| row.owner.as_ref().is_some_and(|o| o.pid == target.key.pid))
+                .cloned()
+                .collect(),
+        )),
+        Ok(_) => Err(SourceError::Changed),
+        Err(error) => Err(*error),
+    };
+    let mut request = inspection.lock().unwrap();
+    if request.target == Some(target) && request.connections {
+        let view = &mut request.endpoints;
+        match filtered {
+            Ok(rows) => {
+                view.data = Some(rows);
+                view.sampled_instant = Some(std::time::Instant::now());
+                view.state = super::SampleState::Ready;
+            }
+            Err(error) => view.state = super::SampleState::Failed(error),
+        }
+    }
+    result
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use crate::core::Protocol;

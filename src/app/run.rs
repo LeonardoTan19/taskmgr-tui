@@ -84,6 +84,7 @@ fn run_loop(
     let mut recording = false;
     let mut reloaded = false;
     let mut applications = None;
+    let mut inspection = (None, false);
     let mut pending_input: Option<(&str, Instant)> = None;
     loop {
         let now = Instant::now();
@@ -127,7 +128,9 @@ fn run_loop(
             }
         }
         let switched = active != state.pages.active;
-        if switched || recording != progress.is_some() || reloaded {
+        let wanted = state.pages.processes.inspection();
+        if switched || recording != progress.is_some() || reloaded || wanted != inspection {
+            inspection = wanted;
             active = state.pages.active;
             recording = progress.is_some();
             sampler.configure(
@@ -136,6 +139,7 @@ fn run_loop(
                 active,
                 recording,
                 switched,
+                inspection,
             );
             if switched || reloaded {
                 state.displayed = Default::default();
@@ -236,6 +240,16 @@ fn run_loop(
                 return Ok(());
             }
             Effect::Record { process } => state.toggle_recording(process, sampler, &settings),
+            Effect::Copy(text) => {
+                use crossterm::clipboard::CopyToClipboard;
+                if crossterm::execute!(std::io::stdout(), CopyToClipboard::to_clipboard_from(text))
+                    .is_ok()
+                {
+                    tr("inspector.sent").to_owned()
+                } else {
+                    tr("inspector.failed").to_owned()
+                }
+            }
             Effect::Redraw => continue,
             Effect::Language => {
                 let next = crate::i18n::next_locale();

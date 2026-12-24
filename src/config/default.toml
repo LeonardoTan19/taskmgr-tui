@@ -58,12 +58,19 @@ descendants = "d"
 kill = ["x", "Delete"]
 kill_tree = "X"
 detail = "Enter"
+inspect = "i"
 network = "n"
 fold = "Space"
 fold_all = "Ctrl+Space"
 left = "Left"
 right = "Right"
 sort = "Space"
+
+[keybindings.inspector]
+reveal = "Space"
+copy = "c"
+previous = "Left"
+next = "Right"
 
 [keybindings.network]
 detail = "Enter"

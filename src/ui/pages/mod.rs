@@ -75,6 +75,7 @@ impl Pages {
 
     pub(crate) fn switch_to(&mut self, tab: Tab) {
         if tab != self.active {
+            self.processes.close_inspector();
             if let Some(saved) = self.saved.take() {
                 match *saved {
                     SavedPage::Processes(page) => self.processes = page,
@@ -164,6 +165,9 @@ impl Pages {
     }
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         use crate::ui::{FilterAction, ProcessAction};
+        if self.active == Tab::Processes && self.processes.inspecting() {
+            return Page::handle(&mut self.processes, action, ctx);
+        }
         if self.saved.is_some()
             && matches!(
                 action,

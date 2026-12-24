@@ -48,7 +48,7 @@ pub fn bytes(bytes: u64) -> String {
 macro_rules! sampling_intervals {
     ($($kind:ident => $key:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Sampling { $($kind,)+ Endpoints }
+        pub enum Sampling { $($kind,)+ Endpoints, Traffic }
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct Intervals { $(pub $key: Duration,)+ }
@@ -61,7 +61,7 @@ macro_rules! sampling_intervals {
             pub fn get(&self, kind: Sampling) -> Duration {
                 match kind {
                     $(Sampling::$kind => self.$key,)+
-                    Sampling::Endpoints => self.networks,
+                    Sampling::Endpoints | Sampling::Traffic => self.networks,
                 }
             }
         }

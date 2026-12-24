@@ -22,6 +22,9 @@ pub enum ProcessAction {
     Fold,
     FoldAll,
     Detail,
+    Inspect,
+    Reveal,
+    Copy,
     Descendants,
     Clear,
     Kill,
@@ -41,6 +44,8 @@ pub struct ProcessPage {
     pub(super) last_column: usize,
     pub(super) visible: Vec<Visible>,
     pub(super) detail: bool,
+    pub(super) inspector: Option<Box<super::inspector::Inspector>>,
+    pub history_points: Option<usize>,
     pub(super) returning: bool,
     tree: OnceCell<ProcessTree>,
     rows: Option<Weak<Vec<ProcessRow>>>,
@@ -95,6 +100,10 @@ impl ProcessPage {
     }
 
     pub fn on_snapshot(&mut self, snapshot: &Snapshot) {
+        if let Some(page) = &mut self.inspector {
+            page.update(snapshot, self.history_points.unwrap_or(300));
+            return;
+        }
         let Some(rows) = &snapshot.processes.data else {
             // A tab switch can briefly leave the frame without data. Keep the
             // selection identity, but never use indices from the old frame.
@@ -170,6 +179,9 @@ impl ProcessPage {
     }
 
     pub fn selected<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a ProcessRow> {
+        if let Some(page) = &self.inspector {
+            return page.live(snapshot);
+        }
         if self.header.is_some() {
             return None;
         }
@@ -183,6 +195,9 @@ impl ProcessPage {
 
     pub(super) fn pointer(&mut self, event: crossterm::event::MouseEvent) -> bool {
         use crossterm::event::{MouseButton, MouseEventKind};
+        if let Some(page) = &mut self.inspector {
+            return page.mouse(event);
+        }
         let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
             return false;
         };
@@ -219,7 +234,29 @@ impl ProcessPage {
         self.rebuild(rows, false);
     }
 
+    pub fn inspecting(&self) -> bool {
+        self.inspector.is_some()
+    }
+
+    pub fn close_inspector(&mut self) {
+        self.inspector = None;
+    }
+
+    pub fn inspection(&self) -> (Option<ProcessTarget>, bool) {
+        self.inspector
+            .as_ref()
+            .map_or((None, false), |page| page.request())
+    }
+
     pub fn handle(&mut self, action: PageAction) {
+        if let Some(page) = &mut self.inspector {
+            if action == PageAction::Processes(ProcessAction::Clear) {
+                self.close_inspector();
+            } else {
+                page.handle(action);
+            }
+            return;
+        }
         let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {
             return;
         };
@@ -333,6 +370,15 @@ impl ProcessPage {
                         self.view.collapsed.clear();
                     }
                 }
+                Inspect => {
+                    if let Some(Selection::Process(id)) = self.selection
+                        && let Some(row) = rows.iter().find(|r| identity(r) == id)
+                    {
+                        self.inspector = Some(Box::new(super::inspector::Inspector::new(row)));
+                    }
+                    return;
+                }
+                Copy | Reveal => return,
                 Detail => {
                     self.detail = !self.detail && self.selection.is_some() && !self.on_group();
                     return;

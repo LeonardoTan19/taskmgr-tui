@@ -109,7 +109,7 @@ impl Batch<'_> {
                     .history
                     .details
                     .as_mut()
-                    .and_then(|d| d.refresh(instance, identify));
+                    .and_then(|d| d.refresh(instance, identify, false));
                 Some(Box::new(ProcessMetrics {
                     virtual_memory: p.virtual_memory(),
                     ..extra.unwrap_or_default()
@@ -171,17 +171,22 @@ impl Details {
         &mut self,
         expected: Option<u64>,
         identify: impl FnOnce(ProcessKey) -> Option<u64>,
+        inspect: bool,
     ) -> Option<ProcessMetrics> {
         let previous = self.last.take();
         let pid = sysinfo::Pid::from_u32(self.pid);
-        let count = self.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            ProcessRefreshKind::nothing()
-                .without_tasks()
-                .with_exe(sysinfo::UpdateKind::Always)
-                .with_disk_usage(),
-        );
+        let mut kind = ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(sysinfo::UpdateKind::Always)
+            .with_disk_usage();
+        if inspect {
+            kind = kind
+                .with_cmd(sysinfo::UpdateKind::Always)
+                .with_cwd(sysinfo::UpdateKind::Always);
+        }
+        let count =
+            self.system
+                .refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, kind);
         if count == 0 {
             return None;
         }
@@ -206,11 +211,57 @@ impl Details {
         };
         let io = p.disk_usage();
         Some(ProcessMetrics {
+            profile: inspect.then(|| {
+                Box::new(crate::core::Profile {
+                    exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
+                    read_bps: rate(io.read_bytes),
+                    write_bps: rate(io.written_bytes),
+                    status: p.status().to_string(),
+                    cwd: p.cwd().map(|path| path.to_string_lossy().into_owned()),
+                    command: (!p.cmd().is_empty()).then(|| {
+                        p.cmd()
+                            .iter()
+                            .map(|arg| arg.to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    }),
+                })
+            }),
             application: None,
             exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
             read_bps: rate(io.read_bytes),
             write_bps: rate(io.written_bytes),
             ..Default::default()
         })
+    }
+}
+
+// Keep the interactive baseline independent of a concurrent recording.
+#[derive(Default)]
+pub(crate) struct Inspector(Option<(crate::core::ProcessTarget, Details)>);
+
+impl Inspector {
+    pub fn enrich(&mut self, rows: &mut [ProcessRow], target: Option<crate::core::ProcessTarget>) {
+        let previous = self.0.take();
+        let Some(target) = target else { return };
+        let Some(row) = rows
+            .iter_mut()
+            .find(|r| r.key == target.key && r.instance == Some(target.instance) && !r.exited)
+        else {
+            return;
+        };
+        let Some(mut details) = previous
+            .filter(|(id, _)| *id == target)
+            .map(|(_, d)| d)
+            .or_else(|| Details::new(target.key.pid))
+        else {
+            return;
+        };
+        let ids = super::platform::process::Identities::before_refresh();
+        if let Some(extra) = details.refresh(row.instance, |key| ids.instance(key), true) {
+            let metrics = row.metrics.get_or_insert_with(Default::default);
+            metrics.profile = extra.profile;
+            self.0 = Some((target, details));
+        }
     }
 }

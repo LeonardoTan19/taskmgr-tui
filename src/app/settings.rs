@@ -8,6 +8,7 @@ use crate::{
 pub(super) fn apply_ui(state: &mut State, settings: &Settings) {
     state.skip_confirmation = !settings.confirm;
     state.pages.set_history_window(settings.history_window);
+    state.pages.processes.history_points = Some(settings.history_points);
     crate::i18n::select(&settings.language);
     crate::ui::theme::select(&settings.theme);
     settings.keys.install();

@@ -21,6 +21,7 @@ pub enum PageAction {
 }
 
 pub enum PageIntent {
+    Copy(String),
     Terminate { tree: bool },
     Change(Change),
     Notice(&'static str),

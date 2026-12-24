@@ -703,3 +703,191 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     assert!(pages.processes.detail);
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
 }
+
+#[test]
+fn inspector_hides_arguments_and_copies_whole_wrapped_field() {
+    use super::ProcessAction::*;
+    use PageAction::Processes;
+    let mut item = row(42, 77);
+    let command = format!("demo --token=secret {}", "中文".repeat(48));
+    item.metrics = Some(Box::new(crate::core::ProcessMetrics {
+        profile: Some(Box::new(crate::core::Profile {
+            exe: Some("/opt/demo".into()),
+            cwd: Some("/tmp".into()),
+            command: Some(command.clone()),
+            status: "Running".into(),
+            read_bps: Some(1024),
+            write_bps: None,
+        })),
+        ..Default::default()
+    }));
+    let data = snapshot(vec![item]);
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&data);
+    page.handle(Processes(Detail));
+    page.handle(Processes(Inspect));
+    let text = draw(&mut page, &data, 90, 19, None);
+    assert!(text.contains("/opt/demo") && text.contains("/tmp"));
+    assert!(!text.contains("secret"));
+    page.handle(PageAction::End);
+    assert!(page.inspector.as_ref().unwrap().copy().is_none());
+    page.handle(Processes(Reveal));
+    assert!(draw(&mut page, &data, 90, 19, None).contains("secret"));
+    draw(&mut page, &data, 24, 6, None);
+    page.handle(PageAction::End);
+    assert_eq!(page.inspector.as_ref().unwrap().copy(), Some(command));
+    page.handle(Processes(Right));
+    assert!(draw(&mut page, &data, 80, 15, None).contains("1.0 KiB/s"));
+    page.handle(Processes(Left));
+    assert!(!draw(&mut page, &data, 90, 19, None).contains("secret"));
+    page.handle(Processes(Clear));
+    assert!(page.detail && !page.inspecting());
+    assert_eq!(page.selected(&data).unwrap().instance, Some(77));
+}
+
+#[test]
+fn inspector_pauses_recovers_and_freezes_on_same_second_reuse() {
+    use super::ProcessAction::*;
+    use PageAction::Processes;
+    let first = snapshot(vec![row(42, 100)]);
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&first);
+    page.handle(Processes(Inspect));
+    page.handle(Processes(Right));
+    draw(&mut page, &first, 100, 15, None);
+    let mut unknown = row(42, 100);
+    unknown.instance = None;
+    unknown.memory_bytes = 0;
+    let uncertain = snapshot(vec![unknown]);
+    let text = draw(&mut page, &uncertain, 100, 15, None);
+    assert!(text.contains(crate::i18n::tr("inspector.paused")) && text.contains("2.0 MiB"));
+    assert!(page.selected(&uncertain).is_none());
+    let mut recovered = row(42, 100);
+    recovered.memory_bytes = 4096;
+    let next = snapshot(vec![recovered]);
+    assert!(draw(&mut page, &next, 100, 15, None).contains("4.0 KiB"));
+    assert!(page.selected(&next).is_some());
+    let replacement = snapshot(vec![row(42, 101)]);
+    let text = draw(&mut page, &replacement, 100, 15, None);
+    assert!(text.contains(crate::i18n::tr("inspector.exited")) && text.contains("4.0 KiB"));
+    assert_eq!(page.inspection(), (None, false));
+    assert!(page.selected(&replacement).is_none());
+    assert!(draw(&mut page, &first, 100, 15, None).contains("4.0 KiB"));
+}
+
+#[test]
+fn inspector_keeps_last_connections_after_exit() {
+    use super::ProcessAction::*;
+    use PageAction::Processes;
+    let mut data = snapshot(vec![row(42, 1)]);
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&data);
+    page.handle(Processes(Inspect));
+    assert!(!page.inspection().1);
+    page.handle(Processes(Left));
+    assert!(page.inspection().1);
+    data.endpoints.state = SampleState::Ready;
+    data.endpoints.data = Some(
+        vec![crate::core::EndpointRow {
+            protocol: crate::core::Protocol::Udp,
+            local: "127.0.0.1:8080".parse().unwrap(),
+            remote: None,
+            tcp_state: None,
+            owner: Some(crate::core::Owner {
+                pid: 42,
+                name: None,
+            }),
+        }]
+        .into(),
+    );
+    assert!(draw(&mut page, &data, 80, 12, None).contains("127.0.0.1:8080"));
+    let gone = snapshot(vec![]);
+    assert!(draw(&mut page, &gone, 80, 12, None).contains("127.0.0.1:8080"));
+    assert_eq!(page.inspection(), (None, false));
+}
+
+#[test]
+fn inspector_buttons_follow_rendered_labels_and_resize() {
+    use crate::{
+        config::keys::Binding as B,
+        ui::{Control::Key, pages::tests::mouse},
+    };
+    use crossterm::event::{
+        MouseButton::{Left, Right},
+        MouseEventKind::Down,
+    };
+    let data = snapshot(vec![row(42, 77)]);
+    for lang in ["en-US", "zh-CN"] {
+        crate::i18n::select(lang);
+        let mut page = ProcessPage::default();
+        draw(&mut page, &data, 100, 16, None);
+        assert_eq!(page.shortcut(98, 14), Some(Key(B::Inspect)));
+        page.handle(PageAction::Processes(super::ProcessAction::Inspect));
+        for (width, perf, net) in [
+            (
+                100,
+                if lang == "en-US" { 11 } else { 7 },
+                if lang == "en-US" { 24 } else { 13 },
+            ),
+            (22, 7, 14),
+        ] {
+            let term = render_terminal(&mut page, &data, width, 16, None);
+            let command_y = (2..14)
+                .find(|&y| term.backend().buffer()[(1, y)].symbol() == "▸")
+                .unwrap();
+            assert_eq!(page.shortcut(1, command_y), Some(Key(B::Reveal)));
+            assert!(!page.mouse(mouse(Down(Right), net, 1)));
+            assert!(page.mouse(mouse(Down(Left), net, 1)));
+            assert!(page.inspection().1);
+            draw(&mut page, &data, width, 16, None);
+            assert_eq!(page.shortcut(1, command_y), None);
+            assert!(page.mouse(mouse(Down(Left), perf, 1)));
+            assert!(!page.inspection().1);
+            assert!(draw(&mut page, &data, width, 16, None).contains("CPU"));
+            assert!(page.mouse(mouse(Down(Left), 2, 1)));
+            let term = render_terminal(&mut page, &data, width, 16, None);
+            let command_y = (2..14)
+                .find(|&y| term.backend().buffer()[(1, y)].symbol() == "▸")
+                .unwrap();
+            assert_eq!(page.shortcut(1, command_y), Some(Key(B::Reveal)));
+            assert!(!page.mouse(mouse(Down(Left), width - 1, 1)));
+        }
+        draw(&mut page, &data, 50, 8, None);
+        assert_eq!(page.shortcut(1, 10), None);
+        page.handle(PageAction::End);
+        draw(&mut page, &data, 50, 8, None);
+        assert_eq!(page.shortcut(1, 5), Some(Key(B::Reveal)));
+    }
+}
+
+#[test]
+fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
+    use super::ProcessAction::*;
+    use crate::collect::traffic::Traffic;
+    use PageAction::Processes;
+    crate::i18n::select("en-US");
+    let mut data = snapshot(vec![row(9, 77)]);
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&data);
+    page.handle(Processes(Inspect));
+    page.handle(Processes(Right));
+    let target = page.inspection().0.unwrap();
+    let start = Instant::now();
+    let mut show = |n, instance, rates| {
+        data.traffic.state = SampleState::Ready;
+        data.traffic.sampled_instant = Some(start + std::time::Duration::from_secs(n));
+        data.traffic.data = Some(Arc::new(Traffic {
+            target: crate::core::ProcessTarget { instance, ..target },
+            generation: 1,
+            rates,
+        }));
+        draw(&mut page, &data, 100, 15, None)
+    };
+    assert!(show(1, 77, Ok(None)).contains("TCP receive  —"));
+    let read = show(2, 77, Ok(Some([1024, 2048])));
+    assert!(read.contains("TCP receive  1.0 KiB/s") && read.contains("TCP send  2.0 KiB/s"));
+    assert!(show(3, 78, Ok(Some([8192, 1024]))).contains("TCP receive  1.0 KiB/s"));
+    assert!(show(4, 77, Ok(Some([2048, 4096]))).contains("TCP receive  2.0 KiB/s"));
+    let failed = show(5, 77, Err(SourceError::Denied));
+    assert!(failed.contains("TCP receive  —") && failed.contains(&SourceError::Denied.to_string()));
+}

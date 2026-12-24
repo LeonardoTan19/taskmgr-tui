@@ -1,4 +1,5 @@
 mod apps;
+mod inspector;
 mod state;
 mod tree;
 mod view;
@@ -34,13 +35,20 @@ impl Page for ProcessPage {
     }
     fn focus(&self) -> crate::config::keys::Focus {
         use crate::config::keys::Focus;
-        if self.header.is_some() {
+        if self.inspecting() {
+            Focus::Inspector
+        } else if self.header.is_some() {
             Focus::Header
         } else {
             Focus::Processes
         }
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<PageIntent> {
+        if let Some(page) = &self.inspector
+            && action == PageAction::Processes(ProcessAction::Copy)
+        {
+            return page.copy().map(PageIntent::Copy);
+        }
         match action {
             PageAction::Processes(a @ (ProcessAction::Kill | ProcessAction::KillTree)) => {
                 Some(PageIntent::Terminate {

@@ -38,11 +38,22 @@ pub enum Termination {
 
 #[derive(Clone, Debug, Default)]
 pub struct ProcessMetrics {
+    pub profile: Option<Box<Profile>>,
     pub application: Option<Application>,
     pub exe: Option<String>,
     pub virtual_memory: u64,
     pub read_bps: Option<u64>,
     pub write_bps: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub exe: Option<String>,
+    pub read_bps: Option<u64>,
+    pub write_bps: Option<u64>,
+    pub status: String,
+    pub cwd: Option<String>,
+    pub command: Option<String>,
 }
 
 impl ProcessRow {

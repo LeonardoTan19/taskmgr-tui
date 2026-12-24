@@ -19,6 +19,7 @@ pub(super) struct State {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Effect {
+    Copy(String),
     Record { process: bool },
     Redraw,
     Quit,

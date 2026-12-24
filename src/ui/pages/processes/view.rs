@@ -36,6 +36,10 @@ impl ProcessPage {
             frame.render_widget(tr("app.terminal_too_small"), area);
             return;
         }
+        if let Some(page) = &mut self.inspector {
+            page.draw(frame, ctx, &mut self.shortcuts);
+            return;
+        }
         let detail_height = if self.detail && area.height >= 8 {
             3
         } else {
@@ -141,6 +145,18 @@ impl ProcessPage {
             self.shortcuts.editor(frame, status, keys, input);
             return;
         }
+        let button = Span::raw(format!(
+            " {} {} ",
+            B::Inspect.label(),
+            tr("inspector.title")
+        ));
+        let width = button.width() as u16;
+        let show_button = self.selected(ctx.snapshot).is_some()
+            && ctx.confirm.is_none()
+            && status.width >= width.saturating_add(16);
+        let [status, inspect] =
+            Layout::horizontal([Fill(1), Length(if show_button { width } else { 0 })])
+                .areas(status);
         status_bar::draw(frame, status, ctx.message, || {
             if let Some(text) = status_bar::health(&ctx.snapshot.processes) {
                 return text;
@@ -223,6 +239,14 @@ impl ProcessPage {
                 &[
                     (B::Filter, tr("actions.filter")),
                     (
+                        B::Inspect,
+                        if !show_button && self.selected(ctx.snapshot).is_some() {
+                            tr("inspector.title")
+                        } else {
+                            ""
+                        },
+                    ),
+                    (
                         B::Clear,
                         if self.returning {
                             tr("actions.back")
@@ -304,6 +328,13 @@ impl ProcessPage {
                 ],
                 true,
             );
+            if show_button {
+                frame.render_widget(
+                    button.bold().fg(palette().accent).bg(palette().selection),
+                    inspect,
+                );
+                self.shortcuts.add(inspect, B::Inspect);
+            }
         }
     }
 }

@@ -9,7 +9,7 @@ use std::{
 
 /// Keep a baseline only across consecutive successful reads. A long pause or
 /// an unusually short read after a delayed sample cannot give a useful rate.
-fn continuous(elapsed: Duration, interval: Duration) -> bool {
+pub(super) fn continuous(elapsed: Duration, interval: Duration) -> bool {
     elapsed >= Duration::from_millis(200) && elapsed <= interval.saturating_mul(4)
 }
 

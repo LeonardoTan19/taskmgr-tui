@@ -16,14 +16,17 @@ pub enum Focus {
     Settings = 64,
     SettingsOption = 128,
     Network = 256,
+    Inspector = 512,
 }
 
+const INSPECT: u16 = Focus::Inspector as u16;
 const ROWS: u16 = Focus::Processes as u16;
 const HEADER: u16 = Focus::Header as u16;
 const PERF: u16 = Focus::Performance as u16;
 const SETTINGS: u16 = Focus::Settings as u16;
 const OPTION: u16 = Focus::SettingsOption as u16;
-const ALL: u16 = SETTINGS
+const ALL: u16 = INSPECT
+    | SETTINGS
     | ROWS
     | HEADER
     | PERF
@@ -65,7 +68,7 @@ registry! {
     Language => "global.language", GLOBAL;
     Settings => "global.settings", GLOBAL;
     Record => "global.record", GLOBAL;
-    RecordProcess => "processes.record", ROWS;
+    RecordProcess => "processes.record", ROWS | INSPECT;
     NextTab => "global.next_tab", GLOBAL;
     PrevTab => "global.prev_tab", GLOBAL;
     Up => "list.up", ALL & !HEADER => Down, repeat;
@@ -74,13 +77,18 @@ registry! {
     PageDown => "list.page_down", ALL & !(HEADER | SETTINGS), repeat;
     Home => "list.home", ALL, repeat;
     End => "list.end", ALL, repeat;
-    Filter => "list.filter", ALL & !(PERF | SETTINGS);
+    Filter => "list.filter", ALL & !(PERF | SETTINGS | INSPECT);
     Clear => "list.clear", ALL & !(PERF | SETTINGS);
     Tree => "processes.tree", ROWS;
     Header => "processes.header", ROWS | HEADER;
     Descendants => "processes.descendants", ROWS;
     Kill => "processes.kill", ROWS;
     KillTree => "processes.kill_tree", ROWS;
+    Inspect => "processes.inspect", ROWS;
+    Reveal => "inspector.reveal", INSPECT;
+    CopyField => "inspector.copy", INSPECT;
+    SectionLeft => "inspector.previous", INSPECT => SectionRight;
+    SectionRight => "inspector.next", INSPECT;
     Detail => "processes.detail", ROWS;
     ShowNetwork => "processes.network", ROWS;
     ShowOwner => "network.detail", Focus::Network as u16;

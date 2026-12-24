@@ -17,6 +17,11 @@ mod tests;
 mod windows_storage;
 
 pub use change::apply;
+pub(crate) use process::Inspector;
+
+pub(crate) fn verified(target: ProcessTarget) -> bool {
+    platform::process::Identities::before_refresh().instance(target.key) == Some(target.instance)
+}
 pub use interrupt::interrupt;
 pub use performance::{
     DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
@@ -24,6 +29,7 @@ pub use performance::{
 };
 pub use platform::config_path;
 pub(crate) use platform::endpoints;
+pub(crate) use platform::traffic;
 use platform::{service, session, startup};
 
 use crate::core::{Change, Entry, ProcessRow, ProcessTarget, SourceError, Termination};

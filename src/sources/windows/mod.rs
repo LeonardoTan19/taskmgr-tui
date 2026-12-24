@@ -5,6 +5,7 @@ pub(super) mod service;
 pub(super) mod session;
 pub(super) mod startup;
 mod storage;
+pub(crate) mod traffic;
 
 use crate::core::SourceError;
 

@@ -55,10 +55,9 @@ impl State {
         readonly: bool,
         clicked: bool,
     ) -> Effect {
-        if readonly {
-            return Effect::Notice(tr("commands.readonly"));
-        }
         let tree = match intent {
+            PageIntent::Copy(text) => return Effect::Copy(text),
+            _ if readonly => return Effect::Notice(tr("commands.readonly")),
             PageIntent::Terminate { tree } => tree,
             PageIntent::Notice(text) => return Effect::Notice(text),
             PageIntent::Change(change) => {

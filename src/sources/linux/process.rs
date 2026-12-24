@@ -52,7 +52,7 @@ impl ProcessSource for Sampler {
     }
 }
 
-struct Identities {
+pub(in crate::sources) struct Identities {
     cutoff: Option<u64>,
 }
 

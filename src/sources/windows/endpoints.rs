@@ -46,10 +46,10 @@ fn table(protocol: Protocol, family: u16) -> io::Result<Vec<u32>> {
     Err(io::ErrorKind::WouldBlock.into())
 }
 
-fn v4(ip: u32, port: u32) -> SocketAddr {
+pub(super) fn v4(ip: u32, port: u32) -> SocketAddr {
     SocketAddr::new(ip.to_ne_bytes().into(), u16::from_be(port as u16))
 }
-fn v6(ip: [u8; 16], scope: u32, port: u32) -> SocketAddr {
+pub(super) fn v6(ip: [u8; 16], scope: u32, port: u32) -> SocketAddr {
     SocketAddrV6::new(ip.into(), u16::from_be(port as u16), 0, u32::from_be(scope)).into()
 }
 

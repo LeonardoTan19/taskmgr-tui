@@ -9,7 +9,8 @@ pub use metrics::{
 mod process;
 
 pub use process::{
-    Application, ProcessField, ProcessKey, ProcessMetrics, ProcessRow, ProcessTarget, Termination,
+    Application, ProcessField, ProcessKey, ProcessMetrics, ProcessRow, ProcessTarget, Profile,
+    Termination,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

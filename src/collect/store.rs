@@ -108,6 +108,7 @@ pub struct Snapshot {
     pub startup: DomainView<Vec<Entry>>,
     pub endpoints: DomainView<Vec<crate::core::EndpointRow>>,
     pub sessions: DomainView<Vec<Entry>>,
+    pub traffic: DomainView<super::traffic::Traffic>,
     pub processes: DomainView<Vec<crate::core::ProcessRow>>,
 }
 
@@ -218,7 +219,23 @@ impl Store {
                     | sync(&view.networks, &mut frame.networks, since)
                     | sync(&view.gpus, &mut frame.gpus, since)
             }
-            Domain::Processes => latest!(processes),
+            Domain::Processes => {
+                let generation = self.subscriptions.inspection.lock().unwrap().generation;
+                let traffic = if view
+                    .traffic
+                    .data
+                    .as_ref()
+                    .is_some_and(|v| v.generation == generation)
+                {
+                    sync(&view.traffic, &mut frame.traffic, None)
+                } else {
+                    frame.traffic.data.take().is_some()
+                };
+                if !view.processes.changed(&frame.processes) {
+                    return traffic;
+                }
+                latest!(processes)
+            }
             Domain::Services => latest!(services),
             Domain::Startup => latest!(startup),
             Domain::Sessions => latest!(sessions),
@@ -266,7 +283,18 @@ impl Store {
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Subscriptions(Arc<()>);
+pub(crate) struct Subscriptions {
+    applications: Arc<()>,
+    pub(super) inspection: Arc<std::sync::Mutex<Inspection>>,
+}
+
+#[derive(Default)]
+pub(super) struct Inspection {
+    pub generation: u64,
+    pub target: Option<crate::core::ProcessTarget>,
+    pub connections: bool,
+    pub endpoints: DomainView<Vec<crate::core::EndpointRow>>,
+}
 
 /// Keep this guard alive while application metadata is needed.
 #[must_use]
@@ -283,12 +311,12 @@ impl Store {
 impl Subscriptions {
     fn subscribe(&self) -> ApplicationSubscription {
         ApplicationSubscription {
-            _request: Arc::downgrade(&self.0),
+            _request: Arc::downgrade(&self.applications),
         }
     }
 
     pub(crate) fn applications(&self) -> bool {
-        Arc::weak_count(&self.0) > 0
+        Arc::weak_count(&self.applications) > 0
     }
 }
 

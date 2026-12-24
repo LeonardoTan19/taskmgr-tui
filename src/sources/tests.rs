@@ -202,3 +202,58 @@ fn wts_enumeration_never_exposes_session_actions() {
         assert!(row.change.is_none());
     }
 }
+
+#[test]
+fn interactive_profile_is_targeted_and_independent_of_recording() {
+    let mut source = process_source();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let pid = std::process::id();
+    let (mut rows, target) = loop {
+        let rows = source
+            .sample(ProcessDemand::Details {
+                pid,
+                instance: None,
+            })
+            .unwrap();
+        let row = rows.iter().find(|r| r.key.pid == pid).unwrap();
+        if let Some(instance) = row.instance {
+            let target = ProcessTarget {
+                key: row.key,
+                instance,
+            };
+            break (rows, target);
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(100));
+    };
+    let mut inspector = Inspector::default();
+    inspector.enrich(
+        &mut rows,
+        Some(ProcessTarget {
+            instance: target.instance ^ 1,
+            ..target
+        }),
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r.metrics.as_ref().is_none_or(|m| m.profile.is_none()))
+    );
+    inspector.enrich(&mut rows, Some(target));
+    inspector.enrich(&mut rows, Some(target));
+    let metrics = rows
+        .iter()
+        .find(|r| r.key.pid == pid)
+        .unwrap()
+        .metrics
+        .as_ref()
+        .unwrap();
+    let profile = metrics.profile.as_ref().unwrap();
+    assert!(profile.exe.is_some() && profile.command.is_some());
+    assert!(profile.read_bps.is_some());
+    assert!(metrics.read_bps.is_none());
+    assert!(
+        rows.iter()
+            .filter(|r| r.key.pid != pid)
+            .all(|r| r.metrics.is_none())
+    );
+}
