@@ -69,6 +69,7 @@ fn render_terminal(
                 readonly: confirm.is_none(),
                 message: None,
                 confirm: confirm.map(|r| crate::ui::Dialog::Process(r, None)),
+                recording: None,
                 termination: "请求终止",
             },
         );
@@ -105,7 +106,7 @@ fn scrolls_by_the_visible_height_and_fits_after_resize() {
     let data = snapshot((11..50).map(|pid| row(pid, 1)).collect());
     draw(&mut page, &data, 80, 10, None);
     page.handle(PageAction::PageDown);
-    assert_eq!(page.selected(&data).unwrap().key.pid, 17);
+    assert_eq!(page.selected(&data).unwrap().key.pid, 18);
     page.handle(PageAction::End);
     let narrow = draw(&mut page, &data, 22, 5, None);
     assert!(narrow.contains("49"));
@@ -143,7 +144,7 @@ fn stale_data_keeps_metrics_and_error() {
 }
 
 #[test]
-fn status_bar_summarizes_the_selected_process() {
+fn selected_process_metrics_are_not_repeated_below_table() {
     crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let mut selected = row(2, 1);
@@ -152,11 +153,9 @@ fn status_bar_summarizes_the_selected_process() {
     page.on_snapshot(&data);
     page.handle(PageAction::Down);
     let text = draw(&mut page, &data, 120, 12, None);
-    let status = text.lines().nth(10).unwrap();
-    assert!(
-        status.contains("进程-2  PID 2  CPU 12.5%  内存 2.0 MiB"),
-        "{status}"
-    );
+    assert_eq!(text.matches("进程-2").count(), 1);
+    assert_eq!(text.matches("12.5%").count(), 1);
+    assert!(text.lines().last().unwrap().contains("i 完整详情"));
 }
 
 #[test]
@@ -250,7 +249,7 @@ fn header_focus_sort_direction_and_visible_columns() {
     let mut page = ProcessPage::default();
     let initial = draw(&mut page, &data, 90, 12, None);
     assert!(!initial.contains("排序"));
-    assert!(initial.contains("切换进程树"));
+    assert!(initial.contains("t 进程树"));
     page.handle(PageAction::Up);
     assert!(page.selected(&data).is_none());
     let header = draw(&mut page, &data, 90, 12, None);
@@ -526,9 +525,9 @@ fn drag_scrollbar_then_click_and_fold_a_tree() {
     draw(&mut page, &data, 80, 10, None);
     page.mouse(mouse(Up(Left), 79, 7));
     assert!(!page.mouse(mouse(Drag(Left), 79, 2)));
-    assert!(page.mouse(mouse(Down(Left), 4, 7)));
+    assert!(page.mouse(mouse(Down(Left), 4, 8)));
     assert_eq!(page.selected(&data).unwrap().key.pid, 40);
-    assert!(page.mouse(mouse(Down(Left), 2, 6)));
+    assert!(page.mouse(mouse(Down(Left), 2, 7)));
     assert_eq!(page.visible.len(), 39);
     assert_eq!(page.selected(&data).unwrap().key.pid, 39);
     draw(&mut page, &data, 22, 5, None);
@@ -548,6 +547,7 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
         readonly: false,
         message: None,
         confirm: None,
+        recording: None,
         termination: "kill",
     };
     let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
@@ -596,6 +596,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
         snapshot: &data,
         readonly: true,
         confirm: None,
+        recording: None,
         termination: "",
         message: None,
     };
@@ -821,7 +822,7 @@ fn inspector_buttons_follow_rendered_labels_and_resize() {
         crate::i18n::select(lang);
         let mut page = ProcessPage::default();
         draw(&mut page, &data, 100, 16, None);
-        assert_eq!(page.shortcut(98, 14), Some(Key(B::Inspect)));
+        assert!((0..100).any(|x| page.shortcut(x, 15) == Some(Key(B::Inspect))));
         page.handle(PageAction::Processes(super::ProcessAction::Inspect));
         for (width, perf, net) in [
             (
@@ -856,7 +857,7 @@ fn inspector_buttons_follow_rendered_labels_and_resize() {
         assert_eq!(page.shortcut(1, 10), None);
         page.handle(PageAction::End);
         draw(&mut page, &data, 50, 8, None);
-        assert_eq!(page.shortcut(1, 5), Some(Key(B::Reveal)));
+        assert_eq!(page.shortcut(1, 6), Some(Key(B::Reveal)));
     }
 }
 
@@ -890,4 +891,28 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
     assert!(show(4, 77, Ok(Some([2048, 4096]))).contains("TCP receive  2.0 KiB/s"));
     let failed = show(5, 77, Err(SourceError::Denied));
     assert!(failed.contains("TCP receive  —") && failed.contains(&SourceError::Denied.to_string()));
+}
+
+#[test]
+fn stale_warning_releases_its_row_on_recovery_and_readonly_help_hides_kill() {
+    use crate::config::keys::Binding as B;
+    use std::time::Duration;
+    crate::i18n::select("en-US");
+    let mut page = ProcessPage::default();
+    let mut data = snapshot((1..=30).map(|pid| row(pid, 1)).collect());
+    data.processes.interval = Duration::from_secs(1);
+    data.processes.sampled_instant = Some(Instant::now() - Duration::from_secs(5));
+    let stale = draw(&mut page, &data, 80, 24, None);
+    assert!(stale.contains("Stale data"));
+    assert_eq!(page.table.height, 21);
+    assert!(
+        !page
+            .menu()
+            .iter()
+            .any(|(b, _)| matches!(b, B::Kill | B::KillTree))
+    );
+    data.processes.sampled_instant = Some(Instant::now());
+    let live = draw(&mut page, &data, 80, 24, None);
+    assert!(!live.contains("Stale data"));
+    assert_eq!(page.table.height, 22);
 }

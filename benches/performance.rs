@@ -38,6 +38,7 @@ fn performance(c: &mut Criterion) {
         readonly: true,
         message: None,
         confirm: None,
+        recording: None,
         termination: "",
     };
     for (width, height) in [(80, 24), (160, 50)] {

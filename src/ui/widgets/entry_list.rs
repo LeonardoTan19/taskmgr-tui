@@ -271,7 +271,14 @@ impl<T: ListRow> EntryList<T> {
             return None;
         }
 
-        let [title, body, status, footer] = layout::regions(area);
+        let warning = status_bar::health(view);
+        let show_status = warning.is_some()
+            || ctx.message.is_some()
+            || self.filter.draft.is_some()
+            || !self.filter.is_empty()
+            || self.visible.is_empty()
+            || area.width < 54;
+        let [title, body, status, footer] = layout::regions(area, show_status);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
         let (position, _) = self.position();
@@ -279,7 +286,7 @@ impl<T: ListRow> EntryList<T> {
             frame,
             title,
             T::tab(&columns),
-            ctx.readonly,
+            ctx,
             format!("  {position}/{}", self.visible.len()),
         );
 
@@ -290,16 +297,9 @@ impl<T: ListRow> EntryList<T> {
         }
 
         let selected = self.selected_row(rows);
-        status_bar::draw(frame, status, ctx.message, || {
-            if let Some(text) = status_bar::health(view) {
-                return text;
-            }
+        status_bar::draw(frame, status, ctx.message, warning, || {
             if !self.filter.is_empty() {
-                return status_bar::filter(
-                    self.filter.text(),
-                    self.visible.is_empty(),
-                    self.returning,
-                );
+                return status_bar::filter(self.filter.text(), self.visible.len());
             }
             selected.map_or_else(|| tr("table.empty").into(), ListRow::summary)
         });
@@ -311,13 +311,14 @@ impl<T: ListRow> EntryList<T> {
             } else if !self.filter.is_empty() {
                 hints.push((B::Clear, tr("actions.clear")));
             }
-            if let Some((key, hint)) = action
+            if selected.is_some()
+                && let Some((key, hint)) = action
                 && (key == B::ShowOwner || (!ctx.readonly && view.state == SampleState::Ready))
             {
                 hints.push((key, tr(hint)));
             }
             hints.push((B::PageUp, tr("actions.page")));
-            self.shortcuts.draw(frame, footer, &hints, true);
+            self.shortcuts.draw(frame, footer, &hints, ctx);
         }
         Some(footer)
     }

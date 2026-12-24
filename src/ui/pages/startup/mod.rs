@@ -12,8 +12,8 @@ impl Page for StartupPage {
     fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
         self.list.shortcuts.at(x, y)
     }
-    fn advance_footer(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.list.shortcuts.advance(event)
+    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
+        &self.list.shortcuts.menu
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if self.details {
@@ -113,6 +113,7 @@ mod tests {
             readonly: false,
             message: None,
             confirm: None,
+            recording: None,
             termination: "",
         };
         let mut page = StartupPage::default();

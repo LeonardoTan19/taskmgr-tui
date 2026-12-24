@@ -81,11 +81,13 @@ taskmgr-tui --help        # 查看命令行选项
 
 各页面按键功能与 `[keybindings]` 配置方式详见[按键手册](docs/KEYBINDINGS.md)。
 
+实时监控时按 `?` 或点击底栏的「帮助」查看当前页操作。用方向键选择，按 `Enter` 执行，按 `Esc` 返回。
+
 <a id="性能录制"></a>
 
 ## 🎬 性能录制
 
-按 `o` 开始或停止系统录制，也可以用命令行录制：
+按 `o` 开始或停止系统录制，录制期间顶部显示 `● REC` 和时长。也可以用命令行录制：
 
 ```bash
 taskmgr-tui record --duration 30m --output run.jsonl

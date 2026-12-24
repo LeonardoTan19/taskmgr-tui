@@ -18,7 +18,7 @@ fn read_badge(width: usize, readonly: bool) -> Option<&'static str> {
     })
 }
 
-fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; Tab::ORDER.len()] {
+fn tab_labels(width: usize, readonly: bool, active: Tab) -> [Span<'static>; Tab::ORDER.len()] {
     let badge = read_badge(width, readonly);
     let labels = Tab::ORDER.map(Tab::labels);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
@@ -27,7 +27,18 @@ fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; Tab::ORDER.len()]
         .map(|(full, _)| Span::raw(*full).width() + 1)
         .sum::<usize>()
         + badge_width;
-    labels.map(|(full, short)| {
+    let compact = labels
+        .iter()
+        .map(|(_, short)| Span::raw(*short).width() + 1)
+        .sum::<usize>()
+        + badge_width
+        > width;
+    std::array::from_fn(|index| {
+        let tab = Tab::ORDER[index];
+        let (full, short) = labels[index];
+        if compact && tab != active {
+            return Span::raw("");
+        }
         let label = if width < needed {
             format!(" {short}")
         } else if width < needed + labels.len() {
@@ -39,23 +50,46 @@ fn tab_labels(width: usize, readonly: bool) -> [Span<'static>; Tab::ORDER.len()]
     })
 }
 
-pub fn tab_at(width: u16, readonly: bool, column: u16) -> Option<Tab> {
+pub fn tab_at(width: u16, readonly: bool, active: Tab, column: u16) -> Option<Tab> {
     let mut end = 0;
     Tab::ORDER
         .into_iter()
-        .zip(tab_labels(width.into(), readonly))
+        .zip(tab_labels(width.into(), readonly, active))
         .find_map(|(tab, span)| {
             end += span.width();
             (usize::from(column) < end).then_some(tab)
         })
 }
 
-pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info: String) {
+pub fn tabs_width(width: u16, ctx: &crate::ui::PageCtx<'_>) -> u16 {
+    width.saturating_sub(Span::raw(record_badge(width, ctx)).width() as u16)
+}
+
+fn record_badge<'a>(width: u16, ctx: &crate::ui::PageCtx<'a>) -> &'a str {
+    match ctx.recording {
+        Some(_) if width < 26 => "● REC",
+        Some(text) => text,
+        None => "",
+    }
+}
+
+pub fn tabs(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    active: Tab,
+    ctx: &crate::ui::PageCtx<'_>,
+    info: String,
+) {
     let mut line = Line::default();
-    let width = area.width as usize;
+    let readonly = ctx.readonly;
+    let recording = record_badge(area.width, ctx);
+    let width = usize::from(tabs_width(area.width, ctx));
     let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
-    for (tab, span) in Tab::ORDER.into_iter().zip(tab_labels(width, readonly)) {
+    for (tab, span) in Tab::ORDER
+        .into_iter()
+        .zip(tab_labels(width, readonly, active))
+    {
         line.push_span(if tab == active {
             span.black().bg(palette().accent).bold()
         } else {
@@ -72,6 +106,7 @@ pub fn tabs(frame: &mut Frame<'_>, area: Rect, active: Tab, readonly: bool, info
         free
     };
     line.push_span(" ".repeat(padding));
+    line.push_span(recording.red().bold());
     if let Some(badge) = badge {
         line.push_span(Span::raw(badge).black().bg(Color::Yellow).bold());
     }
@@ -88,6 +123,7 @@ pub enum Control {
 #[derive(Default)]
 pub struct Shortcuts {
     buttons: Vec<(Rect, Control)>,
+    pub menu: Vec<(B, &'static str)>,
     more: Rect,
     page: usize,
 }
@@ -120,58 +156,85 @@ impl Shortcuts {
         frame: &mut Frame<'_>,
         area: Rect,
         actions: &[(B, &'static str)],
-        navigation: bool,
+        ctx: &crate::ui::PageCtx<'_>,
     ) {
-        let actions: Vec<_> = actions
-            .iter()
-            .map(|&(binding, label)| hint(binding, label))
-            .collect();
-        self.render(frame, area, &actions, navigation);
+        self.menu.clear();
+        if ctx.recording.is_some() {
+            self.menu.push((B::Record, tr("actions.stop")));
+        }
+        self.menu
+            .extend(actions.iter().copied().filter(|&(key, label)| {
+                !label.is_empty() && !(ctx.recording.is_some() && key == B::RecordProcess)
+            }));
+        let local_count = self.menu.len();
+        let header = actions.iter().any(|(key, _)| *key == B::Sort);
+        if !header {
+            self.menu.push((B::Up, tr("actions.select")));
+            if !self.menu.iter().any(|(key, _)| *key == B::PageUp) {
+                self.menu.push((B::PageUp, tr("actions.page")));
+            }
+        }
+        self.menu.extend([
+            (B::Home, tr("settings.fields.keybindings.list.home")),
+            (B::End, tr("settings.fields.keybindings.list.end")),
+            (
+                B::NextTab,
+                tr("settings.fields.keybindings.global.next_tab"),
+            ),
+            (
+                B::PrevTab,
+                tr("settings.fields.keybindings.global.prev_tab"),
+            ),
+            (B::Settings, tr("settings.title")),
+            (B::Refresh, tr("actions.refresh")),
+            (B::Reload, tr("actions.reload")),
+            (B::Language, tr("actions.language")),
+        ]);
+        if ctx.recording.is_none() {
+            self.menu.push((B::Record, tr("actions.record")));
+        }
+        self.menu.push((B::Quit, tr("actions.quit")));
+        let mut footer = vec![];
+        let mut remaining = usize::from(area.width);
+        let mut tail = vec![];
+        for item in [
+            hint(B::Help, tr("actions.help")),
+            hint(B::Quit, tr("actions.quit")),
+        ] {
+            if size(&item) <= remaining {
+                remaining -= size(&item);
+                tail.push(item);
+            }
+        }
+        for &(key, label) in &self.menu[..local_count] {
+            if matches!(
+                key,
+                B::PageUp
+                    | B::RecordProcess
+                    | B::KillTree
+                    | B::ShowNetwork
+                    | B::FoldAll
+                    | B::Detail
+            ) {
+                continue;
+            }
+            let item = hint(key, label);
+            if size(&item) <= remaining {
+                remaining -= size(&item);
+                footer.push(item);
+            }
+        }
+        self.render(frame, area, &footer, &tail);
     }
 
-    pub fn render(
-        &mut self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        actions: &[Hint],
-        navigation: bool,
-    ) {
+    pub fn render(&mut self, frame: &mut Frame<'_>, area: Rect, actions: &[Hint], tail: &[Hint]) {
         self.buttons.clear();
         let mut line = Line::default();
-        let common = [
-            hint(B::NextTab, tr("actions.tabs")),
-            hint(B::Settings, tr("settings.title")),
-            hint(B::Up, tr("actions.select")),
-            hint(B::Refresh, tr("actions.refresh")),
-            hint(B::Quit, tr("actions.quit")),
-            hint(B::Record, tr("actions.record")),
-            hint(B::Reload, tr("actions.reload")),
-            hint(B::Language, tr("actions.language")),
-        ];
         let width = area.width as usize;
-        let size = |(key, label, _): &Hint| {
-            Span::raw(key.as_str()).width() + Span::raw(*label).width() + 2
-        };
-        let common = if navigation { &common[..] } else { &[] };
-        let total = actions
-            .iter()
-            .chain(common)
-            .filter(|(_, label, _)| !label.is_empty())
-            .map(size)
-            .sum::<usize>();
+        let total = actions.iter().chain(tail).map(size).sum::<usize>();
         let more = total > width && width >= 5;
         let limit = if more { width - 4 } else { width };
-        // Keep common navigation on the first page alongside local actions.
-        let split = if more && navigation {
-            actions.len().min(2)
-        } else {
-            actions.len()
-        };
-        let items = actions[..split]
-            .iter()
-            .chain(common)
-            .chain(&actions[split..])
-            .filter(|(_, label, _)| !label.is_empty());
+        let items = actions.iter().chain(tail);
         self.more = Rect::default();
         // Keep the page switch in the same cells on every page, including the last.
         let mut pages = vec![Vec::new()];
@@ -194,6 +257,9 @@ impl Shortcuts {
             frame.render_widget(" »» ".black().bg(palette().accent), self.more);
         }
         for &hint @ (key, label, binding) in &pages[self.page] {
+            if tail.first() == Some(hint) {
+                line.push_span(" ".repeat(width.saturating_sub(total)));
+            }
             let mut rect = Rect::new(
                 area.x + line.width() as u16 + 1,
                 area.y,
@@ -218,7 +284,12 @@ impl Shortcuts {
                 self.buttons.push((rect, *binding));
             }
             line.push_span(" ");
-            line.push_span(Span::raw(key.clone()).fg(palette().accent).bold());
+            let color = if matches!(binding, Control::Key(B::Kill | B::KillTree)) {
+                Color::LightRed
+            } else {
+                palette().accent
+            };
+            line.push_span(Span::raw(key.clone()).fg(color).bold());
             line.push_span(format!(" {label}"));
         }
         let area = Rect {
@@ -227,6 +298,10 @@ impl Shortcuts {
         };
         frame.render_widget(Paragraph::new(line).bg(palette().panel).gray(), area);
     }
+}
+
+fn size((key, label, _): &Hint) -> usize {
+    Span::raw(key.as_str()).width() + Span::raw(*label).width() + 2
 }
 
 pub type Hint = (String, &'static str, Control);
@@ -270,7 +345,7 @@ impl Shortcuts {
                 ("Enter".into(), tr("actions.apply"), Control::Accept),
                 ("Esc".into(), tr("actions.cancel"), Control::Cancel),
             ],
-            false,
+            &[],
         );
     }
 }

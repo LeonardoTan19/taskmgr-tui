@@ -115,7 +115,7 @@ fn run_loop(
         let progress = state
             .recording
             .as_ref()
-            .map(|r| (r.start.elapsed().as_secs(), r.samples()));
+            .map(|r| r.start.elapsed().as_secs());
         dirty |= displayed_recording != progress;
         let want_apps =
             state.pages.active == crate::ui::Tab::Processes && state.pages.processes.applications();
@@ -151,31 +151,19 @@ fn run_loop(
         let age = state.pages.status_age(&state.displayed);
         if changed || dirty || age != displayed_age || state.pages.prepare_chart_tick(now) {
             displayed_recording = progress;
-            let status = progress.map(|(seconds, count)| {
-                let elapsed = format!(
-                    "{:02}:{:02}:{:02}",
+            let recording = progress.map(|seconds| {
+                format!(
+                    "● REC {:02}:{:02}:{:02}",
                     seconds / 3600,
                     seconds / 60 % 60,
                     seconds % 60
-                );
-                let mut text = msg!(
-                    "recording.progress",
-                    elapsed = elapsed,
-                    count = count,
-                    key = crate::config::keys::Binding::Record.label()
-                );
-                if let Some((message, _)) = &notice {
-                    text.push_str(" · ");
-                    text.push_str(message);
-                }
-                text
+                )
             });
             let ctx = PageCtx {
                 snapshot: &state.displayed,
                 readonly: executor.is_readonly(),
-                message: status
-                    .as_deref()
-                    .or_else(|| notice.as_ref().map(|(text, _)| text.as_str())),
+                recording: recording.as_deref(),
+                message: notice.as_ref().map(|(text, _)| text.as_str()),
                 confirm: state.pending.as_ref().map(|p| p.dialog()),
                 termination: tr(if cfg!(windows) {
                     "processes.confirmation.force"

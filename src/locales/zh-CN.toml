@@ -5,6 +5,8 @@ cancel = "取消"
 clear = "清除"
 detail = "详情"
 filter = "过滤"
+fold_all = "全部展开/折叠"
+help = "帮助"
 language = "语言"
 page = "翻页"
 quit = "退出"
@@ -12,7 +14,7 @@ record = "录制"
 refresh = "刷新"
 reload = "重载"
 select = "选择"
-tabs = "切页"
+stop = "停止录制"
 toggle = "展开/折叠"
 
 [app]
@@ -79,7 +81,7 @@ title = " 确认操作 "
 
 [filter]
 edit = " 过滤 %{input}▏"
-list = " %{clear} %{action}  过滤 %{filter}  %{result}"
+list = "过滤 %{filter}  (%{count})"
 
 [inspector]
 command = "命令行"
@@ -116,12 +118,10 @@ protocol = "协议"
 tcp_state = "TCP 状态"
 
 [performance]
-current = " 当前指标 "
 empty = "%{name} · 暂无数据"
 history = " 历史 · "
 no_devices = "%{name} · 未发现设备"
 now = "现在"
-title = " 性能类别 / 设备 "
 
 [performance.actions]
 category = "类别"
@@ -177,7 +177,6 @@ reselect_hint = " %{keys} 重新选择进程"
 selection_required = "请先选择进程"
 sort_hint = " 按%{column}%{order}排序"
 started = " PPID %{parent}  启动时间 %{start}"
-status = " %{name}  PID %{pid}  CPU %{cpu}  内存 %{memory}"
 tree = "进程树  "
 view_only = "仅供查看"
 wait_for_refresh = "请等待进程列表刷新成功"
@@ -190,11 +189,12 @@ first_row = "返回首行"
 header = "表头"
 kill = "结束"
 kill_tree = "结束进程树"
-list = "切换进程列表"
+list = "进程列表"
 network = "网络"
+quick_view = "快速查看"
 record_process = "录制进程"
 sort = "排序/反向"
-tree = "切换进程树"
+tree = "进程树"
 
 [processes.confirmation]
 force = "强制终止"
@@ -205,7 +205,7 @@ tree_summary = "根 PID %{pid} 共 %{n} 个"
 unsaved_warning = "未保存的工作可能丢失"
 
 [processes.filter]
-descendants = " %{clear} %{action}  %{key} 后代%{state}  过滤 %{filter}"
+descendants = "后代 %{state}"
 descendants_off = "关"
 descendants_on = "开"
 
@@ -221,7 +221,6 @@ waiting_for_exit = "正在等待进程 %{pid} 退出…"
 [recording]
 active = "录制中"
 failed = "录制失败"
-progress = "● REC %{elapsed} · %{count} 条 · %{key} 停止"
 samples_saved = "已保存 %{count} 条样本"
 saved = "已保存"
 unverified_process = "无法核验进程实例"
@@ -239,10 +238,9 @@ invalid_footer = "缺少有效 footer"
 
 [sampling]
 error = "采集失败：%{error}"
-interval = " %{state} · 间隔 %{interval}"
 last_updated = " · 上次更新于 %{seconds} 秒前"
 loading = "正在采样…"
-ready = "采样正常"
+stale = "数据过期 · 上次更新 %{seconds} 秒前"
 stopped = "采样已停止"
 worker_stopped = "采样线程已停止"
 
@@ -303,6 +301,7 @@ startup = "启动项采样间隔"
 system = "系统采样间隔"
 
 [settings.fields.keybindings.global]
+help = "帮助"
 language = "切换语言"
 next_tab = "下一页"
 prev_tab = "上一页"
@@ -478,7 +477,6 @@ unknown = "未知"
 [table]
 cannot_toggle = "当前条目不可切换"
 empty = "暂无条目"
-no_match = "无匹配条目"
 wait_for_refresh = "请等待列表刷新成功"
 
 [table.columns]

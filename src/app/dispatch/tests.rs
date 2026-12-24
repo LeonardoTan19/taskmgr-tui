@@ -102,6 +102,7 @@ fn draw(state: &mut State, snapshot: Snapshot, width: u16) {
                 confirm: state.pending.as_ref().map(Pending::dialog),
                 message: None,
                 readonly: false,
+                recording: None,
                 termination: "请求终止",
             },
         )
@@ -158,6 +159,7 @@ fn mouse_always_confirms_and_preserves_the_displayed_process() {
     for readonly in [true, false] {
         draw(&mut state, frame(1), 220);
         press(&mut state, crossterm::event::KeyCode::Home);
+        draw(&mut state, frame(1), 220);
         assert_eq!(
             click_control(&mut state, Key(Binding::Kill), false),
             Effect::Redraw
@@ -452,6 +454,7 @@ fn shared_tabs_and_filters_keep_the_visible_target() {
                     readonly: false,
                     confirm: None,
                     message: None,
+                    recording: None,
                     termination: "",
                 },
             )
@@ -469,8 +472,7 @@ fn shared_tabs_and_filters_keep_the_visible_target() {
             "服务",
             "启动项",
             "登录会话",
-            "Tab 切页",
-            "r 刷新",
+            "? 帮助",
             "q 退出",
         ] {
             assert!(text.contains(label), "{label} missing in {text}");
@@ -539,6 +541,7 @@ fn remapped_keys_drive_hints_header_filter_and_modal() {
     use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
     let config = r#"
         [global]
+        help="F1"
         refresh=["Ctrl+r","F6"]
         reload="F8"
         [list]
@@ -568,6 +571,7 @@ fn remapped_keys_drive_hints_header_filter_and_modal() {
                     readonly: false,
                     message: None,
                     confirm: None,
+                    recording: None,
                     termination: "",
                 },
             )
@@ -577,10 +581,16 @@ fn remapped_keys_drive_hints_header_filter_and_modal() {
         term.backend().to_string()
     };
     let text = render(&mut state);
-    for label in ["/ 过滤", "F2 表头", "Alt+k 结束", "Ctrl+r 刷新", "F8 重载"] {
+    for label in ["/ 过滤", "F2 表头", "Alt+k 结束", "F1 帮助"] {
         assert!(text.contains(label), "{label} in {text}");
     }
-    for code in [Char('f'), Char('x'), Delete, Char('r'), F(5)] {
+    press(&mut state, F(1));
+    render(&mut state);
+    press(&mut state, End);
+    let menu = render(&mut state);
+    assert!(menu.contains("Ctrl+r/F6") && menu.contains("F8") && menu.contains("重载"));
+    press(&mut state, Esc);
+    for code in [Char('?'), Char('f'), Char('x'), Delete, Char('r'), F(5)] {
         assert_eq!(lookup(&state, code), None);
     }
     assert_eq!(press(&mut state, F(6)), Effect::Refresh);
@@ -673,4 +683,32 @@ fn sampled_target_stays_bound_through_redraw_and_command_execution() {
     assert!(
         matches!(done, CommandDone::Processes(results) if results == [(original, Ok(Termination::Skipped))])
     );
+}
+
+#[test]
+fn help_is_modal_and_runs_only_the_selected_action() {
+    use crate::{config::keys::Binding as B, ui::Control::Key};
+    use crossterm::event::KeyCode::*;
+    let mut state = State {
+        skip_confirmation: true,
+        ..Default::default()
+    };
+    draw(&mut state, frame(1), 80);
+    press(&mut state, Char('?'));
+    draw(&mut state, frame(1), 80);
+    assert_eq!(lookup(&state, Char('x')), None);
+    assert_eq!(lookup(&state, Tab), None);
+    assert_eq!(press(&mut state, Enter), Effect::Redraw);
+    assert!(state.pages.editing());
+    press(&mut state, Esc);
+    draw(&mut state, frame(1), 80);
+    click_control(&mut state, Key(B::Help), false);
+    draw(&mut state, frame(1), 80);
+    assert_eq!(
+        click_control(&mut state, Key(B::KillTree), false),
+        Effect::Redraw
+    );
+    assert!(state.pending.is_some());
+    assert!(state.pages.help.is_none());
+    assert_eq!(lookup(&state, Char('?')), None);
 }

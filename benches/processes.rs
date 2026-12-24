@@ -53,6 +53,7 @@ fn processes(c: &mut Criterion) {
         readonly: true,
         message: None,
         confirm: None,
+        recording: None,
         termination: "",
     };
     let mut pages = Pages::default();

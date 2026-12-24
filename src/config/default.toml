@@ -39,6 +39,7 @@ language = "L"
 settings = "F3"
 next_tab = "Tab"
 prev_tab = "Shift+Tab"
+help = "?"
 
 [keybindings.list]
 up = ["Up", "k"]

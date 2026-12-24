@@ -45,7 +45,19 @@ impl ProcessPage {
         } else {
             0
         };
-        let [title, body, status, keys] = layout::regions(area);
+        let warning = status_bar::health(&ctx.snapshot.processes).filter(|status| {
+            !self.visible.is_empty() || !matches!(status, status_bar::Status::Loading)
+        });
+        let current = self.selected(ctx.snapshot);
+        let filtered = !self.view.filter.is_empty();
+        let show_status = warning.is_some()
+            || ctx.message.is_some()
+            || filtered
+            || self.view.filter.draft.is_some()
+            || self.header.is_some()
+            || self.on_group()
+            || (current.is_none() && !self.visible.is_empty());
+        let [title, body, status, keys] = layout::regions(area, show_status);
         let [outer, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
@@ -63,7 +75,7 @@ impl ProcessPage {
             frame,
             title,
             Tab::Processes,
-            ctx.readonly,
+            ctx,
             format!(
                 "  {}{position}/{}  {}",
                 if self.applications() {
@@ -74,7 +86,14 @@ impl ProcessPage {
                     ""
                 },
                 self.visible.len(),
-                self.view.sort_label()
+                if COLUMNS[..=self.last_column]
+                    .iter()
+                    .any(|column| column.field == self.view.sort)
+                {
+                    String::new()
+                } else {
+                    self.view.sort_label()
+                }
             ),
         );
         let visible = self
@@ -145,22 +164,7 @@ impl ProcessPage {
             self.shortcuts.editor(frame, status, keys, input);
             return;
         }
-        let button = Span::raw(format!(
-            " {} {} ",
-            B::Inspect.label(),
-            tr("inspector.title")
-        ));
-        let width = button.width() as u16;
-        let show_button = self.selected(ctx.snapshot).is_some()
-            && ctx.confirm.is_none()
-            && status.width >= width.saturating_add(16);
-        let [status, inspect] =
-            Layout::horizontal([Fill(1), Length(if show_button { width } else { 0 })])
-                .areas(status);
-        status_bar::draw(frame, status, ctx.message, || {
-            if let Some(text) = status_bar::health(&ctx.snapshot.processes) {
-                return text;
-            }
+        status_bar::draw(frame, status, ctx.message, warning, || {
             if let Some(index) = self.header {
                 let column = COLUMNS[index].field;
                 let reversed = self.view.sort == column && !self.view.reversed;
@@ -175,41 +179,23 @@ impl ProcessPage {
                     order = tr(order)
                 );
             }
-            if !self.view.filter.is_empty() {
-                if self.view.mode != ProcessMode::Tree {
-                    return status_bar::filter(
-                        self.view.filter.text(),
-                        self.visible.is_empty(),
-                        self.returning,
-                    );
+            if filtered {
+                let mut text = status_bar::filter(self.view.filter.text(), self.matches);
+                if self.view.mode == ProcessMode::Tree {
+                    let state = tr(if self.view.descendants {
+                        "processes.filter.descendants_on"
+                    } else {
+                        "processes.filter.descendants_off"
+                    });
+                    text.push_str("  ");
+                    text.push_str(&msg!("processes.filter.descendants", state = state));
                 }
-                return msg!(
-                    "processes.filter.descendants",
-                    clear = B::Clear.label(),
-                    action = tr(if self.returning {
-                        "actions.back"
-                    } else {
-                        "actions.clear"
-                    }),
-                    key = B::Descendants.label(),
-                    state = if self.view.descendants {
-                        tr("processes.filter.descendants_on")
-                    } else {
-                        tr("processes.filter.descendants_off")
-                    },
-                    filter = self.view.filter.text()
-                );
-            }
-            if rows.is_empty() {
-                return tr("processes.empty").into();
+                return text;
             }
             if self.on_group() {
                 return tr("processes.group_memory_hint").into();
             }
-            self.selected(ctx.snapshot).map_or_else(
-                || msg!("processes.reselect_hint", keys = B::Up.hint_label()),
-                process_status,
-            )
+            msg!("processes.reselect_hint", keys = B::Up.hint_label())
         });
         if let Some(crate::ui::Dialog::Process(target, count)) = ctx.confirm {
             if count.is_some() && area.width < 36 {
@@ -230,125 +216,59 @@ impl ProcessPage {
                     (B::Down, tr("processes.actions.first_row")),
                     (B::Clear, tr("actions.back")),
                 ],
-                false,
+                ctx,
             );
         } else {
-            self.shortcuts.draw(
-                frame,
-                keys,
-                &[
-                    (B::Filter, tr("actions.filter")),
-                    (
-                        B::Inspect,
-                        if !show_button && self.selected(ctx.snapshot).is_some() {
-                            tr("inspector.title")
-                        } else {
-                            ""
-                        },
-                    ),
-                    (
-                        B::Clear,
-                        if self.returning {
-                            tr("actions.back")
-                        } else if self.view.filter.is_empty() {
-                            ""
-                        } else {
-                            tr("actions.clear")
-                        },
-                    ),
-                    (
-                        B::Descendants,
-                        if !self.view.filter.is_empty() && self.view.mode == ProcessMode::Tree {
-                            tr("processes.actions.descendants")
-                        } else {
-                            ""
-                        },
-                    ),
-                    (
-                        B::Tree,
-                        tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
-                            "processes.actions.apps"
-                        } else if self.view.mode != ProcessMode::List {
-                            "processes.actions.list"
-                        } else {
-                            "processes.actions.tree"
-                        }),
-                    ),
-                    (
-                        B::Fold,
-                        if (self.view.mode == ProcessMode::Tree || self.on_group())
-                            && self.view.filter.is_empty()
-                        {
-                            tr("actions.toggle")
-                        } else {
-                            ""
-                        },
-                    ),
-                    (
-                        B::RecordProcess,
-                        if self.on_group() {
-                            ""
-                        } else {
-                            tr("processes.actions.record_process")
-                        },
-                    ),
-                    (B::Header, tr("processes.actions.header")),
-                    (
-                        B::Detail,
-                        if self.on_group() {
-                            ""
-                        } else {
-                            tr("actions.detail")
-                        },
-                    ),
-                    (
-                        B::ShowNetwork,
-                        if self.on_group() {
-                            ""
-                        } else {
-                            tr("processes.actions.network")
-                        },
-                    ),
-                    (
-                        B::Kill,
-                        if ctx.readonly || self.on_group() {
-                            ""
-                        } else {
-                            tr("processes.actions.kill")
-                        },
-                    ),
-                    (
-                        B::KillTree,
-                        if ctx.readonly || self.on_group() {
-                            ""
-                        } else {
-                            tr("processes.actions.kill_tree")
-                        },
-                    ),
-                ],
-                true,
-            );
-            if show_button {
-                frame.render_widget(
-                    button.bold().fg(palette().accent).bg(palette().selection),
-                    inspect,
-                );
-                self.shortcuts.add(inspect, B::Inspect);
+            let mut hints = vec![];
+            if self.returning {
+                hints.push((B::Clear, tr("actions.back")));
+            } else if filtered {
+                hints.push((B::Clear, tr("actions.clear")));
             }
+            hints.push((B::Filter, tr("actions.filter")));
+            if current.is_some() {
+                hints.push((B::Inspect, tr("inspector.title")));
+            }
+            if filtered && self.view.mode == ProcessMode::Tree {
+                hints.push((B::Descendants, tr("processes.actions.descendants")));
+            }
+            if !filtered
+                && let Some(index) = selected
+                && matches!(self.visible[start + index].marker, "▸ " | "▾ ")
+            {
+                hints.push((B::Fold, tr("actions.toggle")));
+            }
+            hints.push((
+                B::Tree,
+                tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
+                    "processes.actions.apps"
+                } else if self.view.mode != ProcessMode::List {
+                    "processes.actions.list"
+                } else {
+                    "processes.actions.tree"
+                }),
+            ));
+            hints.push((B::Header, tr("processes.actions.header")));
+            if !filtered && self.view.mode != ProcessMode::List {
+                hints.push((B::FoldAll, tr("actions.fold_all")));
+            }
+            if let Some(row) = current {
+                hints.push((B::Detail, tr("processes.actions.quick_view")));
+                if !row.exited {
+                    hints.push((B::ShowNetwork, tr("processes.actions.network")));
+                    hints.push((B::RecordProcess, tr("processes.actions.record_process")));
+                    if !ctx.readonly
+                        && row.target().is_some()
+                        && ctx.snapshot.processes.state == SampleState::Ready
+                    {
+                        hints.push((B::Kill, tr("processes.actions.kill")));
+                        hints.push((B::KillTree, tr("processes.actions.kill_tree")));
+                    }
+                }
+            }
+            self.shortcuts.draw(frame, keys, &hints, ctx);
         }
     }
-}
-
-fn process_status(row: &ProcessRow) -> String {
-    msg!(
-        "processes.status",
-        name = clean_name(&row.name),
-        pid = row.key.pid,
-        cpu = row
-            .cpu_percent
-            .map_or_else(|| "—".into(), |v| format!("{v:.1}%")),
-        memory = bytes(row.memory_bytes)
-    )
 }
 
 pub(super) fn indent(table: Rect, depth: usize) -> usize {

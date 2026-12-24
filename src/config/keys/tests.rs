@@ -40,7 +40,8 @@ fn every_default_alias_resolves_in_its_own_context() {
         assert!(!aliases.is_empty(), "{path}");
         for focus in focuses {
             let active = match binding {
-                Quit | Refresh | Reload | Language | Settings | Record | NextTab | PrevTab => true,
+                Help | Quit | Refresh | Reload | Language | Settings | Record | NextTab
+                | PrevTab => true,
                 Down | Home | End => focus != Focus::SettingsOption,
                 Up => !matches!(focus, Focus::Header | Focus::SettingsOption),
                 PageUp | PageDown => !matches!(

@@ -328,12 +328,12 @@ impl Inspector {
         ctx: &PageCtx<'_>,
         shortcuts: &mut chrome::Shortcuts,
     ) {
-        let [tabs, body, status, footer] = layout::regions(frame.area());
+        let [tabs, body, _, footer] = layout::regions(frame.area(), false);
         chrome::tabs(
             frame,
             tabs,
             Tab::Processes,
-            ctx.readonly,
+            ctx,
             format!("  PID {}  {}", self.row.key.pid, clean_name(&self.row.name)),
         );
         let [header, area] =
@@ -393,6 +393,25 @@ impl Inspector {
             status_notice = None;
         }
         frame.render_widget(heading, header);
+        let warning = status_notice
+            .map(|text| status_bar::Status::Warning(text.to_owned()))
+            .or_else(|| status_bar::health(&ctx.snapshot.processes))
+            .or_else(|| {
+                if self.section == Section::Performance && self.state == State::Live {
+                    self.traffic_error
+                        .map(|error| status_bar::Status::Error(format!("TCP · {error}")))
+                        .or_else(|| status_bar::health(&ctx.snapshot.traffic))
+                } else if self.section == Section::Connections && self.state == State::Live {
+                    status_bar::health(&ctx.snapshot.endpoints)
+                } else {
+                    None
+                }
+            });
+        let [area, status] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(warning.is_some() || ctx.message.is_some())),
+        ])
+        .areas(area);
         let width = usize::from(area.width.saturating_sub(2));
         let fields = match self.section {
             Section::Overview => self.overview(),
@@ -484,25 +503,7 @@ impl Inspector {
             area,
         );
         self.scroll.draw(frame, area, self.lines.len(), self.offset);
-        status_bar::draw(frame, status, ctx.message, || {
-            status_notice
-                .map(str::to_owned)
-                .or_else(|| status_bar::health(&ctx.snapshot.processes))
-                .or_else(|| {
-                    if self.section == Section::Performance && self.state == State::Live {
-                        self.traffic_error
-                            .map(|error| format!("TCP · {error}"))
-                            .or_else(|| status_bar::health(&ctx.snapshot.traffic))
-                    } else if self.section == Section::Connections && self.state == State::Live {
-                        status_bar::health(&ctx.snapshot.endpoints)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_else(|| {
-                    format!("PID {}  {}", self.row.key.pid, clean_name(&self.row.name))
-                })
-        });
+        status_bar::draw(frame, status, ctx.message, warning, String::new);
         shortcuts.draw(
             frame,
             footer,
@@ -529,7 +530,7 @@ impl Inspector {
                     },
                 ),
             ],
-            true,
+            ctx,
         );
         // The footer resets the shortcut map. Register only the visible command label.
         if let Some((line, len)) = command_button

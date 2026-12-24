@@ -1,3 +1,4 @@
+mod help;
 mod network;
 pub mod page;
 pub(super) mod performance;
@@ -24,6 +25,8 @@ macro_rules! register_pages {
             saved: Option<Box<SavedPage>>,
             screen: ratatui::layout::Rect,
             readonly: bool,
+            tabs_width: u16,
+            pub(crate) help: Option<help::Help>,
         }
 
         impl Tab {
@@ -118,14 +121,8 @@ impl Pages {
     }
 
     pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
-        use crate::collect::{DomainView, SampleState};
-        fn stale<T>(view: &DomainView<T>) -> Option<u64> {
-            match view.state {
-                SampleState::Failed(_) | SampleState::Stopped => {
-                    view.sampled_instant.map(|t| t.elapsed().as_secs())
-                }
-                _ => None,
-            }
+        fn stale<T>(view: &crate::collect::DomainView<T>) -> Option<u64> {
+            super::widgets::status_bar::age(view).map(|age| age.as_secs())
         }
         if self.settings.is_some() || self.screen.is_empty() {
             return None;
@@ -208,6 +205,9 @@ impl Pages {
         {
             return None;
         }
+        if let Some(help) = &self.help {
+            return help.at(event.column, event.row);
+        }
         let control = self.current().shortcut(event.column, event.row)?;
         let modal = self.editing() || self.confirm_visible();
         (modal != matches!(control, crate::ui::Control::Key(_))).then_some(control)
@@ -224,10 +224,12 @@ impl Pages {
         if let Some(page) = self.settings.as_mut() {
             return page.mouse(event);
         }
-        if !self.screen.is_empty()
-            && self.entered == Some(self.active)
-            && self.current_mut().advance_footer(event)
-        {
+        if let Some(help) = &mut self.help {
+            match event.kind {
+                ScrollUp => help.navigate(PageAction::Up),
+                ScrollDown => help.navigate(PageAction::Down),
+                _ => return false,
+            }
             return true;
         }
         if !self.accepts_mouse() {
@@ -235,8 +237,12 @@ impl Pages {
         }
         if event.kind == Down(Left)
             && event.row == self.screen.y
-            && let Some(tab) =
-                crate::ui::widgets::chrome::tab_at(self.screen.width, self.readonly, event.column)
+            && let Some(tab) = crate::ui::widgets::chrome::tab_at(
+                self.tabs_width,
+                self.readonly,
+                self.active,
+                event.column,
+            )
         {
             let changed = self.active != tab;
             self.switch_to(tab);
@@ -257,6 +263,13 @@ impl Pages {
         };
         self.readonly = ctx.readonly;
         let enter = self.entered.replace(self.active) != Some(self.active);
-        self.current_mut().render(enter, frame, ctx)
+        self.tabs_width = super::widgets::chrome::tabs_width(area.width, ctx);
+        self.current_mut().render(enter, frame, ctx);
+        if self.screen.is_empty() {
+            self.help = None;
+        } else if let Some(mut help) = self.help.take() {
+            help.draw(frame, self.current().menu());
+            self.help = Some(help);
+        }
     }
 }

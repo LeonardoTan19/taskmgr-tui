@@ -34,7 +34,20 @@ pub(super) enum Effect {
 impl State {
     pub fn dispatch(&mut self, action: Action, readonly: bool) -> Effect {
         let clicked = matches!(action, Action::Click(_));
+        if !matches!(action, Action::Help | Action::HelpMove(_)) {
+            self.pages.help = None;
+        }
         match action {
+            Action::Help => {
+                self.pages.toggle_help();
+                Effect::Redraw
+            }
+            Action::HelpMove(nav) => {
+                if let Some(help) = &mut self.pages.help {
+                    help.navigate(nav);
+                }
+                Effect::Redraw
+            }
             Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
             Action::Language => Effect::Language,
@@ -68,6 +81,7 @@ impl State {
                     readonly,
                     confirm: None,
                     message: None,
+                    recording: None,
                     termination: "",
                 };
                 let Some(intent) = self.pages.handle(action, &ctx) else {

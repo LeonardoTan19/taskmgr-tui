@@ -51,18 +51,16 @@ impl PerformancePage {
             }
             _ => metric(ctx.snapshot, &self.rows[self.selected], window),
         };
-        let [title, body, status, keys] = layout::regions(area);
-        chrome::tabs(frame, title, Tab::Performance, ctx.readonly, String::new());
-        let [list, detail] = if body.width >= 68 {
+        let [title, body, status, keys] =
+            layout::regions(area, ctx.message.is_some() || metric.status.is_some());
+        chrome::tabs(frame, title, Tab::Performance, ctx, String::new());
+        let side_by_side = body.width >= 68;
+        let [list, detail] = if side_by_side {
             Layout::horizontal([Length(24), Fill(1)]).areas(body)
         } else {
             Layout::vertical([Length((body.height / 3).clamp(1, 5)), Fill(1)]).areas(body)
         };
-        let height = usize::from(if list.height >= 3 {
-            list.height - 2
-        } else {
-            list.height
-        });
+        let height = usize::from(list.height);
         self.offset = crate::ui::widgets::selection::offset(
             self.offset,
             self.selected,
@@ -81,32 +79,40 @@ impl PerformancePage {
                     .bold(),
             )
             .highlight_symbol("› ");
-        let mut viewport = list;
         let mut menu_area = list;
-        if list.height >= 3 {
-            let block = Block::bordered().title(tr("performance.title"));
-            viewport = block.inner(list);
-            viewport.width += 1; // Draw the track on the right border.
-            menu = menu.block(block);
-        } else if self.rows.len() > usize::from(list.height) {
+        if side_by_side {
+            menu = menu.block(Block::new().borders(ratatui::widgets::Borders::RIGHT));
+        } else if self.rows.len() > height {
             menu_area.width -= 1;
         }
         let mut state = ListState::default().with_selected(Some(self.selected - self.offset));
         frame.render_stateful_widget(menu, menu_area, &mut state);
-        self.scroll
-            .draw(frame, viewport, self.rows.len(), self.offset);
+        self.scroll.draw(frame, list, self.rows.len(), self.offset);
         self.next_column = draw_metric(frame, detail, &metric, window);
-        status_bar::draw(frame, status, ctx.message, || metric.status.clone());
+        status_bar::draw(
+            frame,
+            status,
+            ctx.message,
+            metric.status.clone(),
+            String::new,
+        );
         self.last_metric = Some(metric);
         self.shortcuts.draw(
             frame,
             keys,
             &[
-                (B::Toggle, tr("actions.toggle")),
+                (
+                    B::Toggle,
+                    if self.rows[self.selected].count > 0 {
+                        tr("actions.toggle")
+                    } else {
+                        ""
+                    },
+                ),
                 (B::Left, tr("performance.actions.level")),
                 (B::PageUp, tr("performance.actions.category")),
             ],
-            true,
+            ctx,
         );
     }
 }
@@ -118,14 +124,12 @@ pub(super) fn draw_metric(
     window: Window,
 ) -> Option<Instant> {
     let [summary, chart] = Layout::vertical([
-        Length(((metric.detail.lines().count() + 2) as u16).min(area.height)),
+        Length((metric.detail.lines().count() as u16).min(area.height)),
         Fill(1),
     ])
     .areas(area);
     frame.render_widget(
-        Paragraph::new(metric.detail.clone())
-            .block(Block::bordered().title(tr("performance.current")))
-            .fg(palette().accent),
+        Paragraph::new(metric.detail.clone()).fg(palette().accent),
         summary,
     );
     if metric.series.is_empty() || chart.height < 4 || chart.width < 18 {
@@ -139,7 +143,9 @@ pub(super) fn draw_metric(
     if legend.width() + 10 <= chart.width as usize {
         legend.spans.insert(0, Span::raw(tr("performance.history")));
     }
-    let block = Block::bordered().title(legend);
+    let block = Block::new()
+        .borders(ratatui::widgets::Borders::TOP)
+        .title(legend);
     let inner = block.inner(chart);
     frame.render_widget(block, chart);
     let max = match metric.unit {

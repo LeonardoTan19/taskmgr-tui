@@ -288,6 +288,7 @@ mod tests {
             readonly: true,
             message: None,
             confirm: None,
+            recording: None,
             termination: "",
         };
         let mut pages = Pages::default();
@@ -304,7 +305,7 @@ mod tests {
             ];
             let contents = [
                 tr("processes.loading"),
-                tr("performance.title"),
+                "CPU",
                 tr("services.columns.description"),
                 tr("startup.columns.source"),
                 tr("sessions.columns.terminal"),

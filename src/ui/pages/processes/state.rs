@@ -43,6 +43,7 @@ pub struct ProcessPage {
     pub(super) header: Option<usize>,
     pub(super) last_column: usize,
     pub(super) visible: Vec<Visible>,
+    pub(super) matches: usize,
     pub(super) detail: bool,
     pub(super) inspector: Option<Box<super::inspector::Inspector>>,
     pub history_points: Option<usize>,
@@ -109,6 +110,7 @@ impl ProcessPage {
             // selection identity, but never use indices from the old frame.
             self.rows = None;
             self.visible.clear();
+            self.matches = 0;
             self.tree.take();
             return;
         };
@@ -141,6 +143,11 @@ impl ProcessPage {
 
     fn rebuild(&mut self, rows: &[ProcessRow], select_first: bool) {
         self.visible = self.view.flatten(rows, &self.tree);
+        self.matches = if self.view.filter.is_empty() || self.view.mode == ProcessMode::List {
+            self.visible.len()
+        } else {
+            self.visible.iter().filter(|row| row.matched).count()
+        };
         self.cursor = self.cursor.min(self.visible.len().saturating_sub(1));
         if select_first {
             // Ancestors are shown for context and may be unrelated to the query.

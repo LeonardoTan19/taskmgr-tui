@@ -15,7 +15,7 @@ use ratatui::{
 
 impl SettingsPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, message: Option<&str>) {
-        let [title, body, status, hints] = layout::regions(frame.area());
+        let [title, body, status, hints] = layout::regions(frame.area(), true);
         let colors = palette();
         let category = &self.menu[self.category];
         let group_label =
@@ -262,7 +262,7 @@ impl SettingsPage {
             }),
             status,
         );
-        self.shortcuts.render(frame, hints, &actions, false);
+        self.shortcuts.render(frame, hints, &actions, &[]);
         if let Some((left, right)) = arrows
             && let Some(y) = self.field_lines[self.row].checked_sub(self.list.offset())
             && y < usize::from(rows.height)

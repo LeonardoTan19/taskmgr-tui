@@ -50,12 +50,13 @@ pub struct PageCtx<'a> {
     pub readonly: bool,
     pub message: Option<&'a str>,
     pub confirm: Option<Dialog<'a>>,
+    pub recording: Option<&'a str>,
     pub termination: &'a str,
 }
 
 pub trait Page {
     fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control>;
-    fn advance_footer(&mut self, event: crossterm::event::MouseEvent) -> bool;
+    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)];
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool;
     fn editing(&self) -> bool {
         false

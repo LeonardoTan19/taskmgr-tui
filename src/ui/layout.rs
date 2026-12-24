@@ -4,8 +4,8 @@ use ratatui::layout::{
 };
 
 /// Tab bar, page body, status and key hints.
-pub(super) fn regions(area: Rect) -> [Rect; 4] {
-    Layout::vertical([Length(1), Fill(1), Length(1), Length(1)]).areas(area)
+pub(super) fn regions(area: Rect, status: bool) -> [Rect; 4] {
+    Layout::vertical([Length(1), Fill(1), Length(u16::from(status)), Length(1)]).areas(area)
 }
 
 /// Rendering and pointer routing must agree when only the resize notice fits.

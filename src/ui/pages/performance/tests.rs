@@ -32,6 +32,7 @@ fn render(page: &mut PerformancePage, s: &Snapshot, width: u16, height: u16) -> 
                     readonly: true,
                     message: None,
                     confirm: None,
+                    recording: None,
                     termination: "",
                 },
             )
@@ -46,7 +47,7 @@ fn handles_empty_failed_and_tiny_views() {
     let mut page = PerformancePage::default();
     let empty = render(&mut page, &s, 100, 24);
     assert!(
-        empty.lines().nth(2).unwrap().contains("CPU · 整机  —"),
+        empty.lines().nth(1).unwrap().contains("CPU · 整机  —"),
         "{empty}"
     );
     page.handle(PageAction::End);
@@ -140,7 +141,7 @@ fn disk_rates_and_swap_fit_summary() {
     assert!(
         memory
             .lines()
-            .nth(4)
+            .nth(3)
             .unwrap()
             .contains("交换区 1.0 KiB / 4.0 KiB"),
         "{memory}"
@@ -148,7 +149,7 @@ fn disk_rates_and_swap_fit_summary() {
     page.selected = 2;
     let disk = render(&mut page, &s, 100, 24);
     assert!(
-        disk.lines().nth(4).unwrap().contains("读取 2.0 KiB/s"),
+        disk.lines().nth(3).unwrap().contains("读取 2.0 KiB/s"),
         "{disk}"
     );
 }
@@ -337,7 +338,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
 
     let metric = Metric {
         detail: "磁盘".into(),
-        status: String::new(),
+        status: None,
         series: series.into(),
         unit: Unit::Rate,
     };
@@ -368,10 +369,10 @@ fn mouse_selects_devices_and_toggles_groups_inside_list_only() {
     let s = Snapshot::default();
     render(&mut page, &s, 100, 14);
     assert!(!page.mouse(mouse(Down(Left), 40, 3)));
-    assert!(page.mouse(mouse(Down(Left), 5, 3)));
+    assert!(page.mouse(mouse(Down(Left), 5, 2)));
     render(&mut page, &s, 100, 14);
     assert_eq!(page.rows.len(), 7);
-    assert!(page.mouse(mouse(Down(Left), 5, 4)));
+    assert!(page.mouse(mouse(Down(Left), 5, 3)));
     assert!(page.rows[page.selected].item == Some(Item::Ram));
     render(&mut page, &s, 49, 10);
     assert!(page.mouse(mouse(ScrollDown, 4, 2)));
@@ -558,7 +559,7 @@ fn disk_tree_separates_device_totals_partitions_and_mounts() {
     let screen = render(&mut page, &s, 110, 25);
     assert!(screen.contains("▸ sda"));
     assert!(!screen.contains("sda1"));
-    assert!(page.mouse(mouse(Down(Left), 5, 5)));
+    assert!(page.mouse(mouse(Down(Left), 5, 4)));
     let screen = render(&mut page, &s, 110, 25);
     assert!(screen.contains("sda2") && screen.contains("/alias"));
     assert_eq!(page.selected, 3);

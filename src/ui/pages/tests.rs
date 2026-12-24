@@ -10,6 +10,7 @@ fn filter_editor_owns_the_entire_status_line() {
         snapshot: &snapshot,
         readonly: false,
         confirm: None,
+        recording: None,
         termination: "",
         message: Some("accounts-daemon.service  Accounts Service"),
     };
@@ -82,6 +83,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                         snapshot: &snapshot,
                         readonly: false,
                         confirm: None,
+                        recording: None,
                         termination: "",
                         message,
                     };
@@ -91,9 +93,19 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                     }
                     let buf = terminal.backend().buffer();
                     let first = &buf[(0, 10)];
+                    if state == SampleState::Ready && message.is_none() {
+                        continue;
+                    }
                     assert_eq!(
                         (first.fg, first.bg),
-                        (Color::Yellow, Color::Reset),
+                        (
+                            if state == SampleState::Ready {
+                                Color::Gray
+                            } else {
+                                Color::LightRed
+                            },
+                            Color::Reset
+                        ),
                         "{tab:?}"
                     );
                     // Wide glyphs cover the next cell, which can still hold old text.
@@ -106,8 +118,9 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                     }
                     assert!(!text.starts_with(' '), "{tab:?}");
                     if message.is_some() {
-                        assert_eq!(text.trim_end(), "done�now");
-                    } else if state != SampleState::Ready {
+                        assert!(text.trim_end().ends_with("done�now"));
+                    }
+                    if state != SampleState::Ready {
                         assert!(
                             text.contains(reason) && text.contains(age),
                             "{tab:?} {text}"
@@ -152,6 +165,7 @@ fn list_pages_keep_independent_filters_and_selections() {
         readonly: false,
         message: None,
         confirm: None,
+        recording: None,
         termination: "",
     };
     let mut pages = Pages::default();
@@ -160,7 +174,14 @@ fn list_pages_keep_independent_filters_and_selections() {
         pages.active = tab;
         terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
         let buf = terminal.backend().buffer();
-        (0..80).map(|x| buf[(x, 10)].symbol()).collect::<String>()
+        let y = if tab == Tab::Startup {
+            10
+        } else {
+            (2..11).find(|&y| buf[(0, y)].symbol() == "›").unwrap()
+        };
+        (if tab == Tab::Startup { 0 } else { 2 }..80)
+            .map(|x| buf[(x, y)].symbol())
+            .collect::<String>()
     };
     show(&mut pages, Tab::Services);
     pages.handle(PageAction::Down, &ctx);
@@ -201,6 +222,7 @@ fn tab_clicks_follow_display_width_and_modal_focus() {
         snapshot: &data,
         readonly: true,
         confirm: None,
+        recording: None,
         termination: "",
         message: None,
     };
@@ -252,6 +274,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         snapshot: &data,
         readonly: false,
         confirm: None,
+        recording: None,
         termination: "",
         message: None,
     };
@@ -267,14 +290,14 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         term.draw(|f| pages.draw(f, &ctx)).unwrap();
         assert!(pages.mouse(mouse(Down(Left), 10, 4)));
         term.draw(|f| pages.draw(f, &ctx)).unwrap();
-        let status = (0..7)
-            .map(|x| term.backend().buffer()[(x, 8)].symbol())
-            .collect::<String>();
-        assert_eq!(status, "item-05");
-        assert!(pages.mouse(mouse(Down(Left), 79, 7)));
+        let buf = term.backend().buffer();
+        assert_eq!(buf[(0, 4)].symbol(), "›");
+        let name = (2..9).map(|x| buf[(x, 4)].symbol()).collect::<String>();
+        assert_eq!(name, "item-05");
+        assert!(pages.mouse(mouse(Down(Left), 79, 8)));
         term.draw(|f| pages.draw(f, &ctx)).unwrap();
-        assert_eq!(term.backend().buffer()[(79, 7)].symbol(), "█");
-        assert!(!pages.mouse(mouse(Down(Left), 20, 8)));
+        assert_eq!(term.backend().buffer()[(79, 8)].symbol(), "█");
+        assert!(!pages.mouse(mouse(Down(Left), 20, 9)));
     }
 }
 
@@ -288,6 +311,7 @@ fn footer_routes_visible_actions_and_isolates_filter_controls() {
         snapshot: &data,
         readonly: false,
         confirm: None,
+        recording: None,
         termination: "",
         message: None,
     };
@@ -296,20 +320,11 @@ fn footer_routes_visible_actions_and_isolates_filter_controls() {
     term.draw(|f| pages.draw(f, &ctx)).unwrap();
     let click = |x| mouse(MouseEventKind::Down(Left), x, 11);
     let actions: Vec<_> = (0..220).filter_map(|x| pages.shortcut(click(x))).collect();
-    for key in [
-        B::Filter,
-        B::Tree,
-        B::Detail,
-        B::Settings,
-        B::Refresh,
-        B::Kill,
-        B::KillTree,
-        B::RecordProcess,
-        B::Record,
-        B::Quit,
-        B::Reload,
-    ] {
+    for key in [B::Filter, B::Tree, B::Help, B::Quit] {
         assert!(actions.contains(&crate::ui::Control::Key(key)), "{key:?}");
+    }
+    for key in [B::Record, B::Reload, B::Settings, B::Detail, B::Kill] {
+        assert!(!actions.contains(&crate::ui::Control::Key(key)));
     }
     pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
     assert!(pages.shortcut(click(1)).is_none());
@@ -335,13 +350,14 @@ fn footer_routes_visible_actions_and_isolates_filter_controls() {
 }
 
 #[test]
-fn narrow_footer_cycles_and_keeps_both_directions_clickable() {
+fn narrow_help_scrolls_and_keeps_both_directions_clickable() {
     use crate::{collect::Snapshot, config::keys::Binding as B, ui::Control::Key};
     use ratatui::{Terminal, backend::TestBackend};
     let ctx = PageCtx {
         snapshot: &Snapshot::default(),
         readonly: false,
         confirm: None,
+        recording: None,
         termination: "",
         message: None,
     };
@@ -349,22 +365,24 @@ fn narrow_footer_cycles_and_keeps_both_directions_clickable() {
         crate::i18n::select(lang);
         let mut pages = Pages::default();
         let mut term = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        term.draw(|f| pages.draw(f, &ctx)).unwrap();
+        let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
+        assert!((0..40).any(|x| pages.shortcut(click(x, 11)) == Some(Key(B::Help))));
+        pages.toggle_help();
         let mut controls = vec![];
-        for _ in 0..10 {
+        for _ in 0..25 {
             term.draw(|f| pages.draw(f, &ctx)).unwrap();
-            let click = |x| mouse(MouseEventKind::Down(Left), x, 11);
-            controls.extend((0..40).filter_map(|x| pages.shortcut(click(x))));
-            assert!(pages.mouse(click(38)));
+            controls.extend((2..10).filter_map(|y| pages.shortcut(click(20, y))));
+            assert!(pages.mouse(mouse(MouseEventKind::ScrollDown, 3, 4)));
         }
         for key in [
             B::Up,
             B::Down,
             B::Settings,
             B::Quit,
-            B::KillTree,
             B::Reload,
             B::Language,
-            B::Detail,
+            B::Record,
         ] {
             assert!(controls.contains(&Key(key)), "{lang} {key:?}");
         }
@@ -416,6 +434,7 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
         readonly: true,
         message: None,
         confirm: None,
+        recording: None,
         termination: "",
     };
     let mut pages = Pages {
@@ -471,4 +490,72 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
     assert!(screen.contains("Running"));
     assert!(screen.contains("Example  [active/running]"));
     crate::i18n::select(original);
+}
+
+#[test]
+fn recording_and_notices_keep_the_last_row_visible() {
+    use crate::{
+        collect::{SampleState, Snapshot},
+        config::keys::Binding as B,
+        core::Entry,
+        ui::Control::Key,
+    };
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut data = Snapshot::default();
+    data.sessions.state = SampleState::Ready;
+    data.sessions.data = Some(
+        (0..100)
+            .map(|id| Entry {
+                name: format!("user-{id:02}"),
+                status: "idle".into(),
+                detail: String::new(),
+                change: None,
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    for lang in ["zh-CN", "en-US"] {
+        crate::i18n::select(lang);
+        let mut pages = Pages {
+            active: Tab::Sessions,
+            ..Default::default()
+        };
+        for (w, h) in [(80, 24), (160, 50), (40, 12)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let mut ctx = PageCtx {
+                snapshot: &data,
+                readonly: true,
+                message: None,
+                recording: Some("● REC 00:00:05"),
+                confirm: None,
+                termination: "",
+            };
+            terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+            pages.handle(PageAction::End, &ctx);
+            for message in [None, Some("done"), None] {
+                ctx.message = message;
+                terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+                let buf = terminal.backend().buffer();
+                let title = (0..w).map(|x| buf[(x, 0)].symbol()).collect::<String>();
+                assert!(title.contains("● REC 00:00:05"));
+                assert!(
+                    terminal
+                        .backend()
+                        .to_string()
+                        .contains(crate::i18n::tr("app.readonly_badge").trim())
+                );
+                let y = h - 2 - u16::from(message.is_some() || w < 54);
+                assert_eq!(buf[(0, y)].symbol(), "›");
+                assert_eq!(
+                    (2..9).map(|x| buf[(x, y)].symbol()).collect::<String>(),
+                    "user-99"
+                );
+                assert!((0..w).any(|x| pages.shortcut(mouse(
+                    MouseEventKind::Down(Left),
+                    x,
+                    h - 1
+                )) == Some(Key(B::Record))));
+            }
+        }
+    }
 }

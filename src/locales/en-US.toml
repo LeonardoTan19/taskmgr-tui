@@ -5,6 +5,8 @@ cancel = "Cancel"
 clear = "Clear"
 detail = "Details"
 filter = "Filter"
+fold_all = "Toggle all"
+help = "Help"
 language = "Lang"
 page = "Page"
 quit = "Quit"
@@ -12,7 +14,7 @@ record = "Record"
 refresh = "Refresh"
 reload = "Reload"
 select = "Select"
-tabs = "Tabs"
+stop = "Stop recording"
 toggle = "Toggle"
 
 [app]
@@ -79,7 +81,7 @@ title = " Confirm action "
 
 [filter]
 edit = " Filter %{input}▏"
-list = " %{clear} %{action}  Filter %{filter}  %{result}"
+list = "Filter %{filter}  (%{count})"
 
 [inspector]
 command = "Command line"
@@ -116,12 +118,10 @@ protocol = "Proto"
 tcp_state = "TCP state"
 
 [performance]
-current = " Current "
 empty = "%{name} · No data"
 history = " History · "
 no_devices = "%{name} · No devices"
 now = "Now"
-title = " Metrics / Devices "
 
 [performance.actions]
 category = "Group"
@@ -177,7 +177,6 @@ reselect_hint = " %{keys} Select a process"
 selection_required = "Select a process first"
 sort_hint = " Sort by %{column} %{order}"
 started = " PPID %{parent}  Started %{start}"
-status = " %{name}  PID %{pid}  CPU %{cpu}  Memory %{memory}"
 tree = "Tree  "
 view_only = "View only"
 wait_for_refresh = "Wait for a successful process refresh"
@@ -192,6 +191,7 @@ kill = "End"
 kill_tree = "End tree"
 list = "List"
 network = "Network"
+quick_view = "Quick view"
 record_process = "Record PID"
 sort = "Sort/reverse"
 tree = "Tree"
@@ -205,7 +205,7 @@ tree_summary = "Root PID %{pid} · %{n} total"
 unsaved_warning = "Unsaved work may be lost"
 
 [processes.filter]
-descendants = " %{clear} %{action}  %{key} Descendants %{state}  Filter %{filter}"
+descendants = "Descendants %{state}"
 descendants_off = "off"
 descendants_on = "on"
 
@@ -221,7 +221,6 @@ waiting_for_exit = "Waiting for process %{pid} to exit…"
 [recording]
 active = "Recording"
 failed = "Recording failed"
-progress = "● REC %{elapsed} · %{count} samples · %{key} Stop"
 samples_saved = "Saved %{count} samples"
 saved = "Saved"
 unverified_process = "Cannot verify process instance"
@@ -239,10 +238,9 @@ invalid_footer = "Missing/invalid footer"
 
 [sampling]
 error = "Sampling failed: %{error}"
-interval = " %{state} · Interval %{interval}"
 last_updated = " · Updated %{seconds}s ago"
 loading = "Sampling…"
-ready = "Sampling"
+stale = "Stale data · Updated %{seconds}s ago"
 stopped = "Sampler stopped"
 worker_stopped = "Sampler stopped"
 
@@ -303,6 +301,7 @@ startup = "Startup interval"
 system = "System interval"
 
 [settings.fields.keybindings.global]
+help = "Help"
 language = "Switch language"
 next_tab = "Next tab"
 prev_tab = "Previous tab"
@@ -478,7 +477,6 @@ unknown = "Unknown"
 [table]
 cannot_toggle = "This entry cannot be changed"
 empty = "No entries"
-no_match = "No matches"
 wait_for_refresh = "Wait for a successful refresh"
 
 [table.columns]

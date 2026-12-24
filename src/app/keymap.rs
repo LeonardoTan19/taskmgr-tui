@@ -7,6 +7,8 @@ use crate::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
+    Help,
+    HelpMove(PageAction),
     Quit,
     Record { process: bool },
     Language,
@@ -63,6 +65,28 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         }
         return (binding == Some(Binding::Reload)).then_some(Action::Reload);
     }
+    if let Some(help) = &pages.help {
+        if !press
+            && !matches!(
+                key.code,
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+            )
+        {
+            return None;
+        }
+        return Some(match key.code {
+            KeyCode::Esc => Action::Help,
+            KeyCode::Enter => return click(help.selected()?, false, pages),
+            KeyCode::Up => Action::HelpMove(PageAction::Up),
+            KeyCode::Down => Action::HelpMove(PageAction::Down),
+            KeyCode::PageUp => Action::HelpMove(PageAction::PageUp),
+            KeyCode::PageDown => Action::HelpMove(PageAction::PageDown),
+            KeyCode::Home => Action::HelpMove(PageAction::Home),
+            KeyCode::End => Action::HelpMove(PageAction::End),
+            _ if binding == Some(Binding::Help) => Action::Help,
+            _ => return None,
+        });
+    }
     let binding = binding?;
     if !press && !binding.repeatable() {
         return None;
@@ -100,6 +124,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
     use Binding::*;
     use PageAction::{Performance, Processes};
     Some(match binding {
+        Help => Action::Help,
         Quit => Action::Quit,
         Record | RecordProcess => Action::Record {
             process: binding == RecordProcess,

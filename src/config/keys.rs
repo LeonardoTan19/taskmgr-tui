@@ -62,6 +62,7 @@ macro_rules! registry {
     (@flag repeat) => { true };
 }
 registry! {
+    Help => "global.help", GLOBAL;
     Quit => "global.quit", GLOBAL;
     Refresh => "global.refresh", GLOBAL;
     Reload => "global.reload", GLOBAL;
@@ -243,6 +244,15 @@ pub fn resolve(key: Chord, focus: Focus) -> Option<Binding> {
     })
 }
 impl Binding {
+    pub fn labels(self) -> String {
+        ACTIVE.with_borrow(|keys| {
+            keys.0[&self]
+                .iter()
+                .map(|key| key.label())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+    }
     pub fn label(self) -> String {
         ACTIVE.with_borrow(|keys| keys.0[&self][0].label())
     }

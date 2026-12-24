@@ -15,11 +15,12 @@ use crate::{
 use ratatui::{Frame, style::Color};
 use state::{Item, Row};
 pub use state::{PerformanceAction, PerformancePage};
+use status_bar::health;
 use std::time::{Duration, Instant};
 
 struct Metric {
     detail: String,
-    status: String,
+    status: Option<status_bar::Status>,
     series: Vec<Series>,
     unit: Unit,
 }
@@ -35,12 +36,6 @@ struct Series {
     values: Vec<(Instant, f64)>,
 }
 
-fn visible_age<T, H>(domain: &DomainView<T, H>) -> Option<Duration> {
-    domain.sampled_instant.map(|t| t.elapsed()).filter(|age| {
-        domain.state != SampleState::Ready || *age > domain.interval.saturating_mul(3)
-    })
-}
-
 macro_rules! categories {
     ($($category:ident => $module:ident($domain:ident), $label:expr;)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,7 +49,7 @@ macro_rules! categories {
             }
 
             fn age(self, s: &crate::collect::Snapshot) -> Option<Duration> {
-                match self { $(Self::$category => visible_age(&s.$domain),)+ }
+                match self { $(Self::$category => status_bar::age(&s.$domain),)+ }
             }
         }
 
@@ -84,23 +79,6 @@ impl PerformancePage {
     }
 }
 
-fn health<T, H>(domain: &DomainView<T, H>) -> String {
-    if let Some(text) = status_bar::health(domain) {
-        return text;
-    }
-    let state = tr("sampling.ready");
-    if let Some(age) = visible_age(domain) {
-        return format!(
-            "{state}{}",
-            msg!("sampling.last_updated", seconds = age.as_secs())
-        );
-    }
-    msg!(
-        "sampling.interval",
-        state = state,
-        interval = format!("{:?}", domain.interval)
-    )
-}
 #[derive(Clone, Copy)]
 struct Window {
     origin: Instant,
@@ -170,8 +148,8 @@ impl crate::ui::Page for PerformancePage {
     fn shortcut(&self, x: u16, y: u16) -> Option<crate::ui::Control> {
         self.shortcuts.at(x, y)
     }
-    fn advance_footer(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.shortcuts.advance(event)
+    fn menu(&self) -> &[(crate::config::keys::Binding, &'static str)] {
+        &self.shortcuts.menu
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         let Some(hit) = self.scroll.hit(event, self.selected) else {
