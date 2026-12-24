@@ -9,7 +9,6 @@ use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    Tab(Tab),
     Next,
     Previous,
     Back,
@@ -19,7 +18,7 @@ pub(crate) enum Route {
 #[derive(Default)]
 pub(super) struct Router {
     back: VecDeque<Tab>,
-    forward: Vec<Tab>,
+    forward: VecDeque<Tab>,
     saved: Option<Box<SavedPage>>,
 }
 
@@ -47,69 +46,59 @@ impl Pages {
         }
     }
 
+    fn origin(&self) -> Tab {
+        match self.router.saved.as_deref() {
+            Some(SavedPage::Processes(_)) => Tab::Network,
+            Some(SavedPage::Network(_)) => Tab::Processes,
+            None => self.active,
+        }
+    }
+
     pub(crate) fn switch_to(&mut self, tab: Tab) -> bool {
-        self.route(Route::Tab(tab))
+        if tab == self.active {
+            return false;
+        }
+        let origin = self.origin();
+        if tab != origin {
+            let history = &mut self.router;
+            if history.back.len() == 64 {
+                history.back.pop_front();
+            }
+            history.back.push_back(origin);
+            history.forward.clear();
+        }
+        self.activate(tab)
     }
 
     pub(crate) fn route(&mut self, route: Route) -> bool {
         use Route::*;
-        let origin = match self.router.saved.as_deref() {
-            Some(SavedPage::Processes(_)) => super::Tab::Network,
-            Some(SavedPage::Network(_)) => super::Tab::Processes,
-            None => self.active,
+        let history = &mut self.router;
+        let (from, to) = match route {
+            Next | Previous => return self.switch_to(self.active.adjacent(route == Previous)),
+            Back if history.saved.is_some() => return self.activate(self.origin()),
+            Forward if history.saved.is_some() => return false,
+            Back => (&mut history.back, &mut history.forward),
+            Forward => (&mut history.forward, &mut history.back),
         };
-        let tab = match route {
-            Back if self.router.saved.is_some() => origin,
-            Forward if self.router.saved.is_some() => return false,
-            Back => {
-                let Some(tab) = self.router.back.pop_back() else {
-                    return false;
-                };
-                self.router.forward.push(origin);
-                tab
-            }
-            Forward => {
-                let Some(tab) = self.router.forward.pop() else {
-                    return false;
-                };
-                self.router.back.push_back(origin);
-                tab
-            }
-            Next | Previous | Tab(_) => {
-                let tab = match route {
-                    Tab(tab) => tab,
-                    _ => self.active.adjacent(route == Previous),
-                };
-                if tab == self.active {
-                    return false;
-                }
-                if tab != origin {
-                    if self.router.back.len() == 64 {
-                        self.router.back.pop_front();
-                    }
-                    self.router.back.push_back(origin);
-                    self.router.forward.clear();
-                }
-                tab
-            }
+        let Some(tab) = from.pop_back() else {
+            return false;
         };
-        self.activate(tab);
-        true
+        to.push_back(self.active);
+        self.activate(tab)
     }
 
-    fn activate(&mut self, tab: Tab) {
-        if tab != self.active {
-            self.processes.close_inspector();
-            if let Some(saved) = self.router.saved.take() {
-                match *saved {
-                    SavedPage::Processes(page) => self.processes = page,
-                    SavedPage::Network(page) => self.network = page,
-                }
+    fn activate(&mut self, tab: Tab) -> bool {
+        self.processes.close_inspector();
+        if let Some(saved) = self.router.saved.take() {
+            match *saved {
+                SavedPage::Processes(page) => self.processes = page,
+                SavedPage::Network(page) => self.network = page,
             }
-            self.active = tab;
-            self.entered = None;
-            self.clear_hover();
         }
+        self.active = tab;
+        self.entered = None;
+        self.clear_hover();
+        true
     }
 
     fn related(&mut self, ctx: &PageCtx<'_>) -> Option<PageIntent> {
@@ -120,7 +109,7 @@ impl Pages {
                 let Some(owner) = &row.owner else {
                     return Some(PageIntent::Notice(crate::i18n::tr("network.unknown_owner")));
                 };
-                self.active = Tab::Processes;
+                self.activate(Tab::Processes);
                 SavedPage::Processes(replace(
                     &mut self.processes,
                     processes::ProcessPage::for_owner(owner.pid),
@@ -134,13 +123,11 @@ impl Pages {
                 let mut page = network::NetworkPage::default();
                 page.list.returning = true;
                 page.list.filter.set(format!("pid={}", row.key.pid));
-                self.active = Tab::Network;
+                self.activate(Tab::Network);
                 SavedPage::Network(replace(&mut self.network, page))
             }
             _ => return None,
         };
-        self.entered = None;
-        self.clear_hover();
         self.router.saved = Some(Box::new(saved));
         None
     }
@@ -174,7 +161,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn history_follows_visits_and_discards_the_abandoned_branch() {
+    fn history_discards_abandoned_branches_and_limits_round_trips() {
         let mut pages = Pages::default();
         assert!(!pages.route(Route::Back));
         pages.switch_to(Tab::Network);
@@ -195,21 +182,19 @@ mod tests {
         assert!(!pages.route(Route::Forward));
         pages.route(Route::Previous);
         assert_eq!(pages.active, Tab::Network);
-    }
 
-    #[test]
-    fn history_is_bounded_even_after_continuous_scrolling() {
-        let mut pages = Pages::default();
+        // Overflow the history and traverse the entire retained range both ways.
         for _ in 0..200 {
             pages.route(Route::Next);
         }
-        for _ in 0..64 {
-            assert!(pages.route(Route::Back));
+        for direction in [Route::Back, Route::Forward] {
+            for step in 1..=64 {
+                assert!(pages.route(direction), "{direction:?} step {step}");
+            }
+            assert!(
+                !pages.route(direction),
+                "{direction:?} exceeded history limit"
+            );
         }
-        assert!(!pages.route(Route::Back));
-        for _ in 0..64 {
-            assert!(pages.route(Route::Forward));
-        }
-        assert!(!pages.route(Route::Forward));
     }
 }

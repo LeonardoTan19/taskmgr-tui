@@ -79,25 +79,18 @@ impl Shortcuts {
                 self.menu.push((B::PageUp, tr("actions.page")));
             }
         }
-        self.menu.extend([
-            (B::Home, tr("settings.fields.keybindings.list.home")),
-            (B::End, tr("settings.fields.keybindings.list.end")),
-            (
+        self.menu.extend(
+            [
+                B::Home,
+                B::End,
                 B::NextTab,
-                tr("settings.fields.keybindings.global.next_tab"),
-            ),
-            (
                 B::PrevTab,
-                tr("settings.fields.keybindings.global.prev_tab"),
-            ),
-            (
                 B::HistoryBack,
-                tr("settings.fields.keybindings.global.history_back"),
-            ),
-            (
                 B::HistoryForward,
-                tr("settings.fields.keybindings.global.history_forward"),
-            ),
+            ]
+            .map(|key| (key, key.description())),
+        );
+        self.menu.extend([
             (B::Settings, tr("settings.title")),
             (B::Refresh, tr("actions.refresh")),
             (B::Reload, tr("actions.reload")),
@@ -246,9 +239,10 @@ impl Shortcuts {
 
     pub fn editor(&mut self, frame: &mut Frame<'_>, status: Rect, keys: Rect, input: &str) {
         frame.render_widget(
-            Paragraph::new(super::editor::tail(
+            Paragraph::new(super::editor::clip(
                 msg!("filter.edit", input = input),
                 status.width.into(),
+                super::editor::Keep::End,
             ))
             .bg(palette().panel)
             .fg(palette().accent),

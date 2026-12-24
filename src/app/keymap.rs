@@ -190,18 +190,12 @@ mod tests {
 
     #[test]
     fn table_focus_routes_space_to_sort_and_escape_back_to_the_list() {
+        use crate::ui::testing::test_terminal;
         use crate::{collect::Snapshot, ui::PageCtx};
-        use ratatui::{Terminal, backend::TestBackend};
-        let ctx = PageCtx {
-            snapshot: &Snapshot::default(),
-            readonly: false,
-            recording: None,
-            message: None,
-            confirm: None,
-            termination: "",
-        };
+        let empty = Snapshot::default();
+        let ctx = PageCtx::test(&empty);
         let mut pages = Pages::default();
-        let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
+        let mut term = test_terminal(90, 12);
         for tab in [
             Tab::Services,
             Tab::Startup,
@@ -210,7 +204,7 @@ mod tests {
             Tab::Processes,
         ] {
             pages.switch_to(tab);
-            term.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+            pages.show(&mut term, &ctx);
             for (code, expected) in [
                 (KeyCode::Char('s'), PageAction::Header),
                 (KeyCode::Right, PageAction::ColumnRight),
@@ -245,36 +239,25 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_arrows_page_lists_on_press_and_repeat() {
-        for (code, action) in [
-            (KeyCode::Up, PageAction::PageUp),
-            (KeyCode::Down, PageAction::PageDown),
+    fn paging_repeats_but_fold_kill_and_confirm_require_a_press() {
+        use Action::{Confirm, Navigate};
+        use KeyCode::{Char, Down, Up};
+        use KeyEventKind::{Press, Release, Repeat};
+        use PageAction::{PageDown, PageUp, Processes};
+        use ProcessAction::{FoldAll, Kill};
+        let ctrl = KeyModifiers::CONTROL;
+        let plain = KeyModifiers::NONE;
+        for (code, mods, modal, action, repeats) in [
+            (Up, ctrl, false, Navigate(PageUp), true),
+            (Down, ctrl, false, Navigate(PageDown), true),
+            (Char(' '), ctrl, false, Navigate(Processes(FoldAll)), false),
+            (Char('x'), plain, false, Navigate(Processes(Kill)), false),
+            (Char('y'), plain, true, Confirm, false),
         ] {
-            for kind in [KeyEventKind::Press, KeyEventKind::Repeat] {
-                let key = KeyEvent::new_with_kind(code, KeyModifiers::CONTROL, kind);
-                assert_eq!(map(key, false), Some(Action::Navigate(action)));
-            }
-        }
-    }
-
-    #[test]
-    fn ctrl_space_toggles_all_folds() {
-        let key = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL);
-        assert_eq!(
-            map(key, false),
-            Some(Action::Navigate(PageAction::Processes(
-                ProcessAction::FoldAll
-            )))
-        );
-    }
-
-    #[test]
-    fn never_confirm_or_terminate_on_repeat_or_release() {
-        for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
-            for (code, modal) in [('x', false), ('y', true)] {
-                let key = KeyEvent::new_with_kind(KeyCode::Char(code), KeyModifiers::NONE, kind);
-                assert_eq!(map(key, modal), None);
-            }
+            let event = |kind| map(KeyEvent::new_with_kind(code, mods, kind), modal);
+            assert_eq!(event(Press).as_ref(), Some(&action), "{code:?}");
+            assert_eq!(event(Repeat), repeats.then_some(action), "{code:?}");
+            assert_eq!(event(Release), None, "{code:?}");
         }
     }
 }

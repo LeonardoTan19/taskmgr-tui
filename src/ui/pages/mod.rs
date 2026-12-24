@@ -39,10 +39,10 @@ macro_rules! register_pages {
             router: router::Router,
             pointer: Option<(u16, u16)>,
             hovered: Option<ratatui::layout::Rect>,
-            screen: ratatui::layout::Rect,
+            body_visible: bool,
             readonly: bool,
             confirming: bool,
-            tabs_width: u16,
+            tab_bar: ratatui::layout::Rect,
             pub(crate) help: Option<help::Help>,
         }
 
@@ -82,7 +82,7 @@ impl Pages {
         fn stale<T>(view: &crate::collect::DomainView<T>) -> Option<u64> {
             super::widgets::status_bar::age(view).map(|age| age.as_secs())
         }
-        if self.settings.is_some() || self.screen.is_empty() {
+        if self.settings.is_some() || !self.body_visible {
             return None;
         }
         match self.active {
@@ -125,13 +125,13 @@ impl Pages {
     }
 
     pub fn editing(&self) -> bool {
-        self.current().editing()
+        self.current().input().editing
     }
     pub fn confirm_visible(&self) -> bool {
-        self.current().confirm_visible()
+        self.current().input().confirming
     }
     pub fn focus(&self) -> crate::config::keys::Focus {
-        self.current().focus()
+        self.current().input().focus
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         self.confirming = ctx.confirm.is_some();
@@ -141,31 +141,22 @@ impl Pages {
             return;
         }
         let area = frame.area();
-        self.screen = if super::layout::fits(area, self.active) && ctx.confirm.is_none() {
-            area
-        } else {
-            Default::default()
-        };
+        self.body_visible = super::layout::fits(area, self.active) && !self.confirming;
         self.readonly = ctx.readonly;
-        let enter = self.entered.replace(self.active) != Some(self.active);
-        let tabs_fit = super::layout::fits(area, Tab::Processes);
-        self.tabs_width = if tabs_fit {
-            super::widgets::tabs::width(area.width, ctx)
-        } else {
-            0
-        };
-        self.current_mut().render(enter, frame, ctx);
+        self.entered = Some(self.active);
+        self.tab_bar = super::widgets::tabs::area(area, ctx);
+        self.current_mut().render(frame, ctx);
         // A narrower tab may still be reachable when this table cannot fit.
-        if self.screen.is_empty() && tabs_fit && !self.confirming {
+        if !self.body_visible && !self.tab_bar.is_empty() && !self.confirming {
             let [title, body, ..] = super::layout::regions(area, false);
             frame.render_widget(ratatui::widgets::Clear, area);
             super::widgets::tabs::draw(frame, title, self.active, ctx, String::new());
             frame.render_widget(crate::i18n::tr("app.terminal_too_small"), body);
         }
-        if self.screen.is_empty() {
+        if !self.body_visible {
             self.help = None;
         } else if let Some(mut help) = self.help.take() {
-            help.draw(frame, self.current().menu());
+            help.draw(frame, &self.current().input().shortcuts.menu);
             self.help = Some(help);
         }
         self.paint_hover(frame);

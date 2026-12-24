@@ -58,28 +58,32 @@ fn tab_labels(
     })
 }
 
-pub fn tab_at(width: u16, readonly: bool, active: Tab, column: u16) -> Option<(Tab, Rect)> {
-    let mut end = 0;
-    tab_labels(width.into(), readonly, active)
+pub fn tab_at(area: Rect, readonly: bool, active: Tab, column: u16) -> Option<(Tab, Rect)> {
+    let mut end = area.x;
+    tab_labels(area.width.into(), readonly, active)
         .into_iter()
         .find_map(|(tab, span)| {
             let start = end;
-            end = (end + span.width()).min(usize::from(width));
-            (usize::from(column) < end)
-                .then_some((tab, Rect::new(start as u16, 0, (end - start) as u16, 1)))
+            end = start.saturating_add(span.width() as u16).min(area.right());
+            (column < end).then_some((tab, Rect::new(start, area.y, end - start, 1)))
         })
 }
 
-pub fn width(width: u16, ctx: &crate::ui::PageCtx<'_>) -> u16 {
-    width.saturating_sub(Span::raw(record_badge(width, ctx)).width() as u16)
+pub fn area(screen: Rect, ctx: &crate::ui::PageCtx<'_>) -> Rect {
+    if !crate::ui::layout::fits(screen, Tab::Processes) {
+        return Rect::default();
+    }
+    let (width, _) = split_recording(screen.width, ctx);
+    Rect::new(screen.x, screen.y, width, 1)
 }
 
-fn record_badge<'a>(width: u16, ctx: &crate::ui::PageCtx<'a>) -> &'a str {
-    match ctx.recording {
+fn split_recording<'a>(width: u16, ctx: &crate::ui::PageCtx<'a>) -> (u16, &'a str) {
+    let badge = match ctx.recording {
         Some(_) if width < 26 => "● REC",
         Some(text) => text,
         None => "",
-    }
+    };
+    (width.saturating_sub(Span::raw(badge).width() as u16), badge)
 }
 
 pub fn draw(
@@ -91,8 +95,8 @@ pub fn draw(
 ) {
     let mut line = Line::default();
     let readonly = ctx.readonly;
-    let recording = record_badge(area.width, ctx);
-    let width = usize::from(width(area.width, ctx));
+    let (width, recording) = split_recording(area.width, ctx);
+    let width = usize::from(width);
     let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     for (tab, span) in tab_labels(width, readonly, active) {

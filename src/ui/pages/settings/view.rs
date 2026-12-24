@@ -6,7 +6,10 @@ use crate::{
     ui::{
         layout,
         theme::{self, palette},
-        widgets::{editor, shortcuts},
+        widgets::{
+            editor::{Keep, clip},
+            shortcuts,
+        },
     },
 };
 use ratatui::{
@@ -106,13 +109,14 @@ impl SettingsPage {
                 self.list.select(Some(items.len()));
             }
             let field = &group.fields[field_index];
-            let label = Span::raw(editor::label(
+            let label = Span::raw(clip(
                 label(
                     "fields",
                     &format!("{}.{}", group.name, field.key),
                     &field.key,
                 ),
                 width,
+                Keep::Start,
             ));
             let pad = width.saturating_sub(label.width()).max(1);
             let text = match &self.draft {
@@ -129,7 +133,7 @@ impl SettingsPage {
             };
             let available = (rows.width as usize).saturating_sub(label.width() + pad + 2);
             let value = if i == self.row && matches!(self.draft, Some(Draft::Text(_))) {
-                editor::tail(value, available)
+                clip(value, available, Keep::End)
             } else {
                 value
             };

@@ -1,5 +1,5 @@
 //! Resolve controls in display order. Hover and left-click share the same target.
-use super::{InputLayer, Pages, Route, Tab, page::PageAction};
+use super::{InputLayer, Pages, Tab, page::PageAction};
 use crate::ui::{Control, widgets::tabs};
 use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
 use ratatui::layout::Rect;
@@ -24,11 +24,11 @@ impl Pages {
         if self.entered != Some(self.active) {
             return None;
         }
-        if layer == InputLayer::Page && y == self.screen.y && x < self.tabs_width {
-            return tabs::tab_at(self.tabs_width, self.readonly, self.active, x)
+        if layer == InputLayer::Page && self.tab_bar.contains((x, y).into()) {
+            return tabs::tab_at(self.tab_bar, self.readonly, self.active, x)
                 .map(|(tab, area)| (area, Target::Tab(tab)));
         }
-        if self.screen.is_empty() && !input.confirming {
+        if !self.body_visible && !input.confirming {
             return None;
         }
         if let InputLayer::Help(_) = layer {
@@ -130,17 +130,12 @@ impl Pages {
             InputLayer::Filter | InputLayer::Confirmation => false,
             InputLayer::Page if self.entered != Some(self.active) => false,
             InputLayer::Page
-                if event.row == self.screen.y
-                    && event.column < self.tabs_width
+                if self.tab_bar.contains((event.column, event.row).into())
                     && matches!(event.kind, ScrollUp | ScrollDown) =>
             {
-                self.route(if event.kind == ScrollUp {
-                    Route::Previous
-                } else {
-                    Route::Next
-                })
+                self.switch_to(self.active.adjacent(event.kind == ScrollUp))
             }
-            InputLayer::Page => !self.screen.is_empty() && self.current_mut().mouse(event),
+            InputLayer::Page => self.body_visible && self.current_mut().mouse(event),
         };
         if changed && matches!(event.kind, Down(Left) | Drag(Left)) {
             self.clear_hover();

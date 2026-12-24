@@ -107,8 +107,8 @@ macro_rules! msg {
 mod tests {
     use super::*;
     use crate::common::LANGUAGE_CHOICES;
+    use crate::ui::testing::test_terminal;
     use crate::ui::{PageCtx, Pages, Tab};
-    use ratatui::{Terminal, backend::TestBackend};
     use std::collections::BTreeMap;
 
     type Translations = BTreeMap<String, String>;
@@ -283,16 +283,9 @@ mod tests {
     #[test]
     fn redraw_all_pages_in_every_locale_without_missing_placeholders() {
         let snapshot = crate::collect::Snapshot::default();
-        let ctx = PageCtx {
-            snapshot: &snapshot,
-            readonly: true,
-            message: None,
-            confirm: None,
-            recording: None,
-            termination: "",
-        };
+        let ctx = PageCtx::read_only(&snapshot);
         let mut pages = Pages::default();
-        let mut terminal = Terminal::new(TestBackend::new(120, 16)).unwrap();
+        let mut terminal = test_terminal(120, 16);
         for (tag, _) in LOCALES {
             select(tag);
             let tabs = [
@@ -313,7 +306,7 @@ mod tests {
             ];
             for (tab, content) in Tab::ORDER.into_iter().zip(contents) {
                 pages.active = tab;
-                terminal.draw(|frame| pages.draw(frame, &ctx)).unwrap();
+                pages.show(&mut terminal, &ctx);
                 let text = terminal.backend().to_string();
                 assert!(
                     tabs.iter().all(|label| text.contains(label.trim()))

@@ -13,6 +13,8 @@ pub use pages::{
     processes::{ProcessSort, ProcessView},
 };
 mod layout;
+#[cfg(test)]
+pub(crate) mod testing;
 mod text;
 pub mod theme;
 mod widgets;

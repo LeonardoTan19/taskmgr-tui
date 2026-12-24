@@ -1,11 +1,11 @@
 use super::*;
 use crate::collect::history::Project;
+use crate::ui::testing::test_terminal;
 use crate::ui::widgets::metric_card::draw_metric;
 use crate::{
     collect::Snapshot,
     core::{DiskInfo, SourceError, SystemInfo},
 };
-use ratatui::{Terminal, backend::TestBackend};
 use std::{sync::Arc, time::Duration};
 
 fn metric(s: &Snapshot, row: &Row) -> Metric {
@@ -21,21 +21,9 @@ fn metric(s: &Snapshot, row: &Row) -> Metric {
 }
 
 fn render(page: &mut PerformancePage, s: &Snapshot, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let mut terminal = test_terminal(width, height);
     terminal
-        .draw(|f| {
-            page.draw(
-                f,
-                &PageCtx {
-                    snapshot: s,
-                    readonly: true,
-                    message: None,
-                    confirm: None,
-                    recording: None,
-                    termination: "",
-                },
-            )
-        })
+        .draw(|f| page.draw(f, &PageCtx::read_only(s)))
         .unwrap();
     terminal.backend().to_string()
 }
@@ -277,7 +265,7 @@ fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
     page.update(&s);
     let m = super::metric(&s, &page.rows[0], window);
     assert_eq!(m.series[0].values.len(), 2);
-    let mut term = Terminal::new(TestBackend::new(90, 22)).unwrap();
+    let mut term = test_terminal(90, 22);
     term.draw(|f| {
         draw_metric(f, f.area(), &m, window);
     })
@@ -296,7 +284,7 @@ fn fixed_window_clips_history_and_draws_vertical_braille_bars() {
 
 #[test]
 fn mouse_selects_devices_and_toggles_groups_inside_list_only() {
-    use crate::ui::{Page, pages::tests::mouse};
+    use crate::ui::{Page, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let mut page = PerformancePage::default();
     let s = Snapshot::default();
@@ -385,7 +373,7 @@ fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
 fn disk_tree_separates_device_totals_partitions_and_mounts() {
     crate::i18n::select("zh-CN");
     use crate::core::{DiskKind::*, DiskLayout};
-    use crate::ui::{Page, pages::tests::mouse};
+    use crate::ui::{Page, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
     let row = |id: &str, kind, parent: Option<&str>, read| DiskInfo {
         id: id.into(),

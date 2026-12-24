@@ -71,31 +71,9 @@ impl Help {
         let previous = self.selected();
         self.entries.clear();
         for &(key, label) in menu {
-            let pair = match key {
-                B::Up => Some((
-                    tr("settings.fields.keybindings.list.up"),
-                    tr("settings.fields.keybindings.list.down"),
-                )),
-                B::PageUp => Some((
-                    tr("settings.fields.keybindings.list.page_up"),
-                    tr("settings.fields.keybindings.list.page_down"),
-                )),
-                B::Left => Some((
-                    tr("settings.fields.keybindings.performance.left"),
-                    tr("settings.fields.keybindings.performance.right"),
-                )),
-                B::ColumnLeft => Some((
-                    tr("settings.fields.keybindings.processes.left"),
-                    tr("settings.fields.keybindings.processes.right"),
-                )),
-                B::SectionLeft => Some((
-                    tr("settings.fields.keybindings.inspector.previous"),
-                    tr("settings.fields.keybindings.inspector.next"),
-                )),
-                _ => None,
-            };
-            if let Some((a, b)) = pair {
-                self.entries.extend([(key, a), (key.paired().unwrap(), b)]);
+            if let Some(other) = key.paired() {
+                self.entries
+                    .extend([(key, key.description()), (other, other.description())]);
             } else {
                 self.entries.push((key, label));
             }
@@ -199,11 +177,11 @@ impl Help {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::{Terminal, backend::TestBackend};
+    use crate::ui::testing::test_terminal;
 
     #[test]
     fn popup_preserves_live_background_and_clears_split_wide_characters() {
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let mut terminal = test_terminal(80, 24);
         let mut help = Help::default();
         let entries = [(B::Filter, "Filter"), (B::Quit, "Quit")];
         for value in ["10%", "25%"] {

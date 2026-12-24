@@ -180,16 +180,16 @@ impl ListRow for EndpointRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::testing::test_terminal;
     use crate::{
         collect::{SampleState, Snapshot},
         core::{Owner, Protocol},
-        ui::FilterAction,
+        ui::testing::filter_actions,
     };
-    use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
     fn pid_sort_tracks_the_field_across_resize_and_refresh() {
-        use crate::ui::pages::tests::mouse;
+        use crate::ui::testing::mouse;
         use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
         crate::i18n::select("en-US");
         let row = |pid: Option<u32>| EndpointRow {
@@ -207,16 +207,9 @@ mod tests {
         snapshot.endpoints.data = Some(vec![row(Some(10)), row(None), row(Some(2))].into());
         let mut page = NetworkPage::default();
         let render = |page: &mut NetworkPage, snapshot: &Snapshot, width: u16| {
-            let mut term = Terminal::new(TestBackend::new(width, 12)).unwrap();
-            let ctx = PageCtx {
-                snapshot,
-                readonly: true,
-                confirm: None,
-                message: None,
-                termination: "",
-                recording: None,
-            };
-            term.draw(|f| page.render(false, f, &ctx)).unwrap();
+            let mut term = test_terminal(width, 12);
+            let ctx = PageCtx::read_only(snapshot);
+            term.draw(|f| page.render(f, &ctx)).unwrap();
             [1, 2, 3, 4].map(|y| {
                 (0..width)
                     .map(|x| term.backend().buffer()[(x, y)].symbol())
@@ -273,18 +266,11 @@ mod tests {
         let mut snapshot = Snapshot::default();
         snapshot.endpoints.state = SampleState::Ready;
         snapshot.endpoints.data = Some(vec![tcp, udp].into());
-        let ctx = PageCtx {
-            snapshot: &snapshot,
-            readonly: true,
-            message: None,
-            confirm: None,
-            recording: None,
-            termination: "",
-        };
+        let ctx = PageCtx::read_only(&snapshot);
         let mut page = NetworkPage::default();
         let show = |page: &mut NetworkPage, width| {
-            let mut term = Terminal::new(TestBackend::new(width, 10)).unwrap();
-            term.draw(|frame| page.render(false, frame, &ctx)).unwrap();
+            let mut term = test_terminal(width, 10);
+            term.draw(|frame| page.render(frame, &ctx)).unwrap();
             [1, 2, 3].map(|y| {
                 (0..width)
                     .map(|x| term.backend().buffer()[(x, y)].symbol())
@@ -322,11 +308,8 @@ mod tests {
         }
         page.handle(PageAction::Down, &ctx);
         assert!(show(&mut page, 40)[2].contains('›'));
-        for action in std::iter::once(FilterAction::Begin)
-            .chain(":12345".chars().map(FilterAction::Input))
-            .chain([FilterAction::Apply])
-        {
-            page.handle(PageAction::Filter(action), &ctx);
+        for action in filter_actions(":12345") {
+            page.handle(action, &ctx);
         }
         let [_, first, second] = show(&mut page, 40);
         assert!(

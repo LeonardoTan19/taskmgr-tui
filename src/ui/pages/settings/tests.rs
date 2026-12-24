@@ -1,6 +1,6 @@
 use super::*;
+use crate::ui::testing::{TestTerminal, test_terminal};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{Terminal, backend::TestBackend};
 
 enum ResultState {
     Stay,
@@ -63,7 +63,7 @@ fn cancel_save_and_scroll() {
     page.handle(key(Tab));
     page.handle(key(End));
     for (w, h) in [(1, 1), (80, 8)] {
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let mut terminal = test_terminal(w, h);
         terminal.draw(|frame| page.draw(frame, None)).unwrap();
         if w == 80 {
             assert!(
@@ -237,7 +237,7 @@ fn status_and_conflict_messages_use_current_locale() {
     page.handle(Left.into());
     for (locale, expected) in [("en-US", "Global › Quit"), ("zh-CN", "全局 › 退出")] {
         crate::i18n::select(locale);
-        let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
+        let mut term = test_terminal(100, 14);
         term.draw(|frame| page.draw(frame, None)).unwrap();
         let text = term.backend().to_string();
         assert!(text.contains(expected));
@@ -266,7 +266,7 @@ fn remapped_settings_actions_drive_hints_and_capture_preview() {
     for code in [Left, Down, Down] {
         page.handle(code.into());
     }
-    let mut term = Terminal::new(TestBackend::new(100, 16)).unwrap();
+    let mut term = test_terminal(100, 16);
     term.draw(|f| page.draw(f, None)).unwrap();
     let text = term.backend().to_string();
     assert!(text.contains("F7 Add") && text.contains("F8 Reset"));
@@ -337,7 +337,7 @@ next_option = ["l", "Ctrl+n"]
     for code in [Char('l'), Char('l')] {
         page.handle(code.into());
     }
-    let mut term = Terminal::new(TestBackend::new(120, 16)).unwrap();
+    let mut term = test_terminal(120, 16);
     term.draw(|frame| page.draw(frame, None)).unwrap();
     let text = term.backend().to_string();
     for hint in ["h/l Category", "e Edit", "b Back", "e to rebind"] {
@@ -380,17 +380,17 @@ fn confirm_escape_appends_to_an_independent_binding() {
     std::fs::remove_file(path).unwrap();
 }
 
-fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, Terminal<TestBackend>) {
+fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, TestTerminal) {
     let path = std::env::temp_dir().join(format!("taskmgr-{tag}-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
+    let mut term = test_terminal(100, 18);
     term.draw(|frame| page.draw(frame, None)).unwrap();
     (path, page, term)
 }
 
 #[test]
 fn mouse_navigates_categories_and_ignores_section_borders_and_drafts() {
-    use crate::ui::pages::tests::mouse;
+    use crate::ui::testing::mouse;
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let (path, mut page, mut term) = mouse_page("click");
     let index = page
@@ -421,7 +421,7 @@ fn mouse_navigates_categories_and_ignores_section_borders_and_drafts() {
 #[test]
 fn click_choice_then_save_from_footer() {
     use crate::config::keys::Binding;
-    use crate::ui::{Control, pages::tests::mouse};
+    use crate::ui::{Control, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
     let (path, mut page, mut term) = mouse_page("choice");
     assert!(page.mouse(mouse(Down(Left), 5, 6)));

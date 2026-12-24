@@ -88,21 +88,7 @@ fn every_default_alias_resolves_in_its_own_context() {
             }
         }
     }
-}
-
-#[test]
-fn ctrl_arrows_page_every_list() {
-    for focus in [
-        Focus::Processes,
-        Focus::Performance,
-        Focus::Services,
-        Focus::Startup,
-        Focus::ReadOnlyList,
-        Focus::Network,
-    ] {
-        assert_eq!(lookup("Ctrl+Up", focus), Some(Binding::PageUp));
-        assert_eq!(lookup("Ctrl+Down", focus), Some(Binding::PageDown));
-    }
+    // The header must leave both chords unbound, even to unrelated actions.
     assert_eq!(lookup("Ctrl+Up", Focus::Header), None);
     assert_eq!(lookup("Ctrl+Down", Focus::Header), None);
 }

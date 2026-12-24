@@ -67,12 +67,12 @@ impl Page for StartupPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::testing::test_terminal;
     use crate::{
         collect::{SampleState, Snapshot},
         core::{Entry, EntryStatus, SourceError, StartupInfo},
         ui::FilterAction,
     };
-    use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
     fn filtered_details_keep_source_errors_and_never_toggle_read_only_items() {
@@ -98,16 +98,9 @@ mod tests {
             ]
             .into(),
         );
-        let ctx = PageCtx {
-            snapshot: &snapshot,
-            readonly: false,
-            message: None,
-            confirm: None,
-            recording: None,
-            termination: "",
-        };
+        let ctx = PageCtx::test(&snapshot);
         let mut page = StartupPage::default();
-        let mut terminal = Terminal::new(TestBackend::new(100, 17)).unwrap();
+        let mut terminal = test_terminal(100, 17);
         page.on_snapshot(&ctx);
         for (query, count) in [
             ("source=systemd", 1),
@@ -116,11 +109,9 @@ mod tests {
             ("status=static", 1),
         ] {
             page.handle(PageAction::Filter(FilterAction::Clear), &ctx);
-            page.handle(PageAction::Filter(FilterAction::Begin), &ctx);
-            for c in query.chars() {
-                page.handle(PageAction::Filter(FilterAction::Input(c)), &ctx);
+            for action in crate::ui::testing::filter_actions(query) {
+                page.handle(action, &ctx);
             }
-            page.handle(PageAction::Filter(FilterAction::Apply), &ctx);
             assert_eq!(page.list.position().1, count);
             terminal.draw(|frame| page.draw(frame, &ctx)).unwrap();
             let text = terminal.backend().to_string();

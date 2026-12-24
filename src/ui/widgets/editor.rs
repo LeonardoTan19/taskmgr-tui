@@ -1,50 +1,43 @@
 //! Clip at grapheme boundaries, keeping the input cursor or the start of a label.
 use ratatui::{style::Style, text::Span};
 
-pub fn tail(text: String, width: usize) -> String {
-    let span = Span::raw(&text);
-    let mut remaining = span.width();
-    if remaining <= width {
-        return text;
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut start = 0;
-    for g in span.styled_graphemes(Style::default()) {
-        if remaining < width {
-            break;
-        }
-        remaining = remaining.saturating_sub(Span::raw(g.symbol).width());
-        start += g.symbol.len();
-    }
-    format!("…{}", &text[start..])
+pub enum Keep {
+    Start,
+    End,
 }
 
-pub fn label(text: String, width: usize) -> String {
-    let span = Span::raw(&text);
-    if span.width() <= width {
-        return text;
-    }
+pub fn clip(text: String, width: usize, keep: Keep) -> String {
     if width == 0 {
         return String::new();
     }
-    let mut used = 0;
-    let mut result = String::new();
-    for g in span.styled_graphemes(Style::default()) {
-        used += Span::raw(g.symbol).width();
-        if used >= width {
-            break;
-        }
-        result.push_str(g.symbol);
+    let span = Span::raw(&text);
+    let total = span.width();
+    if total <= width {
+        return text;
     }
-    result.push('…');
-    result
+
+    // Reserve one cell for the ellipsis. Drop a whole grapheme at the cut.
+    let limit = match keep {
+        Keep::Start => width - 1,
+        Keep::End => total - width,
+    };
+    let (mut cells, mut bytes) = (0, 0);
+    for g in span.styled_graphemes(Style::default()) {
+        cells += Span::raw(g.symbol).width();
+        if cells > limit {
+            return match keep {
+                Keep::Start => format!("{}…", &text[..bytes]),
+                Keep::End => format!("…{}", &text[bytes + g.symbol.len()..]),
+            };
+        }
+        bytes += g.symbol.len();
+    }
+    text
 }
 
 #[test]
 fn clipping_keeps_whole_graphemes() {
-    assert_eq!(tail("abc中é▏".into(), 5), "…中é▏");
-    assert_eq!(label("中文标题".into(), 5), "中文…");
-    assert_eq!(tail("中文".into(), 0), "");
+    assert_eq!(clip("abc中é▏".into(), 5, Keep::End), "…中é▏");
+    assert_eq!(clip("中文标题".into(), 5, Keep::Start), "中文…");
+    assert_eq!(clip("中文".into(), 0, Keep::End), "");
 }

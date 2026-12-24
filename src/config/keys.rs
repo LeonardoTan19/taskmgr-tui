@@ -42,6 +42,12 @@ macro_rules! registry {
         pub enum Binding { $($id),+ }
         const REGISTRY: &[(Binding, &str, u16)] = &[$((Binding::$id, $name, $mask)),+];
         impl Binding {
+            pub fn description(self) -> &'static str {
+                match self {
+                    $(Self::$id => crate::i18n::tr(concat!("settings.fields.keybindings.", $name)),)+
+                }
+            }
+
             pub fn paired(self) -> Option<Self> {
                 match self {
                     $($(Self::$id => Some(Self::$other),)?)+

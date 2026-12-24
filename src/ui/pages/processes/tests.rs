@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Instant};
 
-use ratatui::{Terminal, backend::TestBackend};
+use crate::ui::testing::{TestTerminal, filter_actions, test_terminal};
 
 use super::ProcessPage;
 use crate::{
@@ -58,23 +58,16 @@ fn render_terminal(
     width: u16,
     height: u16,
     confirm: Option<&ProcessRow>,
-) -> Terminal<TestBackend> {
+) -> TestTerminal {
     page.on_snapshot(snapshot);
-    let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
-    term.draw(|frame| {
-        page.draw(
-            frame,
-            &PageCtx {
-                snapshot,
-                readonly: confirm.is_none(),
-                message: None,
-                confirm: confirm.map(|r| crate::ui::Dialog::Process(r, None)),
-                recording: None,
-                termination: "请求终止",
-            },
-        );
-    })
-    .unwrap();
+    let mut term = test_terminal(width, height);
+    let ctx = PageCtx {
+        readonly: confirm.is_none(),
+        confirm: confirm.map(|r| crate::ui::Dialog::Process(r, None)),
+        termination: "请求终止",
+        ..PageCtx::test(snapshot)
+    };
+    term.draw(|frame| page.draw(frame, &ctx)).unwrap();
     term
 }
 
@@ -123,12 +116,12 @@ fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
     let mut target = row(u32::MAX, 2);
     target.name = "示例\n名称\x1b[1m".into();
     let popup = draw(&mut page, &data, 22, 5, Some(&target));
-    assert!(page.confirm_visible());
+    assert!(page.input().confirming);
     assert!(popup.contains("4294967295"));
     assert!(popup.contains("y 确认"));
     assert!(!popup.contains('\x1b'));
     draw(&mut page, &data, 8, 2, Some(&target));
-    assert!(!page.confirm_visible());
+    assert!(!page.input().confirming);
 }
 
 #[test]
@@ -191,13 +184,8 @@ fn sibling_sort_filter_detail_and_reused_fold() {
     assert_eq!(order(&page), [(0, 0), (2, 1), (1, 1), (3, 2)]);
     page.handle(PageAction::Processes(Fold));
     assert_eq!(page.visible.len(), 1);
-    use super::super::page::FilterAction;
-    for a in [
-        FilterAction::Begin,
-        FilterAction::Input('2'),
-        FilterAction::Apply,
-    ] {
-        page.handle(PageAction::Filter(a))
+    for action in filter_actions("2") {
+        page.handle(action);
     }
     page.handle(PageAction::Processes(Detail));
     assert_eq!(order(&page), [(0, 0), (1, 1)]);
@@ -298,7 +286,6 @@ fn header_focus_sort_direction_and_visible_columns() {
 #[test]
 fn user_column_sorts_filters_and_survives_in_narrow_details() {
     crate::i18n::select("zh-CN");
-    use super::super::page::FilterAction;
     use super::ProcessAction::*;
     let mut a = row(2, 1);
     a.user = Some("bob".into());
@@ -322,12 +309,8 @@ fn user_column_sorts_filters_and_survives_in_narrow_details() {
     page.handle(PageAction::Sort);
     assert_eq!(order(&page), [0, 1, 2]);
     page.handle(PageAction::Header);
-    for action in [
-        FilterAction::Begin,
-        FilterAction::Input('a'),
-        FilterAction::Apply,
-    ] {
-        page.handle(PageAction::Filter(action));
+    for action in filter_actions("a") {
+        page.handle(action);
     }
     assert_eq!(order(&page), [1]);
     assert!(!draw(&mut page, &data, 55, 12, None).contains("Alice"));
@@ -496,7 +479,7 @@ fn groups_are_not_targets_and_filter_expansion_is_temporary() {
 
 #[test]
 fn mouse_sorts_actual_columns_and_preserves_instance() {
-    use crate::ui::pages::tests::mouse;
+    use crate::ui::testing::mouse;
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let mut a = row(10, 100);
     a.cpu_percent = Some(1.);
@@ -523,7 +506,7 @@ fn mouse_sorts_actual_columns_and_preserves_instance() {
 
 #[test]
 fn drag_scrollbar_then_click_and_fold_a_tree() {
-    use crate::ui::pages::tests::mouse;
+    use crate::ui::testing::mouse;
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let mut rows = (1..=40).map(|pid| row(pid, pid as u64)).collect::<Vec<_>>();
     rows[39].parent = Some(39);
@@ -549,7 +532,7 @@ fn drag_scrollbar_then_click_and_fold_a_tree() {
 
 #[test]
 fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes() {
-    use crate::ui::{Dialog, FilterAction, Pages, pages::tests::mouse};
+    use crate::ui::{Dialog, Pages, testing::mouse};
     use crossterm::event::{
         MouseButton::Left,
         MouseEventKind::{Down, Moved},
@@ -557,17 +540,13 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     let data = snapshot(vec![row(1, 1), row(2, 2), row(11, 3)]);
     let mut pages = Pages::default();
     let mut ctx = PageCtx {
-        snapshot: &data,
-        readonly: false,
-        message: None,
-        confirm: None,
-        recording: None,
         termination: "kill",
+        ..PageCtx::test(&data)
     };
-    let mut term = Terminal::new(TestBackend::new(90, 12)).unwrap();
-    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    let mut term = test_terminal(90, 12);
+    pages.show(&mut term, &ctx);
     assert!(pages.mouse(mouse(Moved, 3, 1)));
-    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    pages.show(&mut term, &ctx);
     assert!(
         term.backend().buffer()[(3, 1)]
             .modifier
@@ -576,21 +555,17 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     );
     assert!(!pages.mouse(mouse(Moved, 4, 1)));
     assert!(pages.mouse(mouse(Moved, 4, 5)));
-    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    pages.show(&mut term, &ctx);
     assert!(pages.hovered.is_none());
-    for edit in [
-        FilterAction::Begin,
-        FilterAction::Input('1'),
-        FilterAction::Apply,
-    ] {
-        pages.handle(PageAction::Filter(edit), &ctx);
+    for action in filter_actions("1") {
+        pages.handle(action, &ctx);
     }
-    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    pages.show(&mut term, &ctx);
     assert!(pages.mouse(mouse(Down(Left), 12, 3)));
     let target = pages.processes.selected(&data).unwrap();
     assert_eq!(target.key.pid, 11);
     ctx.confirm = Some(Dialog::Process(target, None));
-    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    pages.show(&mut term, &ctx);
     assert!(!pages.mouse(mouse(Moved, 12, 2)));
     assert!(!pages.mouse(mouse(Moved, 14, 0)));
     let (x, y) = (0..12)
@@ -598,7 +573,7 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
         .find(|&(x, y)| pages.shortcut(mouse(Down(Left), x, y)) == Some(crate::ui::Control::Accept))
         .unwrap();
     assert!(pages.mouse(mouse(Moved, x, y)));
-    term.draw(|f| pages.draw(f, &ctx)).unwrap();
+    pages.show(&mut term, &ctx);
     assert!(pages.confirm_visible());
     assert!(!pages.mouse(mouse(Down(Left), 12, 2)));
     assert!(!pages.mouse(mouse(Down(Left), 14, 0)));
@@ -627,34 +602,22 @@ fn network_round_trips_restore_both_pages_after_refresh() {
         ]
         .into(),
     );
-    let ctx = PageCtx {
-        snapshot: &data,
-        readonly: true,
-        confirm: None,
-        recording: None,
-        termination: "",
-        message: None,
-    };
+    let ctx = PageCtx::read_only(&data);
     let mut pages = Pages::default();
-    let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
-    let mut show = |pages: &mut Pages, ctx: &PageCtx<'_>| {
-        term.draw(|frame| pages.draw(frame, ctx)).unwrap();
-    };
+    let mut term = test_terminal(100, 14);
+
     let filter = |pages: &mut Pages, text: &str| {
-        for edit in std::iter::once(FilterAction::Begin)
-            .chain(text.chars().map(FilterAction::Input))
-            .chain([FilterAction::Apply])
-        {
-            pages.handle(PageAction::Filter(edit), &ctx);
+        for action in filter_actions(text) {
+            pages.handle(action, &ctx);
         }
     };
-    show(&mut pages, &ctx);
+    pages.show(&mut term, &ctx);
     filter(&mut pages, "进程");
     pages.handle(PageAction::Down, &ctx);
     pages.handle(PageAction::Processes(ProcessAction::Detail), &ctx);
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 8);
     pages.switch_to(Tab::Network);
-    show(&mut pages, &ctx);
+    pages.show(&mut term, &ctx);
     filter(&mut pages, "LISTEN");
     pages.handle(PageAction::End, &ctx);
     assert!(matches!(
@@ -665,15 +628,10 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     pages.handle(PageAction::Up, &ctx);
     pages.handle(PageAction::Related, &ctx);
     assert_eq!(pages.active, Tab::Processes);
-    show(
-        &mut pages,
-        &PageCtx {
-            snapshot: &Snapshot::default(),
-            confirm: None,
-            ..ctx
-        },
-    );
-    show(&mut pages, &ctx);
+    let empty = Snapshot::default();
+    let pending = PageCtx::read_only(&empty);
+    pages.show(&mut term, &pending);
+    pages.show(&mut term, &ctx);
     assert!(pages.processes.detail);
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 7);
     assert_eq!(pages.processes.visible.len(), 1);
@@ -689,19 +647,11 @@ fn network_round_trips_restore_both_pages_after_refresh() {
         ]
         .into(),
     );
-    let next = PageCtx {
-        snapshot: &refreshed,
-        confirm: None,
-        ..ctx
-    };
+    let next = PageCtx::read_only(&refreshed);
     pages.handle(PageAction::Processes(ProcessAction::Clear), &ctx);
-    let pending = PageCtx {
-        snapshot: &Snapshot::default(),
-        confirm: None,
-        ..ctx
-    };
-    show(&mut pages, &pending);
-    show(&mut pages, &next);
+
+    pages.show(&mut term, &pending);
+    pages.show(&mut term, &next);
     assert_eq!(pages.active, Tab::Network);
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
     assert_eq!(
@@ -715,9 +665,9 @@ fn network_round_trips_restore_both_pages_after_refresh() {
         81
     );
     pages.switch_to(Tab::Processes);
-    show(&mut pages, &next);
+    pages.show(&mut term, &next);
     pages.handle(PageAction::Related, &next);
-    show(&mut pages, &next);
+    pages.show(&mut term, &next);
     assert_eq!(pages.active, Tab::Network);
     assert_eq!(pages.network.list.filter.text(), "pid=8");
     assert_eq!(
@@ -731,8 +681,8 @@ fn network_round_trips_restore_both_pages_after_refresh() {
         83
     );
     pages.handle(PageAction::Filter(FilterAction::Clear), &next);
-    show(&mut pages, &pending);
-    show(&mut pages, &next);
+    pages.show(&mut term, &pending);
+    pages.show(&mut term, &next);
     assert_eq!(pages.active, Tab::Processes);
     assert_eq!(pages.processes.view.filter.text(), "进程");
     assert_eq!(pages.processes.selected(&refreshed).unwrap().key.pid, 8);
@@ -740,7 +690,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
 
     pages.handle(PageAction::Related, &next);
-    show(&mut pages, &next);
+    pages.show(&mut term, &next);
     assert!(!pages.route(crate::ui::Route::Forward));
     assert!(pages.route(crate::ui::Route::Back));
     assert_eq!(pages.active, Tab::Processes);
@@ -858,7 +808,7 @@ fn inspector_keeps_last_connections_after_exit() {
 fn inspector_buttons_follow_rendered_labels_and_resize() {
     use crate::{
         config::keys::Binding as B,
-        ui::{Control::Key, pages::tests::mouse},
+        ui::{Control::Key, testing::mouse},
     };
     use crossterm::event::{
         MouseButton::{Left, Right},
@@ -960,7 +910,9 @@ fn stale_warning_releases_its_row_on_recovery_and_readonly_help_hides_kill() {
     assert_eq!(page.table.height, 21);
     assert!(
         !page
-            .menu()
+            .input()
+            .shortcuts
+            .menu
             .iter()
             .any(|(b, _)| matches!(b, B::Kill | B::KillTree))
     );

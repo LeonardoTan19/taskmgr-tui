@@ -1,5 +1,5 @@
 use super::*;
-use ratatui::{Terminal, backend::TestBackend};
+use crate::ui::testing::test_terminal;
 
 #[test]
 fn bars_follow_the_smaller_series_at_each_sample() {
@@ -22,7 +22,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
             values: vec![(t(3), 100.), (t(2), 23.), (t(1), 50.), (now, 50.)],
         },
     ];
-    let mut terminal = Terminal::new(TestBackend::new(4, 10)).unwrap();
+    let mut terminal = test_terminal(4, 10);
     terminal
         .draw(|frame| {
             draw_bars(frame, frame.area(), &series, window, 100.);
@@ -48,7 +48,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         series: series.into(),
         unit: Unit::Rate,
     };
-    let mut terminal = Terminal::new(TestBackend::new(40, 15)).unwrap();
+    let mut terminal = test_terminal(40, 15);
     terminal
         .draw(|frame| {
             draw_metric(frame, frame.area(), &metric, window);
@@ -82,7 +82,7 @@ fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
             now: at(ms),
             span: Duration::from_secs(4),
         };
-        let mut terminal = Terminal::new(TestBackend::new(width, 2)).unwrap();
+        let mut terminal = test_terminal(width, 2);
         let mut next = None;
         terminal
             .draw(|frame| {
@@ -122,7 +122,7 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
                 (now - Duration::from_millis(500), b),
             ],
         }];
-        let mut term = Terminal::new(TestBackend::new(5, 4)).unwrap();
+        let mut term = test_terminal(5, 4);
         term.draw(|f| {
             draw_bars(f, f.area(), &series, window, 100.);
         })

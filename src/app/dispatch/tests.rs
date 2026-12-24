@@ -1,10 +1,10 @@
 use super::*;
+use crate::ui::testing::test_terminal;
 use crate::{
     collect::SampleState,
     core::{Change, ProcessKey, ProcessRow, ProcessTarget},
     ui::{Dialog, PageCtx, Tab},
 };
-use ratatui::{Terminal, backend::TestBackend};
 
 fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
     crate::app::keymap::map(code.into(), state.pending.is_some(), &state.pages)
@@ -95,23 +95,24 @@ fn frame(instance: u64) -> Snapshot {
 }
 
 fn draw(state: &mut State, snapshot: Snapshot, width: u16) {
-    let mut term = Terminal::new(TestBackend::new(width, 16)).unwrap();
+    let mut term = test_terminal(width, 16);
 
-    term.draw(|f| {
-        state.pages.draw(
-            f,
-            &PageCtx {
-                snapshot: &snapshot,
-                confirm: state.pending.as_ref().map(Pending::dialog),
-                message: None,
-                readonly: false,
-                recording: None,
-                termination: "请求终止",
-            },
-        )
-    })
-    .unwrap();
+    let ctx = PageCtx {
+        confirm: state.pending.as_ref().map(Pending::dialog),
+        termination: "请求终止",
+        ..PageCtx::test(&snapshot)
+    };
+    state.pages.show(&mut term, &ctx);
     state.displayed = snapshot;
+}
+
+fn render_snapshot(state: &mut State, snapshot: &Snapshot, width: u16) -> String {
+    state.displayed = snapshot.clone();
+    let mut term = test_terminal(width, 12);
+    state
+        .pages
+        .show(&mut term, &PageCtx::test(&state.displayed));
+    term.backend().to_string()
 }
 
 fn displayed_target(state: &State) -> ProcessTarget {
@@ -125,19 +126,13 @@ fn displayed_target(state: &State) -> ProcessTarget {
 }
 
 fn click_control(state: &mut State, expected: crate::ui::Control, readonly: bool) -> Effect {
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
-    let event = (0..16)
-        .flat_map(|row| {
-            (0..220).map(move |column| MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column,
-                row,
-                modifiers: crossterm::event::KeyModifiers::NONE,
-            })
-        })
-        .find(|&event| state.pages.shortcut(event) == Some(expected))
+    use crate::ui::testing::mouse;
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let control = (0..16)
+        .flat_map(|y| (0..220).map(move |x| mouse(Down(Left), x, y)))
+        .filter_map(|event| state.pages.shortcut(event))
+        .find(|&control| control == expected)
         .unwrap();
-    let control = state.pages.shortcut(event).unwrap();
     let action = crate::app::keymap::click(control, state.pending.is_some(), &state.pages).unwrap();
     state.dispatch(action, readonly)
 }
@@ -187,6 +182,9 @@ fn confirmation_uses_displayed_instance_even_after_same_second_reuse() {
     let original = displayed_target(&state);
     let next = frame(2);
     assert_eq!(state.dispatch(kill(&state), false), Effect::Redraw);
+    assert!(state.pending.is_some());
+    state.dispatch(Action::Route(crate::ui::Route::Next), false);
+    assert_eq!(state.pages.active, Tab::Processes);
     draw(&mut state, next.clone(), 10);
     assert_eq!(state.dispatch(Action::Confirm, false), Effect::Redraw);
     draw(&mut state, next, 80);
@@ -196,34 +194,6 @@ fn confirmation_uses_displayed_instance_even_after_same_second_reuse() {
     );
     assert!(state.pending.is_none());
     assert_eq!(state.dispatch(Action::Confirm, false), Effect::Redraw);
-}
-
-#[test]
-fn switching_tabs_preserves_a_noninitial_process_selection() {
-    use crossterm::event::KeyCode::{BackTab, Down, Tab as Next};
-    let mut state = State::default();
-    let snapshot = family(2);
-    draw(&mut state, snapshot.clone(), 80);
-    press(&mut state, Down);
-    let selected_pid = |s: &State| s.pages.processes.selected(&s.displayed).unwrap().key.pid;
-    assert_eq!(selected_pid(&state), 101);
-    press(&mut state, Next);
-    draw(&mut state, snapshot.clone(), 80);
-    assert_eq!(state.pages.active, Tab::Performance);
-    press(&mut state, BackTab);
-    draw(&mut state, snapshot, 80);
-    assert_eq!(state.pages.active, Tab::Processes);
-    assert_eq!(selected_pid(&state), 101);
-}
-
-#[test]
-fn confirmation_blocks_tab_switching() {
-    let mut state = State::default();
-    draw(&mut state, frame(1), 80);
-    state.dispatch(kill(&state), false);
-    assert!(state.pending.is_some());
-    state.dispatch(Action::Route(crate::ui::Route::Next), false);
-    assert_eq!(state.pages.active, Tab::Processes);
 }
 
 #[test]
@@ -315,26 +285,36 @@ fn filter_captures_global_and_destructive_shortcuts() {
 }
 
 #[test]
-fn tabs_cycle_both_ways_and_network_and_sessions_are_read_only() {
-    use crossterm::event::KeyCode;
+fn tab_navigation_preserves_selection_and_respects_read_only_pages() {
+    use crossterm::event::KeyCode::{BackTab, Char, Down, Tab as Next};
     let mut state = State::default();
-    for tab in [
-        Tab::Performance,
-        Tab::Services,
-        Tab::Startup,
-        Tab::Sessions,
-        Tab::Network,
-        Tab::Processes,
+    let snapshot = family(2);
+    draw(&mut state, snapshot.clone(), 80);
+    press(&mut state, Down);
+    let selected = displayed_target(&state);
+    assert_eq!(selected.key.pid, 101);
+
+    for (code, tab) in [
+        (Next, Tab::Performance),
+        (BackTab, Tab::Processes),
+        (Next, Tab::Performance),
+        (Next, Tab::Services),
+        (Next, Tab::Startup),
+        (Next, Tab::Sessions),
+        (Next, Tab::Network),
+        (Next, Tab::Processes),
+        (BackTab, Tab::Network),
+        (BackTab, Tab::Sessions),
     ] {
-        press(&mut state, KeyCode::Tab);
+        press(&mut state, code);
+        draw(&mut state, snapshot.clone(), 80);
         assert_eq!(state.pages.active, tab);
+        match tab {
+            Tab::Processes => assert_eq!(displayed_target(&state), selected),
+            Tab::Network | Tab::Sessions => assert!(lookup(&state, Char(' ')).is_none()),
+            _ => {}
+        }
     }
-    press(&mut state, KeyCode::BackTab);
-    assert_eq!(state.pages.active, Tab::Network);
-    assert!(lookup(&state, KeyCode::Char(' ')).is_none());
-    press(&mut state, KeyCode::BackTab);
-    assert_eq!(state.pages.active, Tab::Sessions);
-    assert!(lookup(&state, KeyCode::Char(' ')).is_none());
 }
 
 #[test]
@@ -447,25 +427,7 @@ fn shared_tabs_and_filters_keep_the_visible_target() {
         view.data = Some(entries.into());
         view.state = SampleState::Ready;
     }
-    let render = |state: &mut State| {
-        let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
-        term.draw(|frame| {
-            state.pages.draw(
-                frame,
-                &PageCtx {
-                    snapshot: &snapshot,
-                    readonly: false,
-                    confirm: None,
-                    message: None,
-                    recording: None,
-                    termination: "",
-                },
-            )
-        })
-        .unwrap();
-        state.displayed = snapshot.clone();
-        term.backend().to_string()
-    };
+    let render = |state: &mut State| render_snapshot(state, &snapshot, 100);
     for tab in crate::ui::Tab::ORDER {
         state.pages.active = tab;
         let text = render(&mut state);
@@ -564,25 +526,7 @@ fn remapped_keys_drive_hints_header_filter_and_modal() {
     assert!(invalid.is_empty(), "{invalid:?}");
     let mut state = State::default();
     let snapshot = frame(1);
-    let render = |state: &mut State| {
-        let mut term = Terminal::new(TestBackend::new(160, 12)).unwrap();
-        term.draw(|frame| {
-            state.pages.draw(
-                frame,
-                &PageCtx {
-                    snapshot: &snapshot,
-                    readonly: false,
-                    message: None,
-                    confirm: None,
-                    recording: None,
-                    termination: "",
-                },
-            )
-        })
-        .unwrap();
-        state.displayed = snapshot.clone();
-        term.backend().to_string()
-    };
+    let render = |state: &mut State| render_snapshot(state, &snapshot, 160);
     let text = render(&mut state);
     for label in ["/ 过滤", "F2 表头", "Alt+k 结束", "F1 帮助"] {
         assert!(text.contains(label), "{label} in {text}");
