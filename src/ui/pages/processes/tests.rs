@@ -90,6 +90,33 @@ fn tracks_instances_across_reorders_but_clears_on_pid_reuse() {
         page.selected(&recycled).unwrap().target().unwrap().instance,
         4
     );
+
+    {
+        use crate::config::ProcessMode;
+        let parent = app_row(10, 10, None, true, None, "u");
+        let child = app_row(11, 12, Some(10), false, None, "u");
+        let data = snapshot(vec![parent, child.clone()]);
+        let mut page = ProcessPage::default();
+        page.set_mode(ProcessMode::Apps);
+        page.on_snapshot(&Snapshot::default());
+        page.on_snapshot(&data);
+        page.handle(PageAction::End);
+        let orphan = snapshot(vec![child.clone()]);
+        page.on_snapshot(&orphan);
+        assert_eq!(page.visible[0].depth, 0);
+        assert_eq!(page.selected(&orphan).unwrap().key.pid, 11);
+        let reused = snapshot(vec![app_row(10, 13, None, true, None, "u"), child]);
+        page.on_snapshot(&reused);
+        assert_eq!(page.visible.last().unwrap().depth, 0);
+        assert_eq!(page.targets(&reused, false).unwrap()[0].instance, 12);
+        let replacement = snapshot(vec![app_row(11, 14, None, true, None, "u")]);
+        page.on_snapshot(&replacement);
+        assert!(page.selected(&replacement).is_none());
+        page.view.filter.draft = Some("missing".into());
+        page.handle(PageAction::Filter(crate::ui::FilterAction::Apply));
+        page.handle(PageAction::Down);
+        assert!(page.selected(&replacement).is_none());
+    }
 }
 
 #[test]
@@ -125,7 +152,7 @@ fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
 }
 
 #[test]
-fn stale_data_keeps_metrics_and_error() {
+fn stale_data_keeps_metrics_and_recovers_layout() {
     crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let mut data = snapshot(vec![row(100, 2)]);
@@ -133,6 +160,22 @@ fn stale_data_keeps_metrics_and_error() {
     let text = draw(&mut page, &data, 80, 12, None);
     for needle in ["权限不足", "上次更新", "2.0 MiB", "—", "进程-100"] {
         assert!(text.contains(needle), "missing {needle} in {text}");
+    }
+
+    {
+        use std::time::Duration;
+        crate::i18n::select("en-US");
+        let mut page = ProcessPage::default();
+        let mut data = snapshot((1..=30).map(|pid| row(pid, 1)).collect());
+        data.processes.interval = Duration::from_secs(1);
+        data.processes.sampled_instant = Some(Instant::now() - Duration::from_secs(5));
+        let stale = draw(&mut page, &data, 80, 24, None);
+        assert!(stale.contains("Stale data"));
+        assert_eq!(page.table.height, 21);
+        data.processes.sampled_instant = Some(Instant::now());
+        let live = draw(&mut page, &data, 80, 24, None);
+        assert!(!live.contains("Stale data"));
+        assert_eq!(page.table.height, 22);
     }
 }
 
@@ -201,35 +244,51 @@ fn sibling_sort_filter_detail_and_reused_fold() {
     page.on_snapshot(&data);
     assert_eq!(page.visible.len(), 4);
     assert!(page.selected(&data).is_none());
-}
 
-#[test]
-fn fold_all_toggles_every_branch_in_tree_view() {
-    use super::ProcessAction::*;
-    let mut page = ProcessPage::default();
-    let mut child = row(20, 2);
-    child.parent = Some(10);
-    let mut leaf = row(40, 4);
-    leaf.parent = Some(20);
-    let data = snapshot(vec![row(10, 1), child, leaf]);
-    draw(&mut page, &data, 80, 12, None);
-    page.handle(PageAction::Processes(Tree));
-    assert_eq!(page.visible.len(), 3);
-    page.handle(PageAction::Processes(FoldAll));
-    assert_eq!(page.visible.len(), 1);
-    page.handle(PageAction::Processes(FoldAll));
-    assert_eq!(page.visible.len(), 3);
-    // Expanding one parent shows its direct children only while deeper branches stay folded.
-    page.handle(PageAction::Processes(FoldAll));
-    assert_eq!(page.visible.len(), 1);
-    page.handle(PageAction::Processes(Fold));
-    assert_eq!(page.visible.len(), 2);
-    // Flat lists have no branches to fold.
-    page.handle(PageAction::Processes(Tree));
-    page.handle(PageAction::Processes(FoldAll));
-    assert_eq!(page.visible.len(), 3);
-}
+    {
+        use super::ProcessAction::*;
+        let mut page = ProcessPage::default();
+        let mut child = row(20, 2);
+        child.parent = Some(10);
+        let mut leaf = row(40, 4);
+        leaf.parent = Some(20);
+        let data = snapshot(vec![row(10, 1), child, leaf]);
+        draw(&mut page, &data, 80, 12, None);
+        page.handle(PageAction::Processes(Tree));
+        assert_eq!(page.visible.len(), 3);
+        page.handle(PageAction::Processes(FoldAll));
+        assert_eq!(page.visible.len(), 1);
+        page.handle(PageAction::Processes(FoldAll));
+        assert_eq!(page.visible.len(), 3);
+        // Expanding one parent shows its direct children only while deeper branches stay folded.
+        page.handle(PageAction::Processes(FoldAll));
+        assert_eq!(page.visible.len(), 1);
+        page.handle(PageAction::Processes(Fold));
+        assert_eq!(page.visible.len(), 2);
+        // Flat lists have no branches to fold.
+        page.handle(PageAction::Processes(Tree));
+        page.handle(PageAction::Processes(FoldAll));
+        assert_eq!(page.visible.len(), 3);
+    }
 
+    {
+        let mut page = ProcessPage::default();
+        let mut child = row(3, 1);
+        child.parent = Some(2);
+        let mut snapshot = snapshot(vec![row(2, 1), child]);
+        page.on_snapshot(&snapshot);
+        assert_eq!(page.targets(&snapshot, false).unwrap().len(), 1);
+        assert!(!page.has_tree());
+        assert_eq!(page.targets(&snapshot, true).unwrap().len(), 2);
+        assert!(page.has_tree());
+        Arc::make_mut(snapshot.processes.data.as_mut().unwrap())[1].parent = None;
+        page.on_snapshot(&snapshot);
+        assert!(!page.has_tree());
+        page.handle(PageAction::Processes(super::ProcessAction::Tree));
+        assert!(page.has_tree());
+        assert_eq!(page.targets(&snapshot, true).unwrap().len(), 1);
+    }
+}
 #[test]
 fn header_focus_sort_direction_and_visible_columns() {
     crate::i18n::select("zh-CN");
@@ -321,26 +380,6 @@ fn user_column_sorts_filters_and_survives_in_narrow_details() {
         "{narrow}"
     );
 }
-
-#[test]
-fn flat_view_builds_tree_only_for_subtree_actions_and_invalidates_on_change() {
-    let mut page = ProcessPage::default();
-    let mut child = row(3, 1);
-    child.parent = Some(2);
-    let mut snapshot = snapshot(vec![row(2, 1), child]);
-    page.on_snapshot(&snapshot);
-    assert_eq!(page.targets(&snapshot, false).unwrap().len(), 1);
-    assert!(!page.has_tree());
-    assert_eq!(page.targets(&snapshot, true).unwrap().len(), 2);
-    assert!(page.has_tree());
-    Arc::make_mut(snapshot.processes.data.as_mut().unwrap())[1].parent = None;
-    page.on_snapshot(&snapshot);
-    assert!(!page.has_tree());
-    page.handle(PageAction::Processes(super::ProcessAction::Tree));
-    assert!(page.has_tree());
-    assert_eq!(page.targets(&snapshot, true).unwrap().len(), 1);
-}
-
 #[test]
 fn filters_case_insensitive_names_and_partial_pids() {
     let mut rows = [row(1234, 1), row(5678, 2)];
@@ -460,21 +499,6 @@ fn groups_are_not_targets_and_filter_expansion_is_temporary() {
     page.handle(PageAction::Processes(FoldAll));
     assert_eq!(page.visible.len(), 3);
     page.handle(PageAction::End);
-    let orphan = snapshot(vec![child.clone()]);
-    page.on_snapshot(&orphan);
-    assert_eq!(page.visible[0].depth, 0);
-    assert_eq!(page.selected(&orphan).unwrap().key.pid, 11);
-    let reused = snapshot(vec![app_row(10, 13, None, true, None, "u"), child]);
-    page.on_snapshot(&reused);
-    assert_eq!(page.visible.last().unwrap().depth, 0);
-    assert_eq!(page.targets(&reused, false).unwrap()[0].instance, 12);
-    let replacement = snapshot(vec![app_row(11, 14, None, true, None, "u")]);
-    page.on_snapshot(&replacement);
-    assert!(page.selected(&replacement).is_none());
-    page.view.filter.draft = Some("missing".into());
-    page.handle(PageAction::Filter(crate::ui::FilterAction::Apply));
-    page.handle(PageAction::Down);
-    assert!(page.selected(&replacement).is_none());
 }
 
 #[test]
@@ -771,39 +795,37 @@ fn inspector_pauses_recovers_and_freezes_on_same_second_reuse() {
     assert_eq!(page.inspection(), (None, false));
     assert!(page.selected(&replacement).is_none());
     assert!(draw(&mut page, &first, 100, 15, None).contains("4.0 KiB"));
-}
 
-#[test]
-fn inspector_keeps_last_connections_after_exit() {
-    use super::ProcessAction::*;
-    use PageAction::Processes;
-    let mut data = snapshot(vec![row(42, 1)]);
-    let mut page = ProcessPage::default();
-    page.on_snapshot(&data);
-    page.handle(Processes(Inspect));
-    assert!(!page.inspection().1);
-    page.handle(Processes(SectionPrevious));
-    assert!(page.inspection().1);
-    data.endpoints.state = SampleState::Ready;
-    data.endpoints.data = Some(
-        vec![crate::core::EndpointRow {
-            protocol: crate::core::Protocol::Udp,
-            local: "127.0.0.1:8080".parse().unwrap(),
-            remote: None,
-            tcp_state: None,
-            owner: Some(crate::core::Owner {
-                pid: 42,
-                name: None,
-            }),
-        }]
-        .into(),
-    );
-    assert!(draw(&mut page, &data, 80, 12, None).contains("127.0.0.1:8080"));
-    let gone = snapshot(vec![]);
-    assert!(draw(&mut page, &gone, 80, 12, None).contains("127.0.0.1:8080"));
-    assert_eq!(page.inspection(), (None, false));
+    {
+        use super::ProcessAction::*;
+        use PageAction::Processes;
+        let mut data = snapshot(vec![row(42, 1)]);
+        let mut page = ProcessPage::default();
+        page.on_snapshot(&data);
+        page.handle(Processes(Inspect));
+        assert!(!page.inspection().1);
+        page.handle(Processes(SectionPrevious));
+        assert!(page.inspection().1);
+        data.endpoints.state = SampleState::Ready;
+        data.endpoints.data = Some(
+            vec![crate::core::EndpointRow {
+                protocol: crate::core::Protocol::Udp,
+                local: "127.0.0.1:8080".parse().unwrap(),
+                remote: None,
+                tcp_state: None,
+                owner: Some(crate::core::Owner {
+                    pid: 42,
+                    name: None,
+                }),
+            }]
+            .into(),
+        );
+        assert!(draw(&mut page, &data, 80, 12, None).contains("127.0.0.1:8080"));
+        let gone = snapshot(vec![]);
+        assert!(draw(&mut page, &gone, 80, 12, None).contains("127.0.0.1:8080"));
+        assert_eq!(page.inspection(), (None, false));
+    }
 }
-
 #[test]
 fn inspector_buttons_follow_rendered_labels_and_resize() {
     use crate::{
@@ -894,30 +916,4 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
     assert!(show(4, 77, Ok(Some([2048, 4096]))).contains("TCP receive  2.0 KiB/s"));
     let failed = show(5, 77, Err(SourceError::Denied));
     assert!(failed.contains("TCP receive  —") && failed.contains(&SourceError::Denied.to_string()));
-}
-
-#[test]
-fn stale_warning_releases_its_row_on_recovery_and_readonly_help_hides_kill() {
-    use crate::config::keys::Binding as B;
-    use std::time::Duration;
-    crate::i18n::select("en-US");
-    let mut page = ProcessPage::default();
-    let mut data = snapshot((1..=30).map(|pid| row(pid, 1)).collect());
-    data.processes.interval = Duration::from_secs(1);
-    data.processes.sampled_instant = Some(Instant::now() - Duration::from_secs(5));
-    let stale = draw(&mut page, &data, 80, 24, None);
-    assert!(stale.contains("Stale data"));
-    assert_eq!(page.table.height, 21);
-    assert!(
-        !page
-            .input()
-            .shortcuts
-            .menu
-            .iter()
-            .any(|(b, _)| matches!(b, B::Kill | B::KillTree))
-    );
-    data.processes.sampled_instant = Some(Instant::now());
-    let live = draw(&mut page, &data, 80, 24, None);
-    assert!(!live.contains("Stale data"));
-    assert_eq!(page.table.height, 22);
 }

@@ -3,7 +3,7 @@ use crate::common::clean_name;
 use crate::core::{DiskInfo, DiskKind};
 use crate::ui::theme::palette;
 
-fn summary(v: &DiskInfo) -> String {
+pub(super) fn summary(v: &DiskInfo) -> String {
     let device = clean_name(&v.name);
     let mut text = if v.layout.kind == DiskKind::Volume {
         let device = format!("{device}  {}", clean_name(&v.layout.filesystem));
@@ -106,26 +106,5 @@ pub(super) fn metric(
             ),
         ],
         unit: Unit::Rate,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spanned_volume_shows_filesystem_and_backing_disks() {
-        let volume = DiskInfo {
-            name: "D:\\".into(),
-            layout: crate::core::DiskLayout {
-                filesystem: "NTFS".into(),
-                backing: vec!["PhysicalDrive0".into(), "PhysicalDrive2".into()],
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let text = summary(&volume);
-        assert!(text.contains("NTFS"));
-        assert!(text.contains("PhysicalDrive0, PhysicalDrive2"));
     }
 }

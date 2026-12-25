@@ -80,7 +80,8 @@ fn cancel_save_and_scroll() {
 }
 
 #[test]
-fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
+fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
+    let original_locale = crate::i18n::locale();
     crate::i18n::select("zh-CN");
     use KeyCode::*;
     use crossterm::event::KeyEventKind;
@@ -123,13 +124,8 @@ fn capture_retries_conflicts_then_saves_primary_and_keeps_aliases() {
     let keys = &saved["keybindings"]["global"]["refresh"];
     assert_eq!(keys[0].as_str(), Some("Alt+Up"));
     assert_eq!(keys[1].as_str(), Some("F5"));
-    std::fs::remove_file(path).unwrap();
-}
+    std::fs::remove_file(&path).unwrap();
 
-#[test]
-fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
-    crate::i18n::select("zh-CN");
-    use KeyCode::*;
     let path =
         std::env::temp_dir().join(format!("taskmgr-capture-local-{}.toml", std::process::id()));
     let original = "[keybindings.global]\nquit = 'z'\n";
@@ -185,11 +181,31 @@ fn capture_checks_same_group_and_global_but_allows_unrelated_pages() {
         saved["keybindings"]["startup"]["toggle"].as_str(),
         Some("t")
     );
-    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    let path = std::env::temp_dir().join(format!("taskmgr-locale-{}.toml", std::process::id()));
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    page.handle(Left.into());
+    for (locale, expected) in [("en-US", "Global › Quit"), ("zh-CN", "全局 › 退出")] {
+        crate::i18n::select(locale);
+        let mut term = test_terminal(100, 14);
+        term.draw(|frame| page.draw(frame, None)).unwrap();
+        let text = term.backend().to_string();
+        assert!(text.contains(expected));
+        assert!(text.contains("Ins") && text.contains("Del"));
+        for code in [Down, Insert, Char('q')] {
+            page.handle(code.into());
+        }
+        assert!(page.error.as_deref().unwrap().contains(expected));
+        page.handle(Esc.into());
+        page.handle(Esc.into());
+        page.handle(Home.into());
+    }
+    crate::i18n::select(original_locale);
 }
 
 #[test]
-fn insert_appends_and_delete_removes_only_the_current_override() {
+fn insert_delete_and_escape_append_overrides() {
     crate::i18n::select("zh-CN");
     use KeyCode::*;
     let path = std::env::temp_dir().join(format!("taskmgr-append-{}.toml", std::process::id()));
@@ -236,34 +252,36 @@ fn insert_appends_and_delete_removes_only_the_current_override() {
     assert_eq!(global["quit"].as_array().unwrap().len(), 3);
     let (g, f) = page.menu[page.category].rows[page.row];
     assert_eq!(page.editor.groups[g].fields[f].text, r#"["r", "F5"]"#);
-    std::fs::remove_file(path).unwrap();
-}
+    std::fs::remove_file(&path).unwrap();
 
-#[test]
-fn status_and_conflict_messages_use_current_locale() {
-    use KeyCode::*;
-    let path = std::env::temp_dir().join(format!("taskmgr-locale-{}.toml", std::process::id()));
+    let path = std::env::temp_dir().join(format!("taskmgr-esc-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(Left.into());
-    for (locale, expected) in [("en-US", "Global › Quit"), ("zh-CN", "全局 › 退出")] {
-        crate::i18n::select(locale);
-        let mut term = test_terminal(100, 14);
-        term.draw(|frame| page.draw(frame, None)).unwrap();
-        let text = term.backend().to_string();
-        assert!(text.contains(expected));
-        assert!(text.contains("Ins") && text.contains("Del"));
-        for code in [Down, Insert, Char('q')] {
-            page.handle(code.into());
-        }
-        assert!(page.error.as_deref().unwrap().contains(expected));
-        page.handle(Esc.into());
-        page.handle(Esc.into());
-        page.handle(Home.into());
+    page.row = page.menu[page.category]
+        .rows
+        .iter()
+        .position(|&(g, f)| {
+            let group = &page.editor.groups[g];
+            group.name == "keybindings.performance" && group.fields[f].key == "left"
+        })
+        .unwrap();
+    for code in [Insert, Esc, Char('q')] {
+        page.handle(code.into());
     }
+    assert!(!path.exists());
+    assert!(matches!(page.handle(Enter.into()), ResultState::Saved));
+    let saved = std::fs::read_to_string(&path)
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    let keys = &saved["keybindings"]["performance"]["left"];
+    assert_eq!(keys[0].as_str(), Some("Left"));
+    assert_eq!(keys[1].as_str(), Some("Esc"));
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]
-fn remapped_settings_actions_drive_hints_and_capture_preview() {
+fn remapped_settings_actions_and_navigation_are_isolated() {
     use KeyCode::*;
     use ratatui::style::Color;
     crate::i18n::select("en-US");
@@ -299,13 +317,8 @@ fn remapped_settings_actions_drive_hints_and_capture_preview() {
     page.handle(F(7).into());
     assert!(matches!(page.handle(F(9).into()), ResultState::Saved));
     assert!(matches!(page.handle(F(8).into()), ResultState::Saved));
-    std::fs::remove_file(path).unwrap();
-}
+    std::fs::remove_file(&path).unwrap();
 
-#[test]
-fn remapped_navigation_and_options_are_isolated_from_text_and_capture() {
-    use KeyCode::*;
-    crate::i18n::select("en-US");
     let path = std::env::temp_dir().join(format!("taskmgr-nav-{}.toml", std::process::id()));
     std::fs::write(
         &path,
@@ -358,36 +371,8 @@ next_option = ["l", "Ctrl+n"]
     page.handle(Esc.into());
     page.handle(Esc.into());
     assert!(matches!(page.handle(Char('b').into()), ResultState::Close));
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn confirm_escape_appends_to_an_independent_binding() {
-    use KeyCode::*;
-    let path = std::env::temp_dir().join(format!("taskmgr-esc-{}.toml", std::process::id()));
-    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    page.handle(Left.into());
-    page.row = page.menu[page.category]
-        .rows
-        .iter()
-        .position(|&(g, f)| {
-            let group = &page.editor.groups[g];
-            group.name == "keybindings.performance" && group.fields[f].key == "left"
-        })
-        .unwrap();
-    for code in [Insert, Esc, Char('q')] {
-        page.handle(code.into());
-    }
-    assert!(!path.exists());
-    assert!(matches!(page.handle(Enter.into()), ResultState::Saved));
-    let saved = std::fs::read_to_string(&path)
-        .unwrap()
-        .parse::<toml::Table>()
-        .unwrap();
-    let keys = &saved["keybindings"]["performance"]["left"];
-    assert_eq!(keys[0].as_str(), Some("Left"));
-    assert_eq!(keys[1].as_str(), Some("Esc"));
-    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    crate::config::keys::Keys::parse(None, &mut vec![]).install();
 }
 
 fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, TestTerminal) {
@@ -399,8 +384,9 @@ fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, TestTerminal) {
 }
 
 #[test]
-fn mouse_navigates_categories_and_ignores_section_borders_and_drafts() {
-    use crate::ui::testing::mouse;
+fn mouse_navigates_categories_choices_and_saves() {
+    use crate::config::keys::Binding;
+    use crate::ui::{Control, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let (path, mut page, mut term) = mouse_page("click");
     let index = page
@@ -426,13 +412,8 @@ fn mouse_navigates_categories_and_ignores_section_borders_and_drafts() {
     assert!(!page.mouse(mouse(Down(Left), 5, 2)));
     assert_eq!(page.category, index);
     assert!(!path.exists());
-}
+    std::fs::remove_file(&path).ok();
 
-#[test]
-fn click_choice_then_save_from_footer() {
-    use crate::config::keys::Binding;
-    use crate::ui::{Control, testing::mouse};
-    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
     let (path, mut page, mut term) = mouse_page("choice");
     assert!(page.mouse(mouse(Down(Left), 5, 6)));
     term.draw(|frame| page.draw(frame, None)).unwrap();
@@ -473,7 +454,7 @@ fn click_choice_then_save_from_footer() {
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"
     );
-    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[test]

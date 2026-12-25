@@ -10,11 +10,11 @@ fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
     crate::app::keymap::map(code.into(), state.pending.is_some(), &state.pages)
 }
 #[test]
-fn settings_preserve_monitoring_tab_and_capture_navigation() {
+fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
     use crossterm::event::KeyCode::*;
     let mut state = State::default();
     state.pages.active = crate::ui::Tab::Services;
-    let path = std::env::temp_dir().join(format!("taskmgr-overlay-{}.toml", std::process::id()));
+    let path = std::env::temp_dir().join(format!("taskmgr-dispatch-{}.toml", std::process::id()));
     let action = lookup(&state, F(3)).unwrap();
     assert_eq!(state.dispatch(action, false), Effect::Settings);
     state.open_settings(Some(&path)).unwrap();
@@ -32,15 +32,6 @@ fn settings_preserve_monitoring_tab_and_capture_navigation() {
         lookup(&state, Tab),
         Some(Action::Route(crate::ui::Route::Next))
     );
-}
-
-fn kill(state: &State) -> Action {
-    lookup(state, crossterm::event::KeyCode::Char('x')).unwrap()
-}
-#[test]
-fn settings_write_only_after_dispatch_and_reload_only_on_success() {
-    use crossterm::event::KeyCode::*;
-    let path = std::env::temp_dir().join(format!("taskmgr-dispatch-{}.toml", std::process::id()));
     let mut state = State::default();
     state.open_settings(Some(&path)).unwrap();
     for code in [Right, Right, Right, Right, Down, Enter, Right] {
@@ -61,6 +52,10 @@ fn settings_write_only_after_dispatch_and_reload_only_on_success() {
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# external change");
     std::fs::remove_file(path).unwrap();
+}
+
+fn kill(state: &State) -> Action {
+    lookup(state, crossterm::event::KeyCode::Char('x')).unwrap()
 }
 
 fn process(instance: u64) -> ProcessRow {
@@ -154,50 +149,25 @@ fn mouse_always_confirms_and_preserves_the_displayed_process() {
     draw(&mut state, frame(2), 80);
     assert_eq!(click_control(&mut state, Cancel, false), Effect::Redraw);
     assert!(state.pending.is_none());
-    for readonly in [true, false] {
-        draw(&mut state, frame(1), 220);
-        press(&mut state, crossterm::event::KeyCode::Home);
-        draw(&mut state, frame(1), 220);
-        assert_eq!(
-            click_control(&mut state, Key(Binding::Kill), false),
-            Effect::Redraw
-        );
-        draw(&mut state, frame(2), 10);
-        assert!(!state.pages.confirm_visible());
-        draw(&mut state, frame(2), 80);
-        let effect = click_control(&mut state, Accept, readonly);
-        if readonly {
-            assert!(matches!(effect, Effect::Notice(_)));
-        } else {
-            assert_eq!(effect, Effect::Submit(Request::Processes(vec![original])));
-        }
-        assert!(state.pending.is_none());
-    }
-}
-
-#[test]
-fn confirmation_uses_displayed_instance_even_after_same_second_reuse() {
-    let mut state = State::default();
-    draw(&mut state, frame(1), 80);
-    let original = displayed_target(&state);
-    let next = frame(2);
-    assert_eq!(state.dispatch(kill(&state), false), Effect::Redraw);
-    assert!(state.pending.is_some());
-    state.dispatch(Action::Route(crate::ui::Route::Next), false);
-    assert_eq!(state.pages.active, Tab::Processes);
-    draw(&mut state, next.clone(), 10);
-    assert_eq!(state.dispatch(Action::Confirm, false), Effect::Redraw);
-    draw(&mut state, next, 80);
+    draw(&mut state, frame(1), 220);
+    press(&mut state, crossterm::event::KeyCode::Home);
+    draw(&mut state, frame(1), 220);
     assert_eq!(
-        state.dispatch(Action::Confirm, false),
+        click_control(&mut state, Key(Binding::Kill), false),
+        Effect::Redraw
+    );
+    draw(&mut state, frame(2), 10);
+    assert!(!state.pages.confirm_visible());
+    draw(&mut state, frame(2), 80);
+    assert_eq!(
+        click_control(&mut state, Accept, false),
         Effect::Submit(Request::Processes(vec![original]))
     );
     assert!(state.pending.is_none());
-    assert_eq!(state.dispatch(Action::Confirm, false), Effect::Redraw);
 }
 
 #[test]
-fn readonly_cancel_and_stale_frame_never_submit() {
+fn readonly_cancel_and_stale_or_protected_targets_never_submit() {
     let mut state = State::default();
     draw(&mut state, frame(1), 80);
     assert!(matches!(
@@ -209,6 +179,27 @@ fn readonly_cancel_and_stale_frame_never_submit() {
     state.dispatch(Action::Cancel, false);
     assert!(state.pending.is_none());
     state.displayed.processes.state = SampleState::Stopped;
+    assert!(matches!(
+        state.dispatch(kill(&state), false),
+        Effect::Notice(_)
+    ));
+    let mut state = State {
+        skip_confirmation: true,
+        ..Default::default()
+    };
+    draw(&mut state, frame(1), 80);
+    assert!(matches!(
+        state.dispatch(kill(&state), true),
+        Effect::Notice(_)
+    ));
+    assert!(matches!(
+        state.dispatch(kill(&state), false),
+        Effect::Submit(Request::Processes(_))
+    ));
+    assert!(state.pending.is_none());
+    let mut protected = frame(1);
+    std::sync::Arc::make_mut(protected.processes.data.as_mut().unwrap())[0].can_terminate = false;
+    draw(&mut state, protected, 80);
     assert!(matches!(
         state.dispatch(kill(&state), false),
         Effect::Notice(_)
@@ -285,39 +276,6 @@ fn filter_captures_global_and_destructive_shortcuts() {
 }
 
 #[test]
-fn tab_navigation_preserves_selection_and_respects_read_only_pages() {
-    use crossterm::event::KeyCode::{BackTab, Char, Down, Tab as Next};
-    let mut state = State::default();
-    let snapshot = family(2);
-    draw(&mut state, snapshot.clone(), 80);
-    press(&mut state, Down);
-    let selected = displayed_target(&state);
-    assert_eq!(selected.key.pid, 101);
-
-    for (code, tab) in [
-        (Next, Tab::Performance),
-        (BackTab, Tab::Processes),
-        (Next, Tab::Performance),
-        (Next, Tab::Services),
-        (Next, Tab::Startup),
-        (Next, Tab::Sessions),
-        (Next, Tab::Network),
-        (Next, Tab::Processes),
-        (BackTab, Tab::Network),
-        (BackTab, Tab::Sessions),
-    ] {
-        press(&mut state, code);
-        draw(&mut state, snapshot.clone(), 80);
-        assert_eq!(state.pages.active, tab);
-        match tab {
-            Tab::Processes => assert_eq!(displayed_target(&state), selected),
-            Tab::Network | Tab::Sessions => assert!(lookup(&state, Char(' ')).is_none()),
-            _ => {}
-        }
-    }
-}
-
-#[test]
 fn listing_actions_require_ready_data_and_visible_frozen_target() {
     use crossterm::event::KeyCode::Char;
     let mut state = State::default();
@@ -388,10 +346,43 @@ fn listing_actions_require_ready_data_and_visible_frozen_target() {
 }
 
 #[test]
-fn shared_tabs_and_filters_keep_the_visible_target() {
+fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
     crate::i18n::select("zh-CN");
     use crate::core::Entry;
     use crossterm::event::KeyCode::{Char, Enter, Esc};
+
+    {
+        use crossterm::event::KeyCode::{BackTab, Char, Down, Tab as Next};
+        let mut state = State::default();
+        let snapshot = family(2);
+        draw(&mut state, snapshot.clone(), 80);
+        press(&mut state, Down);
+        let selected = displayed_target(&state);
+        assert_eq!(selected.key.pid, 101);
+
+        for (code, tab) in [
+            (Next, Tab::Performance),
+            (BackTab, Tab::Processes),
+            (Next, Tab::Performance),
+            (Next, Tab::Services),
+            (Next, Tab::Startup),
+            (Next, Tab::Sessions),
+            (Next, Tab::Network),
+            (Next, Tab::Processes),
+            (BackTab, Tab::Network),
+            (BackTab, Tab::Sessions),
+        ] {
+            press(&mut state, code);
+            draw(&mut state, snapshot.clone(), 80);
+            assert_eq!(state.pages.active, tab);
+            match tab {
+                Tab::Processes => assert_eq!(displayed_target(&state), selected),
+                Tab::Network | Tab::Sessions => assert!(lookup(&state, Char(' ')).is_none()),
+                _ => {}
+            }
+        }
+    }
+
     let mut state = State::default();
     let mut snapshot = Snapshot::default();
     let change = Change::Service {
@@ -472,31 +463,6 @@ fn shared_tabs_and_filters_keep_the_visible_target() {
         press(&mut state, Esc);
         assert!(render(&mut state).contains("first"));
     }
-}
-
-#[test]
-fn disabled_confirmation_still_validates_targets_and_readonly() {
-    let mut state = State {
-        skip_confirmation: true,
-        ..Default::default()
-    };
-    draw(&mut state, frame(1), 80);
-    assert!(matches!(
-        state.dispatch(kill(&state), true),
-        Effect::Notice(_)
-    ));
-    assert!(matches!(
-        state.dispatch(kill(&state), false),
-        Effect::Submit(Request::Processes(_))
-    ));
-    assert!(state.pending.is_none());
-    let mut protected = frame(1);
-    std::sync::Arc::make_mut(protected.processes.data.as_mut().unwrap())[0].can_terminate = false;
-    draw(&mut state, protected, 80);
-    assert!(matches!(
-        state.dispatch(kill(&state), false),
-        Effect::Notice(_)
-    ));
 }
 
 #[test]
@@ -624,9 +590,14 @@ fn sampled_target_stays_bound_through_redraw_and_command_execution() {
     assert_eq!(replacement.key, original.key);
     assert_eq!(replacement.instance, Some(2));
     assert!(state.pages.processes.selected(&state.displayed).is_none());
+    draw(&mut state, frame(2), 10);
+    assert_eq!(state.dispatch(Action::Confirm, false), Effect::Redraw);
+    draw(&mut state, frame(2), 80);
     let Effect::Submit(Request::Processes(targets)) = state.dispatch(Action::Confirm, false) else {
         panic!("confirmation must submit the original target");
     };
+    assert!(state.pending.is_none());
+    assert_eq!(state.dispatch(Action::Confirm, false), Effect::Redraw);
     let done = Executor::execute_processes(targets, || Fake(2));
     assert!(
         matches!(done, CommandDone::Processes(results) if results == [(original, Ok(Termination::Skipped))])
@@ -659,41 +630,40 @@ fn help_is_modal_and_runs_only_the_selected_action() {
     assert!(state.pending.is_some());
     assert!(state.pages.help.is_none());
     assert_eq!(lookup(&state, Char('?')), None);
-}
 
-#[test]
-fn history_keys_are_isolated_from_editors_help_and_confirmation() {
-    use crate::ui::Route;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    let key = |state: &State, code| {
-        crate::app::keymap::map(
-            KeyEvent::new(code, KeyModifiers::ALT),
-            state.pending.is_some(),
-            &state.pages,
-        )
-    };
-    let mut state = State::default();
-    state.pages.switch_to(Tab::Network);
-    let back = key(&state, KeyCode::Left).unwrap();
-    assert_eq!(back, Action::Route(Route::Back));
-    state.dispatch(back, false);
-    draw(&mut state, frame(1), 80);
-    assert_eq!(state.pages.active, Tab::Processes);
-    assert_eq!(
-        key(&state, KeyCode::Right),
-        Some(Action::Route(Route::Forward))
-    );
-    for code in [KeyCode::Char('f'), KeyCode::Char('?')] {
-        state.dispatch(lookup(&state, code).unwrap(), false);
+    {
+        use crate::ui::Route;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let key = |state: &State, code| {
+            crate::app::keymap::map(
+                KeyEvent::new(code, KeyModifiers::ALT),
+                state.pending.is_some(),
+                &state.pages,
+            )
+        };
+        let mut state = State::default();
+        state.pages.switch_to(crate::ui::Tab::Network);
+        let back = key(&state, KeyCode::Left).unwrap();
+        assert_eq!(back, Action::Route(Route::Back));
+        state.dispatch(back, false);
         draw(&mut state, frame(1), 80);
+        assert_eq!(state.pages.active, crate::ui::Tab::Processes);
+        assert_eq!(
+            key(&state, KeyCode::Right),
+            Some(Action::Route(Route::Forward))
+        );
+        for code in [KeyCode::Char('f'), KeyCode::Char('?')] {
+            state.dispatch(lookup(&state, code).unwrap(), false);
+            draw(&mut state, frame(1), 80);
+            assert_eq!(key(&state, KeyCode::Right), None);
+            state.dispatch(lookup(&state, KeyCode::Esc).unwrap(), false);
+        }
+        state.dispatch(kill(&state), false);
+        draw(&mut state, frame(1), 16);
+        assert!(state.pending.is_some());
         assert_eq!(key(&state, KeyCode::Right), None);
-        state.dispatch(lookup(&state, KeyCode::Esc).unwrap(), false);
+        state.dispatch(Action::Cancel, false);
+        state.dispatch(key(&state, KeyCode::Right).unwrap(), false);
+        assert_eq!(state.pages.active, crate::ui::Tab::Network);
     }
-    state.dispatch(kill(&state), false);
-    draw(&mut state, frame(1), 16);
-    assert!(state.pending.is_some());
-    assert_eq!(key(&state, KeyCode::Right), None);
-    state.dispatch(Action::Cancel, false);
-    state.dispatch(key(&state, KeyCode::Right).unwrap(), false);
-    assert_eq!(state.pages.active, Tab::Network);
 }

@@ -204,7 +204,7 @@ fn hover_respects_help_and_clears_on_keyboard_navigation() {
 }
 
 #[test]
-fn tab_clicks_follow_display_width_and_modal_focus() {
+fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
     use crate::{collect::Snapshot, ui::FilterAction};
     use MouseEventKind::*;
     let mut data = Snapshot::default();
@@ -231,6 +231,65 @@ fn tab_clicks_follow_display_width_and_modal_focus() {
         pages.show(&mut tiny, &ctx);
         assert!(!pages.mouse(click));
         assert_eq!(pages.active, Tab::Processes);
+    }
+
+    {
+        use MouseEventKind::*;
+        crate::i18n::select("zh-CN");
+        let mut pages = Pages::default();
+        let empty = crate::collect::Snapshot::default();
+        let ctx = PageCtx {
+            recording: Some("● REC 00:00:05"),
+            ..PageCtx::read_only(&empty)
+        };
+        let mut term = test_terminal(22, 5);
+        for tab in Tab::ORDER {
+            pages.show(&mut term, &ctx);
+            assert_eq!(pages.active, tab);
+            let buf = term.backend().buffer();
+            let screen = term.backend().to_string();
+            let title = screen.lines().next().unwrap();
+            assert!(title.contains("● REC") && title.contains("只读"), "{title}");
+            let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "›").unwrap();
+            assert!(pages.mouse(mouse(Down(Left), x, 0)));
+            assert!(!pages.mouse(mouse(Down(Left), x, 0)), "stale hit area");
+        }
+        assert_eq!(pages.active, Tab::Processes);
+        pages.show(&mut term, &ctx);
+        assert!(pages.mouse(mouse(Down(Left), 0, 0)));
+        assert_eq!(pages.active, Tab::Network);
+    }
+
+    {
+        use crate::ui::FilterAction;
+        use MouseEventKind::*;
+        let mut pages = Pages::default();
+        let empty = crate::collect::Snapshot::default();
+        let ctx = PageCtx::test(&empty);
+        let mut term = test_terminal(36, 10);
+        pages.show(&mut term, &ctx);
+        let wheel = mouse(ScrollDown, 1, 0);
+        assert!(pages.mouse(wheel));
+        assert_eq!(pages.active, Tab::Performance);
+        pages.route(Route::Back);
+        pages.show(&mut term, &ctx);
+        pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
+        for c in "很长的过滤表达式".repeat(4).chars() {
+            pages.handle(PageAction::Filter(FilterAction::Input(c)), &ctx);
+        }
+        pages.show(&mut term, &ctx);
+        let screen = term.backend().to_string();
+        assert!(screen.contains("表达式▏"), "{screen}");
+        assert!(!pages.mouse(wheel));
+        pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
+        pages.toggle_help();
+        pages.show(&mut term, &ctx);
+        pages.mouse(wheel);
+        assert_eq!(pages.active, Tab::Processes);
+        pages.toggle_help();
+        pages.show(&mut term, &ctx);
+        assert!(pages.route(Route::Forward));
+        assert_eq!(pages.active, Tab::Performance);
     }
 }
 
@@ -299,7 +358,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
 }
 
 #[test]
-fn footer_routes_visible_actions_and_isolates_filter_controls() {
+fn footer_and_help_route_visible_actions_without_readonly_writes() {
     use crate::{collect::Snapshot, config::keys::Binding as B, ui::FilterAction};
     let mut data = Snapshot::default();
     data.processes.data = Some(Vec::new().into());
@@ -327,41 +386,49 @@ fn footer_routes_visible_actions_and_isolates_filter_controls() {
     assert!(
         !(0..220).any(|x| matches!(pages.shortcut(click(x)), Some(Key(B::Kill | B::KillTree))))
     );
-}
 
-#[test]
-fn narrow_help_scrolls_and_keeps_both_directions_clickable() {
-    use crate::{config::keys::Binding as B, ui::Control::Key};
-    let empty = crate::collect::Snapshot::default();
-    let ctx = PageCtx::test(&empty);
-    for lang in ["en-US", "zh-CN"] {
-        crate::i18n::select(lang);
-        let mut pages = Pages::default();
-        let mut term = test_terminal(40, 12);
-        pages.show(&mut term, &ctx);
-        let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
-        assert!((0..40).any(|x| pages.shortcut(click(x, 11)) == Some(Key(B::Help))));
-        pages.toggle_help();
-        let mut controls = vec![];
-        for _ in 0..25 {
+    {
+        use crate::{config::keys::Binding as B, ui::Control::Key};
+        let empty = crate::collect::Snapshot::default();
+        let ctx = PageCtx::test(&empty);
+        for lang in ["en-US", "zh-CN"] {
+            crate::i18n::select(lang);
+            let mut pages = Pages::default();
+            let mut term = test_terminal(40, 12);
             pages.show(&mut term, &ctx);
-            controls.extend((2..10).filter_map(|y| pages.shortcut(click(20, y))));
-            assert!(pages.mouse(mouse(MouseEventKind::ScrollDown, 3, 4)));
-        }
-        for key in [
-            B::Up,
-            B::Down,
-            B::Settings,
-            B::Quit,
-            B::Reload,
-            B::Language,
-            B::Record,
-        ] {
-            assert!(controls.contains(&Key(key)), "{lang} {key:?}");
+            let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
+            assert!((0..40).any(|x| pages.shortcut(click(x, 11)) == Some(Key(B::Help))));
+            pages.toggle_help();
+            let mut controls = vec![];
+            for _ in 0..25 {
+                pages.show(&mut term, &ctx);
+                controls.extend((2..10).filter_map(|y| pages.shortcut(click(20, y))));
+                assert!(pages.mouse(mouse(MouseEventKind::ScrollDown, 3, 4)));
+            }
+            for key in [
+                B::Up,
+                B::Down,
+                B::Settings,
+                B::Quit,
+                B::Reload,
+                B::Language,
+                B::Record,
+            ] {
+                assert!(controls.contains(&Key(key)), "{lang} {key:?}");
+            }
         }
     }
+    pages.toggle_help();
+    pages.show(&mut term, &PageCtx::read_only(&data));
+    assert!(!(0..220).any(|x| (0..12).any(|y| {
+        matches!(
+            pages.shortcut(mouse(MouseEventKind::Down(Left), x, y)),
+            Some(Key(
+                crate::config::keys::Binding::Kill | crate::config::keys::Binding::KillTree
+            ))
+        )
+    })));
 }
-
 #[test]
 fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
     use std::time::{Duration, Instant};
@@ -589,65 +656,4 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
             assert_eq!(buf[(0, 2)].symbol(), "›");
         }
     }
-}
-
-#[test]
-fn compact_tabs_work_during_recording_and_on_a_resize_notice() {
-    use MouseEventKind::*;
-    crate::i18n::select("zh-CN");
-    let mut pages = Pages::default();
-    let empty = crate::collect::Snapshot::default();
-    let ctx = PageCtx {
-        recording: Some("● REC 00:00:05"),
-        ..PageCtx::read_only(&empty)
-    };
-    let mut term = test_terminal(22, 5);
-    for tab in Tab::ORDER {
-        pages.show(&mut term, &ctx);
-        assert_eq!(pages.active, tab);
-        let buf = term.backend().buffer();
-        let screen = term.backend().to_string();
-        let title = screen.lines().next().unwrap();
-        assert!(title.contains("● REC") && title.contains("只读"), "{title}");
-        let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "›").unwrap();
-        assert!(pages.mouse(mouse(Down(Left), x, 0)));
-        assert!(!pages.mouse(mouse(Down(Left), x, 0)), "stale hit area");
-    }
-    assert_eq!(pages.active, Tab::Processes);
-    pages.show(&mut term, &ctx);
-    assert!(pages.mouse(mouse(Down(Left), 0, 0)));
-    assert_eq!(pages.active, Tab::Network);
-}
-
-#[test]
-fn tab_wheel_respects_input_layers_and_long_filters_keep_the_cursor() {
-    use crate::ui::FilterAction;
-    use MouseEventKind::*;
-    let mut pages = Pages::default();
-    let empty = crate::collect::Snapshot::default();
-    let ctx = PageCtx::test(&empty);
-    let mut term = test_terminal(36, 10);
-    pages.show(&mut term, &ctx);
-    let wheel = mouse(ScrollDown, 1, 0);
-    assert!(pages.mouse(wheel));
-    assert_eq!(pages.active, Tab::Performance);
-    pages.route(Route::Back);
-    pages.show(&mut term, &ctx);
-    pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
-    for c in "很长的过滤表达式".repeat(4).chars() {
-        pages.handle(PageAction::Filter(FilterAction::Input(c)), &ctx);
-    }
-    pages.show(&mut term, &ctx);
-    let screen = term.backend().to_string();
-    assert!(screen.contains("表达式▏"), "{screen}");
-    assert!(!pages.mouse(wheel));
-    pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
-    pages.toggle_help();
-    pages.show(&mut term, &ctx);
-    pages.mouse(wheel);
-    assert_eq!(pages.active, Tab::Processes);
-    pages.toggle_help();
-    pages.show(&mut term, &ctx);
-    assert!(pages.route(Route::Forward));
-    assert_eq!(pages.active, Tab::Performance);
 }

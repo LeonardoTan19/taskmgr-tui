@@ -231,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn responsive_columns_keep_the_port_visible() {
+    fn combined_addresses_filter_and_responsive_columns() {
         for (width, count) in [(53, 4), (54, 5), (71, 5), (72, 6), (95, 6), (96, 6)] {
             assert_eq!(columns(width).len(), count);
         }
@@ -241,10 +241,6 @@ mod tests {
             assert_eq!(text.chars().count(), usize::from(width));
             assert!(text.ends_with("…:65535"));
         }
-    }
-
-    #[test]
-    fn combined_addresses_and_filter_hidden_remote_after_resize() {
         crate::i18n::select("en-US");
         let tcp = EndpointRow {
             protocol: Protocol::Tcp,

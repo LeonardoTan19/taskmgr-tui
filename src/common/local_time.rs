@@ -69,7 +69,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_a_readable_date_and_time() {
+    fn formats_readable_time_and_rejects_out_of_range_values() {
+        assert!(local_time(u64::MAX).is_none());
         let text = local_time(1_789_999_900).expect("valid timestamp");
         assert_eq!(text.len(), 19, "{text}");
         assert!(text.starts_with("2026-"), "{text}");
@@ -82,10 +83,5 @@ mod tests {
                 .all(|(index, ch)| matches!(index, 4 | 7 | 10 | 13 | 16) || ch.is_ascii_digit()),
             "{text}"
         );
-    }
-
-    #[test]
-    fn rejects_values_beyond_the_platform_time_range() {
-        assert!(local_time(u64::MAX).is_none());
     }
 }

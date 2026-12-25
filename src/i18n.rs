@@ -234,24 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn default_locale_matches_the_fallback() {
+    fn locale_resolution_handles_env_style_tags_and_regions() {
         assert_eq!(DEFAULT_LOCALE, "en-US");
         assert_eq!(locale(), DEFAULT_LOCALE);
-    }
-
-    #[test]
-    fn dynamic_lookup_uses_the_current_locale_and_reports_missing_keys() {
-        select("zh-CN");
-        assert_eq!(
-            tr_owned("settings.fields.ui.language").as_deref(),
-            Some("界面语言")
-        );
-        assert_eq!(tr_owned("missing.dynamic.key"), None);
-        select(DEFAULT_LOCALE);
-    }
-
-    #[test]
-    fn locale_resolution_handles_env_style_tags_and_regions() {
         assert_eq!(resolve("zh_CN.UTF-8"), "zh-CN");
         assert_eq!(resolve("zh-unknown"), "zh-CN");
         assert_eq!(resolve("zh"), "zh-CN");
@@ -259,6 +244,13 @@ mod tests {
         assert_eq!(resolve("C"), DEFAULT_LOCALE);
         assert_eq!(resolve(""), DEFAULT_LOCALE);
         assert_eq!(resolve("unknown-CA"), DEFAULT_LOCALE);
+        select("zh-CN");
+        assert_eq!(
+            tr_owned("settings.fields.ui.language").as_deref(),
+            Some("界面语言")
+        );
+        assert_eq!(tr_owned("missing.dynamic.key"), None);
+        select(DEFAULT_LOCALE);
     }
 
     #[test]

@@ -129,6 +129,10 @@ fn swaps_aliases_and_disjoint_scopes() {
     assert_eq!(lookup("F5", Focus::Sessions), None);
     assert_eq!(lookup("Space", Focus::Startup), None);
     assert_eq!(lookup("Enter", Focus::Sessions), None);
+    assert!(install("[list]\nfilter='/'").is_empty());
+    assert_eq!(Binding::Filter.label(), "/");
+    assert!(install("").is_empty());
+    assert_eq!(Binding::Filter.label(), "f");
 }
 
 #[test]
@@ -164,14 +168,7 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
     assert_eq!(lookup("Up", Focus::Services), Some(Binding::Up));
     assert_eq!(lookup("/", Focus::Services), Some(Binding::Filter));
     assert_eq!(lookup("F7", Focus::Services), None);
-}
-
-#[test]
-fn grouped_overrides_drive_hint_labels() {
-    assert!(install("[list]\nfilter='/'").is_empty());
-    assert_eq!(Binding::Filter.label(), "/");
-    assert!(install("").is_empty());
-    assert_eq!(Binding::Filter.label(), "f");
+    install("");
 }
 
 #[test]
@@ -210,7 +207,7 @@ fn normalizes_terminal_variants_and_rejects_malformed_keys() {
 }
 
 #[test]
-fn settings_bindings_conflict_with_shared_navigation_but_can_reuse_process_keys() {
+fn settings_bindings_and_options_enforce_conflicts_and_reserved_keys() {
     for candidate in ["Up", "Tab", "Delete"] {
         let invalid = install(&format!("[settings]\nadd = '{candidate}'"));
         assert!(invalid.contains(&"settings.add"), "{candidate}");
@@ -219,10 +216,6 @@ fn settings_bindings_conflict_with_shared_navigation_but_can_reuse_process_keys(
     assert_eq!(lookup("x", Focus::Settings), Some(Binding::AddShortcut));
     assert_eq!(lookup("x", Focus::Processes), Some(Binding::Kill));
     assert_eq!(lookup("F8", Focus::Settings), Some(Binding::ResetShortcut));
-}
-
-#[test]
-fn settings_options_share_navigation_keys_but_reserve_save_and_cancel() {
     let keys = Keys::parse(None, &mut vec![]);
     let owner = |key| keys.conflict("settings", "next_option", Chord::parse(key).unwrap());
     assert_eq!(owner("Right"), None);
@@ -234,6 +227,7 @@ fn settings_options_share_navigation_keys_but_reserve_save_and_cancel() {
             ["settings.next_option"]
         );
     }
+    install("");
 }
 
 #[test]

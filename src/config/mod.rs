@@ -250,10 +250,7 @@ mod tests {
         );
         assert_eq!(settings.history_points, 12);
         assert!(settings.readonly && !settings.invalid.is_empty());
-    }
 
-    #[test]
-    fn background_multiplier_defaults_to_two_and_accepts_positive_integers() {
         let defaults = Settings::parse("");
         assert_eq!(defaults.background_multiplier, 2);
         assert!(defaults.invalid.is_empty());
@@ -270,10 +267,20 @@ mod tests {
             assert_eq!(settings.background_multiplier, 2);
             assert_eq!(settings.invalid, ["background_multiplier"]);
         }
+
+        let window = Settings::parse("[history]\nwindow='2m'");
+        assert_eq!(window.history_window, Duration::from_secs(120));
+        assert_eq!(window.history_points, 300);
+        assert!(window.warning.is_none());
+        for value in ["0s", "bad"] {
+            let window = Settings::parse(&format!("[history]\nwindow='{value}'"));
+            assert_eq!(window.history_window, Duration::from_secs(60));
+            assert!(!window.invalid.is_empty());
+        }
     }
 
     #[test]
-    fn malformed_configuration_is_readonly() {
+    fn malformed_configuration_is_readonly_and_reload_fails_closed() {
         assert!(!Settings::parse("").readonly);
         for text in [
             "[broken",
@@ -283,23 +290,6 @@ mod tests {
             let settings = Settings::parse(text);
             assert!(settings.readonly && settings.confirm && settings.warning.is_some());
         }
-    }
-
-    #[test]
-    fn window_is_independent_of_retention() {
-        let s = Settings::parse("[history]\nwindow='2m'");
-        assert_eq!(s.history_window, Duration::from_secs(120));
-        assert_eq!(s.history_points, 300);
-        assert!(s.warning.is_none());
-        for value in ["0s", "bad"] {
-            let s = Settings::parse(&format!("[history]\nwindow='{value}'"));
-            assert_eq!(s.history_window, Duration::from_secs(60));
-            assert!(!s.invalid.is_empty());
-        }
-    }
-
-    #[test]
-    fn reload_fails_closed_and_requires_explicit_unlock() {
         use clap::Parser;
         let path = std::env::temp_dir().join(format!("taskmgr-reload-{}.toml", std::process::id()));
         let path = path.as_path();

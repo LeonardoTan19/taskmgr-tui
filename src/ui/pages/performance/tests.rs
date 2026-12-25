@@ -82,7 +82,7 @@ fn selected_series_uses_real_times_and_omits_missing_values() {
     assert_eq!(metric(&s, &page.rows[1]).series[0].values.len(), 2);
 }
 #[test]
-fn memory_chart_scales_to_capacity_for_combined_and_individual_views() {
+fn memory_swap_and_disk_summary_layout() {
     let mut s = Snapshot::default();
     s.system.data = Some(Arc::new(SystemInfo {
         memory_total: 4096,
@@ -106,61 +106,41 @@ fn memory_chart_scales_to_capacity_for_combined_and_individual_views() {
             "{screen}"
         );
     }
-}
 
-#[test]
-fn disk_rates_and_swap_fit_summary() {
-    crate::i18n::select("zh-CN");
-    let mut s = Snapshot::default();
-    s.system.data = Some(Arc::new(SystemInfo {
-        swap_used: 1024,
-        swap_total: 4096,
-        ..Default::default()
-    }));
-    s.disks.data = Some(Arc::new(vec![DiskInfo {
-        name: "盘".into(),
-        read_bps: Some(2048),
-        ..Default::default()
-    }]));
-    let mut page = PerformancePage::default();
-    page.selected = 1;
-    let memory = render(&mut page, &s, 100, 24);
-    assert!(
-        memory
-            .lines()
-            .nth(3)
-            .unwrap()
-            .contains("交换区 1.0 KiB / 4.0 KiB"),
-        "{memory}"
-    );
-    page.selected = 2;
-    let disk = render(&mut page, &s, 100, 24);
-    assert!(
-        disk.lines().nth(3).unwrap().contains("读取 2.0 KiB/s"),
-        "{disk}"
-    );
+    {
+        crate::i18n::select("zh-CN");
+        let mut s = Snapshot::default();
+        s.system.data = Some(Arc::new(SystemInfo {
+            swap_used: 1024,
+            swap_total: 4096,
+            ..Default::default()
+        }));
+        s.disks.data = Some(Arc::new(vec![DiskInfo {
+            name: "盘".into(),
+            read_bps: Some(2048),
+            ..Default::default()
+        }]));
+        let mut page = PerformancePage::default();
+        page.selected = 1;
+        let memory = render(&mut page, &s, 100, 24);
+        assert!(
+            memory
+                .lines()
+                .nth(3)
+                .unwrap()
+                .contains("交换区 1.0 KiB / 4.0 KiB"),
+            "{memory}"
+        );
+        page.selected = 2;
+        let disk = render(&mut page, &s, 100, 24);
+        assert!(
+            disk.lines().nth(3).unwrap().contains("读取 2.0 KiB/s"),
+            "{disk}"
+        );
+    }
 }
-
 #[test]
-fn category_navigation_skips_many_cpu_cores() {
-    let mut s = Snapshot::default();
-    s.system.data = Some(Arc::new(SystemInfo {
-        cores: vec![Some(5.); 256],
-        ..Default::default()
-    }));
-    let mut page = PerformancePage::default();
-    render(&mut page, &s, 100, 24);
-    assert_eq!(page.rows.len(), 5);
-    page.handle(PageAction::Performance(PerformanceAction::Toggle));
-    render(&mut page, &s, 100, 24);
-    page.handle(PageAction::PageDown);
-    assert_eq!(page.selected, 257);
-    page.handle(PageAction::PageUp);
-    assert_eq!(page.selected, 0);
-}
-
-#[test]
-fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
+fn navigation_skips_many_cores_and_keeps_other_groups_open() {
     crate::i18n::select("zh-CN");
     use PerformanceAction::*;
     let mut s = Snapshot::default();
@@ -193,10 +173,27 @@ fn arrow_navigation_and_child_toggle_keep_other_groups_open() {
     page.handle(PageAction::Home);
     press(&mut page, Left);
     assert_eq!(page.rows.len(), 5);
+
+    {
+        let mut s = Snapshot::default();
+        s.system.data = Some(Arc::new(SystemInfo {
+            cores: vec![Some(5.); 256],
+            ..Default::default()
+        }));
+        let mut page = PerformancePage::default();
+        render(&mut page, &s, 100, 24);
+        assert_eq!(page.rows.len(), 5);
+        page.handle(PageAction::Performance(PerformanceAction::Toggle));
+        render(&mut page, &s, 100, 24);
+        page.handle(PageAction::PageDown);
+        assert_eq!(page.selected, 257);
+        page.handle(PageAction::PageUp);
+        assert_eq!(page.selected, 0);
+    }
 }
 
 #[test]
-fn device_selection_follows_id_and_falls_back_to_group_on_removal() {
+fn disk_selection_tree_and_summary() {
     let mut s = Snapshot::default();
     let disk = |id: &str, n| DiskInfo {
         id: id.into(),
@@ -238,6 +235,83 @@ fn device_selection_follows_id_and_falls_back_to_group_on_removal() {
     page.update(&s);
     assert_eq!(page.selected, 2);
     assert!(page.rows[2].item.is_none());
+
+    {
+        crate::i18n::select("zh-CN");
+        use crate::core::{DiskKind::*, DiskLayout};
+        use crate::ui::{Page, testing::mouse};
+        use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+        let row = |id: &str, kind, parent: Option<&str>, read| DiskInfo {
+            id: id.into(),
+            name: id.into(),
+            total: 2048,
+            available: 1024,
+            read_bps: Some(read),
+            layout: DiskLayout {
+                kind,
+                parent: parent.map(str::to_owned),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let disks = Arc::new(vec![
+            row("sda", Device, None, 10),
+            row("sda1", Partition, Some("sda"), 7),
+            row("/mnt", Volume, Some("sda1"), 7),
+            row("/alias", Volume, Some("sda1"), 7),
+            row("sda2", Partition, Some("sda"), 3),
+            row("sdb", Device, None, 5),
+            row("md0", Virtual, None, 40),
+        ]);
+        let mut s = Snapshot::default();
+        s.disks.data = Some(disks.clone());
+        s.disks
+            .history
+            .push_back((Instant::now(), Arc::new(disks.project(&mut Arc::default()))));
+        let mut page = PerformancePage::default();
+        page.update(&s);
+        let overview = metric(&s, &page.rows[2]);
+        assert_eq!(overview.series[0].values[0].1, 15.);
+        assert!(overview.series[1].values.is_empty());
+        page.selected = 2;
+        page.handle(PageAction::Performance(PerformanceAction::Toggle));
+        let screen = render(&mut page, &s, 110, 25);
+        assert!(screen.contains("▸ sda"));
+        assert!(!screen.contains("sda1"));
+        assert!(page.mouse(mouse(Down(Left), 5, 4)));
+        let screen = render(&mut page, &s, 110, 25);
+        assert!(screen.contains("sda2") && screen.contains("/alias"));
+        assert_eq!(page.selected, 3);
+        assert!(!metric(&s, &page.rows[3]).detail.contains("可用"));
+        page.handle(PageAction::Down);
+        page.handle(PageAction::Down);
+        assert!(
+            metric(&s, &page.rows[page.selected])
+                .detail
+                .contains("可用 1.0 KiB")
+        );
+        page.handle(PageAction::Performance(PerformanceAction::Left));
+        assert_eq!(page.selected, 3);
+        page.handle(PageAction::Performance(PerformanceAction::Left));
+        page.update(&s);
+        assert_eq!(page.rows.len(), 8);
+        s.disks.data = Some(Arc::new(vec![row("sdb", Device, None, 8)]));
+        page.update(&s);
+        assert_eq!(page.selected, 2);
+    }
+
+    let volume = DiskInfo {
+        name: "D:\\".into(),
+        layout: crate::core::DiskLayout {
+            filesystem: "NTFS".into(),
+            backing: vec!["PhysicalDrive0".into(), "PhysicalDrive2".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let text = super::disk::summary(&volume);
+    assert!(text.contains("NTFS"));
+    assert!(text.contains("PhysicalDrive0, PhysicalDrive2"));
 }
 
 #[test]
@@ -367,69 +441,4 @@ fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
     s.system.history.clear();
     render(&mut page, &s, 100, 24);
     assert!(page.next_column.is_none());
-}
-
-#[test]
-fn disk_tree_separates_device_totals_partitions_and_mounts() {
-    crate::i18n::select("zh-CN");
-    use crate::core::{DiskKind::*, DiskLayout};
-    use crate::ui::{Page, testing::mouse};
-    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
-    let row = |id: &str, kind, parent: Option<&str>, read| DiskInfo {
-        id: id.into(),
-        name: id.into(),
-        total: 2048,
-        available: 1024,
-        read_bps: Some(read),
-        layout: DiskLayout {
-            kind,
-            parent: parent.map(str::to_owned),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let disks = Arc::new(vec![
-        row("sda", Device, None, 10),
-        row("sda1", Partition, Some("sda"), 7),
-        row("/mnt", Volume, Some("sda1"), 7),
-        row("/alias", Volume, Some("sda1"), 7),
-        row("sda2", Partition, Some("sda"), 3),
-        row("sdb", Device, None, 5),
-        row("md0", Virtual, None, 40),
-    ]);
-    let mut s = Snapshot::default();
-    s.disks.data = Some(disks.clone());
-    s.disks
-        .history
-        .push_back((Instant::now(), Arc::new(disks.project(&mut Arc::default()))));
-    let mut page = PerformancePage::default();
-    page.update(&s);
-    let overview = metric(&s, &page.rows[2]);
-    assert_eq!(overview.series[0].values[0].1, 15.);
-    assert!(overview.series[1].values.is_empty());
-    page.selected = 2;
-    page.handle(PageAction::Performance(PerformanceAction::Toggle));
-    let screen = render(&mut page, &s, 110, 25);
-    assert!(screen.contains("▸ sda"));
-    assert!(!screen.contains("sda1"));
-    assert!(page.mouse(mouse(Down(Left), 5, 4)));
-    let screen = render(&mut page, &s, 110, 25);
-    assert!(screen.contains("sda2") && screen.contains("/alias"));
-    assert_eq!(page.selected, 3);
-    assert!(!metric(&s, &page.rows[3]).detail.contains("可用"));
-    page.handle(PageAction::Down);
-    page.handle(PageAction::Down);
-    assert!(
-        metric(&s, &page.rows[page.selected])
-            .detail
-            .contains("可用 1.0 KiB")
-    );
-    page.handle(PageAction::Performance(PerformanceAction::Left));
-    assert_eq!(page.selected, 3);
-    page.handle(PageAction::Performance(PerformanceAction::Left));
-    page.update(&s);
-    assert_eq!(page.rows.len(), 8);
-    s.disks.data = Some(Arc::new(vec![row("sdb", Device, None, 8)]));
-    page.update(&s);
-    assert_eq!(page.selected, 2);
 }
