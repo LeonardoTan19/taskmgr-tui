@@ -88,6 +88,7 @@ impl State {
 }
 
 pub(crate) fn save(page: &mut SettingsPage, intent: SettingsIntent) -> bool {
+    let deleted = matches!(&intent, SettingsIntent::DeleteUnknown);
     let result = match intent {
         SettingsIntent::Save(group, row, value) => page
             .editor
@@ -101,14 +102,26 @@ pub(crate) fn save(page: &mut SettingsPage, intent: SettingsIntent) -> bool {
             .editor
             .reset_shortcut(group, row)
             .map_err(CaptureError::Invalid),
+        SettingsIntent::DeleteUnknown => {
+            page.editor.delete_unknown().map_err(CaptureError::Invalid)
+        }
         SettingsIntent::Stay | SettingsIntent::Close => return false,
     };
     match result {
         Ok(true) => {
-            page.saved();
+            if deleted {
+                page.unknown_deleted();
+            } else {
+                page.saved();
+            }
             true
         }
-        Ok(false) => false,
+        Ok(false) => {
+            if deleted {
+                page.unknown_deleted();
+            }
+            false
+        }
         Err(error) => {
             page.save_error(error);
             false

@@ -25,6 +25,8 @@ pub(crate) struct SettingsPage {
     field_lines: Vec<usize>,
     draft: Option<Draft>,
     error: Option<String>,
+    unknown_keys: Vec<String>,
+    confirm_unknown: bool,
 }
 
 enum Draft {
@@ -40,6 +42,7 @@ pub(crate) enum Outcome {
     Save(usize, usize, String),
     Capture(usize, usize, crate::config::keys::Chord, CaptureMode),
     Reset(usize, usize),
+    DeleteUnknown,
 }
 
 fn label(section: &str, path: &str, fallback: &str) -> String {

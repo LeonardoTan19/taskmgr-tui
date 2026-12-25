@@ -421,6 +421,10 @@ rebind_hint = "%{key} 录制新按键"
 unsupported = "不支持此按键，请重新按键"
 waiting = "等待按键…"
 
+[settings.unknown]
+prompt = "发现 %{count} 个未识别的配置项，是否删除？"
+title = "未识别的配置项"
+
 [source_errors]
 cancelled = "操作已取消"
 denied = "权限不足"

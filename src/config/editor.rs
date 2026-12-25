@@ -22,6 +22,7 @@ pub struct Editor {
     original: Option<String>,
     document: DocumentMut,
     pub groups: Vec<Group>,
+    unknown: Vec<Vec<String>>,
 }
 
 pub struct Group {
@@ -103,62 +104,79 @@ fn display_literal(value: &Value) -> String {
     value.to_string()
 }
 
-// Visit defaults first so user overrides cannot change the expected field type.
-fn discover(table: &dyn TableLike, path: &mut Vec<String>, groups: &mut Vec<Group>, user: bool) {
-    for (key, item) in table.iter() {
+// Follow the default schema so user overrides cannot add display fields or
+// change expected types. Keys absent from the schema are collected for cleanup.
+fn discover(
+    schema: &dyn TableLike,
+    user: Option<&dyn TableLike>,
+    path: &mut Vec<String>,
+    groups: &mut Vec<Group>,
+    unknown: &mut Vec<Vec<String>>,
+) {
+    for (key, item) in schema.iter() {
+        let user_item = user.and_then(|table| table.get(key));
         if let Some(child) = item.as_table_like() {
             path.push(key.to_owned());
-            discover(child, path, groups, user);
+            let user_child = user_item.and_then(Item::as_table_like);
+            discover(child, user_child, path, groups, unknown);
             path.pop();
-            continue;
-        }
-        let Some(value) = item.as_value() else {
-            continue;
-        };
-        let name = path.join(".");
-        let index = groups.iter().position(|g| g.path == *path);
-        if let Some(field) = index.and_then(|i| groups[i].fields.iter_mut().find(|f| f.key == key))
-        {
-            field.text = display(value);
-            continue;
-        }
-        // Both namespaces reject unregistered keys at runtime.
-        if user
-            && matches!(
-                path.first().map(String::as_str),
-                Some("safety" | "keybindings")
-            )
-        {
-            continue;
-        }
-        let kind = match (name.as_str(), key, value) {
-            ("ui", "language", _) => Kind::Choices(super::LANGUAGES),
-            ("ui", "theme", _) => Kind::Choices(super::THEMES),
-            ("ui", "process_view", _) => Kind::Choices(super::PROCESS_VIEWS),
-            ("logging", "level", _) => Kind::Choices(super::LEVELS),
-            (_, _, _) if name.starts_with("keybindings.") => Kind::Shortcut,
-            (_, _, Value::String(_)) => Kind::Text,
-            (_, _, Value::Boolean(_)) => Kind::Boolean,
-            (_, _, Value::Integer(_)) => Kind::Integer,
-            (_, _, Value::Float(_)) => Kind::Float,
-            (_, _, Value::Datetime(_)) => Kind::Datetime,
-            (_, _, Value::Array(_)) => Kind::Array,
-            (_, _, Value::InlineTable(_)) => unreachable!(),
-        };
-        let i = index.unwrap_or_else(|| {
-            groups.push(Group {
-                path: path.clone(),
-                name,
-                fields: Vec::new(),
+        } else if let Some(default) = item.as_value() {
+            let name = path.join(".");
+            let value = user_item.and_then(Item::as_value).unwrap_or(default);
+            let kind = match (name.as_str(), key, default) {
+                ("ui", "language", _) => Kind::Choices(super::LANGUAGES),
+                ("ui", "theme", _) => Kind::Choices(super::THEMES),
+                ("ui", "process_view", _) => Kind::Choices(super::PROCESS_VIEWS),
+                ("logging", "level", _) => Kind::Choices(super::LEVELS),
+                (_, _, _) if name.starts_with("keybindings.") => Kind::Shortcut,
+                (_, _, Value::String(_)) => Kind::Text,
+                (_, _, Value::Boolean(_)) => Kind::Boolean,
+                (_, _, Value::Integer(_)) => Kind::Integer,
+                (_, _, Value::Float(_)) => Kind::Float,
+                (_, _, Value::Datetime(_)) => Kind::Datetime,
+                (_, _, Value::Array(_)) => Kind::Array,
+                (_, _, Value::InlineTable(_)) => unreachable!(),
+            };
+            let i = if let Some(index) = groups.iter().position(|g| g.path == *path) {
+                index
+            } else {
+                groups.push(Group {
+                    path: path.clone(),
+                    name,
+                    fields: Vec::new(),
+                });
+                groups.len() - 1
+            };
+            groups[i].fields.push(Field {
+                key: key.to_owned(),
+                text: display(value),
+                kind,
             });
-            groups.len() - 1
-        });
-        groups[i].fields.push(Field {
-            key: key.to_owned(),
-            text: display(value),
-            kind,
-        });
+        }
     }
+    if let Some(user) = user {
+        for (key, _) in user.iter() {
+            if schema.get(key).is_none() {
+                let mut unknown_path = path.clone();
+                unknown_path.push(key.to_owned());
+                unknown.push(unknown_path);
+            }
+        }
+    }
+}
+
+fn remove_path(table: &mut dyn TableLike, path: &[String]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    let mut current = table;
+    for part in parents {
+        let Some(next) = current.get_mut(part).and_then(Item::as_table_like_mut) else {
+            return false;
+        };
+        current = next;
+    }
+    current.remove(last).is_some()
 }
 
 fn read(path: &Path) -> Result<Option<String>, &'static str> {
@@ -180,14 +198,45 @@ impl Editor {
             .map_err(|_| "config.syntax")?;
         let defaults: DocumentMut = include_str!("default.toml").parse().unwrap();
         let mut groups = Vec::new();
-        discover(defaults.as_table(), &mut vec![], &mut groups, false);
-        discover(document.as_table(), &mut vec![], &mut groups, true);
+        let mut unknown = Vec::new();
+        discover(
+            defaults.as_table(),
+            Some(document.as_table() as &dyn TableLike),
+            &mut vec![],
+            &mut groups,
+            &mut unknown,
+        );
+        unknown.sort();
         Ok(Self {
             path: path.to_owned(),
             original,
             document,
             groups,
+            unknown,
         })
+    }
+
+    pub fn unknown_keys(&self) -> Vec<String> {
+        self.unknown.iter().map(|path| path.join(".")).collect()
+    }
+
+    pub fn delete_unknown(&mut self) -> Result<bool, &'static str> {
+        if self.unknown.is_empty() {
+            return Ok(false);
+        }
+        let mut next = self.document.clone();
+        for path in &self.unknown {
+            remove_path(next.as_table_mut(), path);
+        }
+        let text = next.to_string();
+        if read(&self.path)? != self.original {
+            return Err("settings.file_changed");
+        }
+        replace(&self.path, &text).map_err(|_| "settings.save_failed")?;
+        self.document = next;
+        self.original = Some(text);
+        self.unknown.clear();
+        Ok(true)
     }
 
     pub fn capture(
@@ -402,61 +451,78 @@ mod tests {
     }
 
     #[test]
-    fn discovers_and_round_trips_new_tables_and_types() {
+    fn hides_unknown_keys_and_deletes_them_without_touching_known_fields() {
         let path = std::env::temp_dir().join(format!("taskmgr-groups-{}.toml", std::process::id()));
         fs::write(
             &path,
             r#"
 [plugin."a.b"]
 enabled = true
-weight = 1.25
-ids = [1, 2]
-date = 2026-01-01
-extra = { count = 2 }
 [ui]
 theme = 'violet'
+unknown = 'x'
+[keybindings.global]
+ghost = 'z'
 "#,
         )
         .unwrap();
         let mut editor = Editor::open(Some(&path)).unwrap();
+        assert!(editor.groups.iter().all(|g| g.name != "plugin"));
         let (g, r) = locate(&editor, "ui", "theme");
         assert_eq!(editor.groups[g].fields[r].text, "violet");
         assert_eq!(editor.groups[g].fields[r].choices(), super::super::THEMES);
+        assert_eq!(
+            editor.unknown_keys(),
+            ["keybindings.global.ghost", "plugin", "ui.unknown"]
+        );
         let (g, r) = locate(&editor, "ui", "process_view");
         let field = &editor.groups[g].fields[r];
         assert_eq!(field.choices().contains(&"apps"), cfg!(windows));
         assert_eq!(field.text, "list");
         editor.save(g, r, "tree").unwrap();
-        assert_eq!(
-            Settings::load(Some(&path), true).process_view,
-            super::super::ProcessMode::Tree
+        let before = fs::read_to_string(&path).unwrap();
+        assert!(before.contains("plugin") && before.contains("unknown = 'x'"));
+        assert_eq!(editor.delete_unknown(), Ok(true));
+        let saved = fs::read_to_string(&path).unwrap();
+        let file = saved.parse::<toml::Table>().unwrap();
+        assert!(file.get("plugin").is_none());
+        assert!(file["ui"].get("unknown").is_none());
+        assert!(file["keybindings"]["global"].get("ghost").is_none());
+        assert_eq!(file["ui"]["theme"].as_str(), Some("violet"));
+        assert_eq!(file["ui"]["process_view"].as_str(), Some("tree"));
+        assert!(Settings::parse(&saved).warning.is_none());
+        assert!(editor.unknown_keys().is_empty());
+        assert_eq!(editor.delete_unknown(), Ok(false));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn deleting_unknown_safety_key_restores_valid_safety_configuration() {
+        let path = std::env::temp_dir().join(format!("taskmgr-safety-{}.toml", std::process::id()));
+        fs::write(&path, "[safety]\nreadonly = true\nextra = false\n").unwrap();
+        let mut editor = Editor::open(Some(&path)).unwrap();
+        assert_eq!(editor.unknown_keys(), ["safety.extra"]);
+        assert!(
+            Settings::parse(&fs::read_to_string(&path).unwrap())
+                .warning
+                .is_some()
         );
-        assert_eq!(
-            save(&mut editor, "plugin.a.b", "ids", "bad"),
-            Err("settings.invalid_value")
-        );
-        for (key, input) in [
-            ("enabled", "false"),
-            ("weight", "2.5"),
-            ("ids", "[3, 4]"),
-            ("date", "2026-12-01"),
-        ] {
-            save(&mut editor, "plugin.a.b", key, input).unwrap();
-        }
-        save(&mut editor, "plugin.a.b.extra", "count", "6").unwrap();
-        let file = fs::read_to_string(&path)
-            .unwrap()
-            .parse::<toml::Table>()
-            .unwrap();
-        let data = &file["plugin"]["a.b"];
-        assert_eq!(data["enabled"].as_bool(), Some(false));
-        assert_eq!(data["weight"].as_float(), Some(2.5));
-        assert_eq!(data["ids"][1].as_integer(), Some(4));
-        assert_eq!(
-            data["date"].as_datetime().unwrap().to_string(),
-            "2026-12-01"
-        );
-        assert_eq!(data["extra"]["count"].as_integer(), Some(6));
+        assert_eq!(editor.delete_unknown(), Ok(true));
+        let saved = Settings::parse(&fs::read_to_string(&path).unwrap());
+        assert!(saved.warning.is_none() && saved.readonly);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn unknown_deletion_requires_an_unchanged_configuration_file() {
+        let path = std::env::temp_dir().join(format!("taskmgr-stale-{}.toml", std::process::id()));
+        fs::write(&path, "[extra]\na = 1\n").unwrap();
+        let mut editor = Editor::open(Some(&path)).unwrap();
+        assert_eq!(editor.unknown_keys(), ["extra"]);
+        fs::write(&path, "# external change").unwrap();
+        assert_eq!(editor.delete_unknown(), Err("settings.file_changed"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# external change");
+        assert_eq!(editor.unknown_keys(), ["extra"]);
         fs::remove_file(path).unwrap();
     }
 

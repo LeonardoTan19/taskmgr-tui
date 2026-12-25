@@ -6,10 +6,7 @@ use crate::{
 };
 use ratatui::{
     Frame,
-    layout::{
-        Constraint::{Fill, Length},
-        Layout, Rect,
-    },
+    layout::Rect,
     style::{Color, Stylize},
     text::Line,
     widgets::{Block, Paragraph},
@@ -27,23 +24,107 @@ pub fn confirm_change(
     };
     let label = change.label();
     let area = frame.area();
-    let line = Line::from(clean_name(&label));
+    let line = Line::from(clean_name(&label)).yellow();
     if line.width() + 4 > area.width as usize {
         frame.render_widget(tr("confirmation.resize_or_cancel"), footer);
         return false;
     }
-    let [_, popup, _] = Layout::vertical([Fill(1), Length(5), Fill(1)]).areas(area);
-    let inner = panel::overlay(
-        frame,
-        popup,
-        Block::bordered().title(tr("confirmation.title")).yellow(),
-    );
-    frame.render_widget(Paragraph::new(line).centered().yellow(), inner);
-    shortcuts.confirmation(
-        frame,
-        Rect::new(popup.x + 1, popup.y + 3, popup.width - 2, 1),
-    );
+    confirmation(frame, shortcuts, tr("confirmation.title"), vec![line]);
     true
+}
+
+fn confirmation(
+    frame: &mut Frame<'_>,
+    shortcuts: &mut Shortcuts,
+    title: &'static str,
+    mut lines: Vec<Line<'_>>,
+) {
+    let screen = frame.area();
+    if screen.is_empty() {
+        return;
+    }
+    let accept = Line::from(tr("confirmation.accept"));
+    let cancel = Line::from(tr("confirmation.cancel"));
+    let button_width = u16::try_from(accept.width() + 3 + cancel.width()).unwrap_or(u16::MAX);
+    let content_width = lines
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .max(usize::from(button_width))
+        .max(Line::from(title).width());
+    let width = u16::try_from(content_width.saturating_add(4))
+        .unwrap_or(u16::MAX)
+        .min(screen.width);
+    let needed_height = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(3);
+    let bordered = screen.height >= needed_height && width >= button_width.saturating_add(2);
+    let (height, shown) = if bordered {
+        (needed_height, lines.len())
+    } else {
+        let shown = lines
+            .len()
+            .min(usize::from(screen.height.saturating_sub(1)));
+        let height = u16::try_from(shown + 1)
+            .unwrap_or(u16::MAX)
+            .min(screen.height);
+        (height, shown)
+    };
+    lines.truncate(shown);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    draw_confirmation(frame, shortcuts, area, title, lines, bordered);
+}
+
+fn draw_confirmation(
+    frame: &mut Frame<'_>,
+    shortcuts: &mut Shortcuts,
+    area: Rect,
+    title: &'static str,
+    lines: Vec<Line<'_>>,
+    bordered: bool,
+) {
+    let block = if bordered {
+        Block::bordered()
+            .border_style(Color::Yellow)
+            .title(Line::from(title).yellow())
+    } else {
+        Block::default()
+    }
+    .bg(palette().panel)
+    .white();
+    let inner = panel::overlay(frame, area, block);
+    if inner.is_empty() {
+        return;
+    }
+    let text_height = inner.height.saturating_sub(1);
+    if text_height > 0 {
+        frame.render_widget(
+            Paragraph::new(lines).centered(),
+            Rect::new(inner.x, inner.y, inner.width, text_height),
+        );
+    }
+    if inner.height >= 2 {
+        shortcuts.confirmation(
+            frame,
+            Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1),
+        );
+    }
+}
+
+pub fn confirm_unknown_keys(frame: &mut Frame<'_>, shortcuts: &mut Shortcuts, keys: &[String]) {
+    let mut lines = vec![
+        Line::from(msg!("settings.unknown.prompt", count = keys.len()))
+            .yellow()
+            .bold(),
+    ];
+    lines.extend(keys.iter().take(5).map(|key| Line::from(clean_name(key))));
+    confirmation(frame, shortcuts, tr("settings.unknown.title"), lines);
 }
 
 pub fn confirm_process(
@@ -53,15 +134,6 @@ pub fn confirm_process(
     count: Option<usize>,
     shortcuts: &mut Shortcuts,
 ) {
-    let area = frame.area().centered(Length(54), Length(7));
-    let panel = if area.height >= 7 && area.width >= 26 {
-        Block::bordered().border_style(Color::Yellow)
-    } else {
-        Block::default()
-    }
-    .bg(palette().panel)
-    .white();
-    let inner = panel::overlay(frame, area, panel);
     let lines = vec![
         Line::from(if count.is_some() {
             msg!("processes.confirmation.tree", termination = termination)
@@ -81,6 +153,5 @@ pub fn confirm_process(
         }),
         Line::from(tr("processes.confirmation.unsaved_warning")).fg(MUTED),
     ];
-    frame.render_widget(Paragraph::new(lines).centered(), inner);
-    shortcuts.confirmation(frame, Rect::new(inner.x, inner.y + 4, inner.width, 1));
+    confirmation(frame, shortcuts, tr("confirmation.title"), lines);
 }

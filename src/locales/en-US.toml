@@ -421,6 +421,10 @@ rebind_hint = "%{key} to rebind"
 unsupported = "Unsupported key. Try another key"
 waiting = "Press a key…"
 
+[settings.unknown]
+prompt = "Found %{count} unrecognized key(s). Delete them?"
+title = "Unrecognized keys"
+
 [source_errors]
 cancelled = "Cancelled"
 denied = "Permission denied"

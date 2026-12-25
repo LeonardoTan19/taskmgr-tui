@@ -8,7 +8,7 @@ use crate::{
         theme::{self, palette},
         widgets::{
             editor::{Keep, clip},
-            shortcuts,
+            modal, shortcuts,
         },
     },
 };
@@ -187,6 +187,12 @@ impl SettingsPage {
         }
         self.fields
             .draw(frame, viewport, line_count, self.list.offset());
+        if self.confirm_unknown {
+            frame.render_widget(Paragraph::new(""), status);
+            frame.render_widget(Paragraph::new(""), hints);
+            modal::confirm_unknown_keys(frame, &mut self.shortcuts, &self.unknown_keys);
+            return;
+        }
         let (group_index, field_index) = category.rows[self.row];
         let group = &self.editor.groups[group_index];
         let field = &group.fields[field_index];

@@ -475,3 +475,48 @@ fn click_choice_then_save_from_footer() {
     );
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn unknown_keys_prompt_and_can_be_kept_or_deleted() {
+    use KeyCode::*;
+    crate::i18n::select("zh-CN");
+    let path = std::env::temp_dir().join(format!("taskmgr-unknown-{}.toml", std::process::id()));
+    let original = "[ui]\ntheme = 'violet'\nghost = 1\n[plugin]\na = 1\n";
+    std::fs::write(&path, original).unwrap();
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    assert!(page.confirm_unknown);
+    let mut term = test_terminal(100, 22);
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    let text = term.backend().to_string();
+    assert!(text.contains("未识别的配置项"));
+    assert!(text.contains("发现 2 个未识别的配置项"));
+    assert!(text.contains("ghost") && text.contains("plugin"));
+    // Editing is blocked until the prompt is answered.
+    assert!(matches!(page.handle(Enter.into()), ResultState::Stay));
+    assert!(matches!(page.handle(Esc.into()), ResultState::Stay));
+    assert!(!page.confirm_unknown);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    // Reopening prompts again; accepting removes only unknown entries.
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    assert!(page.confirm_unknown);
+    assert!(matches!(page.handle(Char('y').into()), ResultState::Saved));
+    assert!(!page.confirm_unknown);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let file = saved.parse::<toml::Table>().unwrap();
+    assert!(file.get("plugin").is_none());
+    assert!(file["ui"].get("ghost").is_none());
+    assert_eq!(file["ui"]["theme"].as_str(), Some("violet"));
+    // Mouse confirmation uses the same prompt actions.
+    std::fs::write(&path, original).unwrap();
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    assert!(matches!(
+        page.click(crate::ui::Control::Accept),
+        ResultState::Saved
+    ));
+    assert!(
+        crate::config::Settings::load(Some(&path), true)
+            .invalid
+            .is_empty()
+    );
+    std::fs::remove_file(path).unwrap();
+}

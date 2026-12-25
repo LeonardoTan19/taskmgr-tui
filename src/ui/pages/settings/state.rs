@@ -28,7 +28,11 @@ impl SettingsPage {
                 rows: rows.collect(),
             });
         }
+        let unknown_keys = editor.unknown_keys();
+        let confirm_unknown = !unknown_keys.is_empty();
         Self {
+            unknown_keys,
+            confirm_unknown,
             editor,
             menu,
             category: 0,
@@ -54,7 +58,7 @@ impl SettingsPage {
         if let Some(area) = self.shortcuts.more_at(x, y) {
             return Some(area);
         }
-        if self.draft.is_some() {
+        if self.confirm_unknown || self.draft.is_some() {
             return None;
         }
         self.sidebar.row_at(x, y).or_else(|| {
@@ -67,7 +71,7 @@ impl SettingsPage {
         if self.shortcuts.advance(event) {
             return true;
         }
-        if self.draft.is_some() {
+        if self.confirm_unknown || self.draft.is_some() {
             return false;
         }
         if let Some(hit) = self.sidebar.hit(event, self.category) {
@@ -100,6 +104,19 @@ impl SettingsPage {
     pub fn control(&mut self, control: crate::ui::Control) -> Outcome {
         use crate::ui::Control::*;
         self.error = None;
+        if self.confirm_unknown {
+            return match control {
+                Accept => {
+                    self.confirm_unknown = false;
+                    Outcome::DeleteUnknown
+                }
+                Cancel => {
+                    self.confirm_unknown = false;
+                    Outcome::Stay
+                }
+                Key(_) => Outcome::Stay,
+            };
+        }
         match control {
             Cancel => self.draft = None,
             Accept => return self.input(KeyCode::Enter.into(), None),
@@ -110,6 +127,9 @@ impl SettingsPage {
     }
 
     pub fn focus(&self) -> Option<Focus> {
+        if self.confirm_unknown {
+            return None;
+        }
         match self.draft {
             None => Some(Focus::Settings),
             Some(Draft::Choice(_)) => Some(Focus::SettingsOption),
@@ -120,6 +140,12 @@ impl SettingsPage {
     pub fn saved(&mut self) {
         self.draft = None;
         self.error = None;
+    }
+
+    pub fn unknown_deleted(&mut self) {
+        self.unknown_keys.clear();
+        self.confirm_unknown = false;
+        self.saved();
     }
 
     pub fn save_error(&mut self, error: CaptureError) {
@@ -139,6 +165,25 @@ impl SettingsPage {
         }
         let chord = Chord::event(key);
         let press = key.kind == KeyEventKind::Press;
+        if self.confirm_unknown {
+            if !press {
+                return Outcome::Stay;
+            }
+            if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
+                match key.code {
+                    KeyCode::Char('y' | 'Y') => {
+                        self.confirm_unknown = false;
+                        return Outcome::DeleteUnknown;
+                    }
+                    KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                        self.confirm_unknown = false;
+                        return Outcome::Stay;
+                    }
+                    _ => {}
+                }
+            }
+            return Outcome::Stay;
+        }
         let category = &self.menu[self.category];
         let (group, field_index) = category.rows[self.row];
         let field = &self.editor.groups[group].fields[field_index];
