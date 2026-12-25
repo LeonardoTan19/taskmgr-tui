@@ -7,6 +7,7 @@ gpus = "1s"
 services = "10s"
 startup = "60s"
 sessions = "30s"
+background_multiplier = 2
 
 [record]
 interval = "1s"

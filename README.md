@@ -105,6 +105,7 @@ taskmgr-tui record --process-name game.exe
 ```toml
 [intervals]
 processes = "2s"
+background_multiplier = 2
 
 [history]
 window = "2m"

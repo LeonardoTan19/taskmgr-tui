@@ -57,7 +57,9 @@ impl Log {
             version=env!("CARGO_PKG_VERSION"), ?path,
             readonly=settings.readonly, confirm=settings.confirm,
             language=crate::i18n::locale(), theme=settings.theme,
-            intervals=?settings.intervals, history_points=settings.history_points,
+            intervals=?settings.intervals,
+            background_multiplier=settings.background_multiplier,
+            history_points=settings.history_points,
             window=?settings.history_window, "configuration applied"
         );
         if let Some(reason) = settings.warning {

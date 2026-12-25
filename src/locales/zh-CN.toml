@@ -286,6 +286,7 @@ points = "历史点数"
 window = "历史时间窗口"
 
 [settings.fields.intervals]
+background_multiplier = "后台采样间隔倍率"
 disks = "磁盘采样间隔"
 gpus = "显卡采样间隔"
 networks = "网络采样间隔"

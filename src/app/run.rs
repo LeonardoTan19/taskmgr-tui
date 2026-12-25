@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    collect::Sampler,
+    collect::{Sampler, SamplingConfig},
     commands::Executor,
     config::Settings,
     events::{self, Input},
@@ -29,7 +29,13 @@ pub fn run(
     path: Option<&std::path::Path>,
     log: Option<&crate::logging::Log>,
 ) -> io::Result<()> {
-    let sampler = Sampler::start(settings.intervals, settings.history_points)?;
+    let sampler = Sampler::start(
+        SamplingConfig {
+            intervals: settings.intervals,
+            background_multiplier: settings.background_multiplier,
+        },
+        settings.history_points,
+    )?;
     let executor = match Executor::start(settings.readonly) {
         Ok(executor) => executor,
         Err(error) => {
@@ -135,7 +141,10 @@ fn run_loop(
             active = state.pages.active;
             recording = progress.is_some();
             sampler.configure(
-                settings.intervals,
+                SamplingConfig {
+                    intervals: settings.intervals,
+                    background_multiplier: settings.background_multiplier,
+                },
                 settings.history_points,
                 active,
                 recording,

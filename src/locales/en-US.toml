@@ -286,6 +286,7 @@ points = "History points"
 window = "History window"
 
 [settings.fields.intervals]
+background_multiplier = "Background interval multiplier"
 disks = "Disk interval"
 gpus = "GPU interval"
 networks = "Network interval"

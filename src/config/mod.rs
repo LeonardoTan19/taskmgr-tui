@@ -30,6 +30,7 @@ pub struct Settings {
     pub history_window: Duration,
     pub history_points: usize,
     pub intervals: Intervals,
+    pub background_multiplier: u32,
     pub language: String,
     pub process_view: ProcessMode,
     pub theme: String,
@@ -90,6 +91,10 @@ impl Settings {
             }
             defaults[section][key].clone()
         };
+        let positive = |v: &Value| {
+            v.as_integer()
+                .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
+        };
         let mut clamped = 0;
         let intervals = Intervals::from_keys(|key| {
             let value = duration(&get("intervals", key, |v| duration(v).is_some())).unwrap();
@@ -97,6 +102,12 @@ impl Settings {
             clamped += usize::from(value < min);
             value.max(min)
         });
+        let background_multiplier = get("intervals", "background_multiplier", |v| {
+            v.as_integer()
+                .is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
+        })
+        .as_integer()
+        .unwrap() as u32;
         let record_interval = duration(&get("record", "interval", |v| {
             duration(v).is_some_and(|d| !d.is_zero())
         }))
@@ -109,10 +120,6 @@ impl Settings {
             duration(v).is_some_and(|d| !d.is_zero())
         }))
         .unwrap();
-        let positive = |v: &Value| {
-            v.as_integer()
-                .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
-        };
         let history_points = get("history", "points", positive).as_integer().unwrap() as usize;
         let retain_days = get("logging", "retain_days", positive)
             .as_integer()
@@ -166,6 +173,7 @@ impl Settings {
             confirm: unsafe_config || flag("confirm_dangerous").unwrap_or(true),
             warning: unsafe_config.then_some("config.safety"),
             intervals,
+            background_multiplier,
             history_points,
             history_window,
             language,
@@ -242,6 +250,26 @@ mod tests {
         );
         assert_eq!(settings.history_points, 12);
         assert!(settings.readonly && !settings.invalid.is_empty());
+    }
+
+    #[test]
+    fn background_multiplier_defaults_to_two_and_accepts_positive_integers() {
+        let defaults = Settings::parse("");
+        assert_eq!(defaults.background_multiplier, 2);
+        assert!(defaults.invalid.is_empty());
+        for value in ["1", "3", "10"] {
+            let settings = Settings::parse(&format!("[intervals]\nbackground_multiplier={value}"));
+            assert_eq!(
+                settings.background_multiplier,
+                value.parse::<u32>().unwrap()
+            );
+            assert!(settings.invalid.is_empty());
+        }
+        for value in ["0", "-2", "'2'"] {
+            let settings = Settings::parse(&format!("[intervals]\nbackground_multiplier={value}"));
+            assert_eq!(settings.background_multiplier, 2);
+            assert_eq!(settings.invalid, ["background_multiplier"]);
+        }
     }
 
     #[test]

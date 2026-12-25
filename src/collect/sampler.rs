@@ -32,8 +32,14 @@ impl Sampling {
 }
 
 #[derive(Clone, Copy)]
+pub struct SamplingConfig {
+    pub intervals: Intervals,
+    pub background_multiplier: u32,
+}
+
+#[derive(Clone, Copy)]
 struct Schedule {
-    intervals: Intervals,
+    sampling: SamplingConfig,
     active: Domain,
     recording: bool,
 }
@@ -43,7 +49,7 @@ impl Schedule {
         if kind == Sampling::Traffic {
             return super::worker::PAUSED;
         }
-        let base = self.intervals.get(kind);
+        let base = self.sampling.intervals.get(kind);
         let domain = kind.domain();
         if domain == self.active
             || self.recording && matches!(domain, Domain::Performance | Domain::Processes)
@@ -52,7 +58,7 @@ impl Schedule {
         } else if kind == Sampling::Endpoints {
             super::worker::PAUSED
         } else {
-            base.saturating_mul(2)
+            base.saturating_mul(self.sampling.background_multiplier)
         }
     }
 
@@ -97,9 +103,9 @@ impl Sampler {
         self.store.clone()
     }
 
-    pub fn start(intervals: Intervals, points: usize) -> io::Result<Self> {
+    pub fn start(sampling: SamplingConfig, points: usize) -> io::Result<Self> {
         let plan = Schedule {
-            intervals,
+            sampling,
             active: Domain::default(),
             recording: false,
         };
@@ -178,12 +184,12 @@ impl Sampler {
     }
 
     pub fn headless(
-        intervals: Intervals,
+        sampling: SamplingConfig,
         first: Option<SyncSender<Snapshot>>,
         pid: Option<u32>,
     ) -> io::Result<Self> {
         let plan = Schedule {
-            intervals,
+            sampling,
             active: Domain::Processes,
             recording: true,
         };
@@ -365,7 +371,7 @@ impl Sampler {
 
     pub fn configure(
         &self,
-        intervals: Intervals,
+        sampling: SamplingConfig,
         points: usize,
         active: Domain,
         recording: bool,
@@ -373,7 +379,7 @@ impl Sampler {
         inspection: (Option<crate::core::ProcessTarget>, bool),
     ) {
         let plan = Schedule {
-            intervals,
+            sampling,
             active,
             recording,
         };
@@ -396,7 +402,7 @@ impl Sampler {
                 if (connections && *kind == Sampling::Endpoints)
                     || (target.is_some() && *kind == Sampling::Traffic)
                 {
-                    intervals.networks
+                    sampling.intervals.networks
                 } else {
                     plan.interval(*kind)
                 },
@@ -472,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn inactive_domains_double_their_own_intervals_except_during_recording() {
+    fn inactive_domains_scale_their_own_intervals_except_during_recording() {
         use Sampling::*;
         let secs = Duration::from_secs;
         let intervals = Intervals {
@@ -485,33 +491,40 @@ mod tests {
             startup: secs(60),
             sessions: secs(30),
         };
-        for (kind, base) in [
-            (Processes, 3),
-            (System, 1),
-            (Gpus, 4),
-            (Disks, 7),
-            (Services, 9),
-            (Sessions, 30),
-            (Startup, 60),
-            (Networks, 2),
-        ] {
-            let mut plan = Schedule {
+        for multiplier in [1u32, 2, 3] {
+            let scale = u64::from(multiplier);
+            let sampling = SamplingConfig {
                 intervals,
-                active: Domain::Network,
-                recording: false,
+                background_multiplier: multiplier,
             };
-            assert_eq!(plan.interval(kind), secs(base * 2));
-            assert_eq!(plan.interval(Endpoints), secs(2));
-            plan.recording = true;
-            let recorded = matches!(kind, System | Gpus | Disks | Networks | Processes);
-            assert_eq!(
-                plan.interval(kind),
-                secs(if recorded { base } else { base * 2 })
-            );
-            plan.active = kind.domain();
-            plan.recording = false;
-            assert_eq!(plan.interval(kind), secs(base));
-            assert_eq!(plan.interval(Endpoints), super::super::worker::PAUSED);
+            for (kind, base) in [
+                (Processes, 3),
+                (System, 1),
+                (Gpus, 4),
+                (Disks, 7),
+                (Services, 9),
+                (Sessions, 30),
+                (Startup, 60),
+                (Networks, 2),
+            ] {
+                let mut plan = Schedule {
+                    sampling,
+                    active: Domain::Network,
+                    recording: false,
+                };
+                assert_eq!(plan.interval(kind), secs(base * scale));
+                assert_eq!(plan.interval(Endpoints), secs(2));
+                plan.recording = true;
+                let recorded = matches!(kind, System | Gpus | Disks | Networks | Processes);
+                assert_eq!(
+                    plan.interval(kind),
+                    secs(if recorded { base } else { base * scale })
+                );
+                plan.active = kind.domain();
+                plan.recording = false;
+                assert_eq!(plan.interval(kind), secs(base));
+                assert_eq!(plan.interval(Endpoints), super::super::worker::PAUSED);
+            }
         }
     }
 }

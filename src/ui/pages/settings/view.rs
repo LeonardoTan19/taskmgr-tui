@@ -194,6 +194,7 @@ impl SettingsPage {
         let key = field.key.as_str();
         let choices = field.choices();
         let help = match (section, key) {
+            ("intervals", "background_multiplier") => tr("settings.hints.positive_integer"),
             ("intervals", _) => tr("settings.hints.sampling_interval"),
             ("history", "window") | ("record", "interval") => tr("settings.hints.duration"),
             ("logging", "dir" | "retain_days") => tr("config.restart_required"),

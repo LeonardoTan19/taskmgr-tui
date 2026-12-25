@@ -1,6 +1,6 @@
 use super::{Recorder, Target};
 use crate::{
-    collect::Sampler,
+    collect::{Sampler, SamplingConfig},
     config::{Settings, parse_duration},
     core::ProcessRow,
 };
@@ -77,7 +77,14 @@ pub fn run(
     }
     let process = options.process.is_some() || options.process_name.is_some();
     let (tx, rx) = mpsc::sync_channel(1);
-    let sampler = Sampler::headless(intervals, process.then_some(tx), options.process)?;
+    let sampler = Sampler::headless(
+        SamplingConfig {
+            intervals,
+            background_multiplier: settings.background_multiplier,
+        },
+        process.then_some(tx),
+        options.process,
+    )?;
     let result = (|| {
         let target = if process {
             let view = loop {
