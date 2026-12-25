@@ -79,7 +79,7 @@ register_pages! {
 
 impl Pages {
     pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
-        fn stale<T>(view: &crate::collect::DomainView<T>) -> Option<u64> {
+        fn stale<T, H>(view: &crate::collect::DomainView<T, H>) -> Option<u64> {
             super::widgets::status_bar::age(view).map(|age| age.as_secs())
         }
         if self.settings.is_some() || !self.body_visible {
@@ -87,7 +87,11 @@ impl Pages {
         }
         match self.active {
             Tab::Performance => self.performance.status_age(snapshot),
-            Tab::Processes => stale(&snapshot.processes),
+            // The system label changes only once when it becomes stale. Only
+            // the process status line displays a running age in seconds.
+            Tab::Processes => {
+                stale(&snapshot.processes).or_else(|| stale(&snapshot.system).map(|_| 0))
+            }
             Tab::Services => stale(&snapshot.services),
             Tab::Startup => stale(&snapshot.startup),
             Tab::Sessions => stale(&snapshot.sessions),
@@ -141,6 +145,14 @@ impl Pages {
             return;
         }
         let area = frame.area();
+        if super::layout::navigation(area).is_some() {
+            frame.buffer_mut().set_style(
+                area,
+                ratatui::style::Style::new()
+                    .bg(super::theme::CONTENT)
+                    .fg(super::theme::TEXT),
+            );
+        }
         self.body_visible = super::layout::fits(area, self.active) && !self.confirming;
         self.readonly = ctx.readonly;
         self.entered = Some(self.active);

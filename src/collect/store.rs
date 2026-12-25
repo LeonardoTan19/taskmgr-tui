@@ -48,6 +48,17 @@ impl<R: crate::query::field::Searchable, H> DomainView<Vec<R>, H> {
 }
 
 impl<T, H> DomainView<T, H> {
+    fn latest(&self) -> Self {
+        Self {
+            data: self.data.clone(),
+            state: self.state,
+            sampled_at: self.sampled_at,
+            sampled_instant: self.sampled_instant,
+            interval: self.interval,
+            history: VecDeque::new(),
+        }
+    }
+
     fn changed(&self, old: &Self) -> bool {
         self.interval != old.interval
             || self.state != old.state
@@ -121,23 +132,13 @@ pub struct Store {
 impl Store {
     /// Only clone current handles under the lock. History stays in the store.
     pub fn view(&self) -> Snapshot {
-        fn latest<T, H>(v: &DomainView<T, H>) -> DomainView<T, H> {
-            DomainView {
-                data: v.data.clone(),
-                state: v.state,
-                sampled_at: v.sampled_at,
-                sampled_instant: v.sampled_instant,
-                interval: v.interval,
-                history: VecDeque::new(),
-            }
-        }
         let s = self.snapshot.read().unwrap_or_else(|e| e.into_inner());
         Snapshot {
-            system: latest(&s.system),
-            disks: latest(&s.disks),
-            networks: latest(&s.networks),
-            gpus: latest(&s.gpus),
-            processes: latest(&s.processes),
+            system: s.system.latest(),
+            disks: s.disks.latest(),
+            networks: s.networks.latest(),
+            gpus: s.gpus.latest(),
+            processes: s.processes.latest(),
             ..Snapshot::default()
         }
     }
@@ -220,6 +221,10 @@ impl Store {
                     | sync(&view.gpus, &mut frame.gpus, since)
             }
             Domain::Processes => {
+                let system = view.system.changed(&frame.system);
+                if system {
+                    frame.system = view.system.latest();
+                }
                 let generation = self.subscriptions.inspection.lock().unwrap().generation;
                 let traffic = if view
                     .traffic
@@ -232,7 +237,7 @@ impl Store {
                     frame.traffic.data.take().is_some()
                 };
                 if !view.processes.changed(&frame.processes) {
-                    return traffic;
+                    return system || traffic;
                 }
                 latest!(processes)
             }
@@ -370,8 +375,10 @@ mod tests {
         let mut process = Snapshot::default();
         let mut perf = Snapshot::default();
         let window = Duration::from_secs(60);
-        assert!(!store.update_frame(&mut process, Domain::Processes, window));
+        assert!(store.update_frame(&mut process, Domain::Processes, window));
+        assert!(same_data(&recording.system.data, &process.system.data));
         assert!(process.system.history.is_empty());
+        assert!(!store.update_frame(&mut process, Domain::Processes, window));
         assert!(store.update_frame(&mut perf, Domain::Performance, window));
         assert!(Arc::ptr_eq(
             &store.frame_view().system.history[0].1,
@@ -384,7 +391,9 @@ mod tests {
             1,
             &mut Arc::default(),
         );
-        assert!(!store.update_frame(&mut process, Domain::Processes, window));
+        assert!(store.update_frame(&mut process, Domain::Processes, window));
+        assert_eq!(process.system.state, SampleState::Failed(SourceError::Io));
+        assert!(process.system.history.is_empty());
         assert!(store.update_frame(&mut perf, Domain::Performance, window));
         assert_eq!(perf.system.state, SampleState::Failed(SourceError::Io));
         assert_eq!(perf.system.history.len(), 1);

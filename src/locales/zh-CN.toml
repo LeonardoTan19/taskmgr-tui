@@ -19,8 +19,10 @@ toggle = "展开/折叠"
 
 [app]
 language_changed = "已切换至%{language}"
+name = "任务管理器"
 readonly_badge = " 只读 "
 refresh_requested = "已请求刷新"
+search = "搜索名称、PID 或用户"
 terminal_too_small = "请放大终端"
 
 [cli]
@@ -176,6 +178,9 @@ no_match = "无匹配进程"
 reselect_hint = " %{keys} 重新选择进程"
 selection_required = "请先选择进程"
 started = " PPID %{parent}  启动时间 %{start}"
+system = "整机"
+system_stale = "整机已过期"
+system_unavailable = "整机不可用"
 tree = "进程树  "
 view_only = "仅供查看"
 wait_for_refresh = "请等待进程列表刷新成功"
@@ -382,6 +387,7 @@ confirm_dangerous = "危险操作确认"
 readonly = "只读模式"
 
 [settings.fields.ui]
+heatmap = "进程资源热力着色"
 language = "界面语言"
 process_view = "进程默认视图"
 theme = "主题"

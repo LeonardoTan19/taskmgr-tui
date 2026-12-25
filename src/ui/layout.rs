@@ -8,6 +8,30 @@ pub(super) fn regions(area: Rect, status: bool) -> [Rect; 4] {
     Layout::vertical([Length(1), Fill(1), Length(u16::from(status)), Length(1)]).areas(area)
 }
 
+/// The navigation and the content share one breakpoint for drawing and hit testing.
+pub(super) fn navigation(screen: Rect) -> Option<Rect> {
+    if screen.width < 80 || screen.height < 18 {
+        return None;
+    }
+    let width = if screen.width >= 108 { 20 } else { 15 };
+    Some(Rect::new(screen.x, screen.y + 2, width, screen.height - 2))
+}
+
+pub(super) fn page_regions(screen: Rect, status: bool) -> [Rect; 4] {
+    let Some(nav) = navigation(screen) else {
+        return regions(screen, status);
+    };
+    let content = Rect::new(nav.right(), nav.y, screen.width - nav.width, nav.height);
+    let [title, body, status, footer] = Layout::vertical([
+        Length(if screen.height >= 22 { 2 } else { 1 }),
+        Fill(1),
+        Length(u16::from(status)),
+        Length(1),
+    ])
+    .areas(content);
+    [title, body, status, footer]
+}
+
 /// Rendering and pointer routing must agree when only the resize notice fits.
 pub(super) fn fits(area: Rect, tab: super::Tab) -> bool {
     let (width, height) = match tab {

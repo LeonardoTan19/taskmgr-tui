@@ -24,7 +24,7 @@ impl Inspector {
         ctx: &PageCtx<'_>,
         shortcuts: &mut shortcuts::Shortcuts,
     ) {
-        let [tabs, body, _, footer] = layout::regions(frame.area(), false);
+        let [tabs, body, _, footer] = layout::page_regions(frame.area(), false);
         tabs::draw(
             frame,
             tabs,

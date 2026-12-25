@@ -65,7 +65,7 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 ## 4. 采样调度
 
 [采样器](../src/collect/sampler.rs)为每个刷新组安排独立线程，慢速进程枚举不会阻塞 CPU 曲线。
-当前页按配置间隔采样，后台页间隔乘以 `intervals.background_multiplier`（默认 2）。网络端点仅在网络页或进程详情的连接栏采样。
+当前页按配置间隔采样，后台页间隔乘以 `intervals.background_multiplier`（默认 2）。进程页和性能页共用系统采样线程，两个页面都按系统配置间隔更新 CPU 和内存。进程页只读取最新系统快照与状态，跳过性能历史。网络端点仅在网络页或进程详情的连接栏采样。
 [完整进程详情](../src/ui/pages/processes/inspector.rs)按 PID 和原生实例标识订阅。进程线程独立维护交互查看与录制的 I/O 基线，只有交互查看读取工作目录与命令行，这两个字段不会写入录制。页面按采样时间去重，最多保留 `history.points` 个数值样本。
 [端点线程](../src/collect/endpoints.rs)在枚举前后核对实例，并在发布时复核订阅。网络页保留完整结果，详情只接收该实例的端点。
 [进程流量线程](../src/collect/traffic.rs)仅在完整详情持有已核验的进程标识时运行，沿用网络采样间隔。采样前后复核原生实例标识。Linux 按目标进程的文件描述符匹配 SOCK_DIAG，按套接字 cookie 跟踪 TCP_INFO 计数器。Windows 按本地地址、远端地址和连接创建时间匹配，仅读取已有的 TCP EStats。先逐连接计算收发增量，再按单调时钟的实际间隔换算速率。关闭详情、切换实例、采集失败、计数回退或采样间隔过长都会使旧基线失效。
@@ -108,7 +108,7 @@ TUI 录制期间，性能和进程域恢复配置间隔。
 [浮层面板](../src/ui/widgets/panel.rs)在绘制帮助和确认弹窗前清理跨边界的宽字符。
 
 [主题](../src/ui/theme/mod.rs)集中定义选中行、焦点样式和选中标记，具体颜色由[调色板](../src/ui/theme/palette.rs)提供。
-[顶部页签](../src/ui/widgets/tabs.rs)和[底部快捷键](../src/ui/widgets/shortcuts.rs)各自负责绘制与点击区域。
+[布局](../src/ui/layout.rs)统一计算侧栏和紧凑页签的切换条件。[导航](../src/ui/widgets/tabs.rs)共用绘制和点击区域。[快捷键组件](../src/ui/widgets/shortcuts.rs)从当前可用操作生成标题栏、底栏和帮助菜单，所有入口使用同一套按键绑定。
 [确认弹窗](../src/ui/widgets/modal.rs)负责展示操作目标和确认按钮。
 
 性能页负责选取指标和缓存历史数据，[指标卡片](../src/ui/widgets/metric_card.rs)绘制摘要与时间曲线，返回下一列的刷新时间。
@@ -116,6 +116,7 @@ TUI 录制期间，性能和进程域恢复配置间隔。
 [迷你曲线](../src/ui/widgets/sparkline.rs)用空格表示缺失的样本，用中点表示零值。
 
 [表格组件](../src/ui/widgets/data_table.rs)统一绘制表头和选中行，处理列焦点、排序方向、翻页和滚动。
+进程表的整机汇总复用扣除滚动条后的列宽和点击区域。先绘制选中行样式，再叠加 CPU 和内存单元格的资源底色。
 每张表按字段保存排序，列的位置随窗口宽度变化。普通列表排序可见行的索引，进程树只在同级节点间排序。
 
 [输入路由](../src/ui/pages/pointer.rs)从[页面输入状态](../src/ui/widgets/input.rs)读取焦点与可操作区域。

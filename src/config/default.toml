@@ -25,6 +25,7 @@ confirm_dangerous = true
 language = "auto"
 theme = "default"
 process_view = "list"
+heatmap = true
 
 [logging]
 level = "info"

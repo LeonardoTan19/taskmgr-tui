@@ -120,13 +120,111 @@ fn tracks_instances_across_reorders_but_clears_on_pid_reuse() {
 }
 
 #[test]
+fn system_totals_stay_aligned_and_independent_of_visible_processes() {
+    use crate::{config::ProcessMode, core::SystemInfo, ui::testing::mouse};
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let mut data = snapshot(vec![
+        app_row(10, 10, None, true, None, "u"),
+        app_row(11, 11, Some(10), false, None, "u"),
+    ]);
+    data.system.state = SampleState::Ready;
+    data.system.data = Some(Arc::new(SystemInfo {
+        cpu_percent: Some(32.5),
+        memory_used: 3,
+        memory_total: 4,
+        ..Default::default()
+    }));
+    for (locale, label) in [("zh-CN", "整机"), ("en-US", "System")] {
+        crate::i18n::select(locale);
+        let mut page = ProcessPage::default();
+        let term = render_terminal(&mut page, &data, 80, 24, None);
+        let buf = term.backend().buffer();
+        let totals: Vec<_> = (0..80).filter(|&x| buf[(x, 4)].symbol() == "%").collect();
+        assert_eq!(totals.len(), 2);
+        for (x, field) in totals
+            .into_iter()
+            .zip([super::tree::Sort::Cpu, super::tree::Sort::Memory])
+        {
+            // The second cell of a wide Chinese glyph is blank in TestBackend.
+            let (end, glyph) = match (field, locale) {
+                (super::tree::Sort::Cpu, _) => (x, "U"),
+                (_, "zh-CN") => (x - 1, "存"),
+                _ => (x, "y"),
+            };
+            assert_eq!(buf[(end, 5)].symbol(), glyph);
+            assert!(page.mouse(mouse(Down(Left), x, 4)));
+            assert_eq!(page.view.sort, field);
+        }
+        let check = |page: &mut ProcessPage| {
+            let text = draw(page, &data, 80, 24, None);
+            let summary = text.lines().nth(4).unwrap();
+            for value in [label, "32.5%", "75.0%"] {
+                assert!(summary.contains(value), "{text}");
+            }
+        };
+        check(&mut page);
+        for mode in [ProcessMode::Tree, ProcessMode::Apps] {
+            page.set_mode(mode);
+            page.handle(PageAction::Home);
+            page.handle(PageAction::Processes(super::ProcessAction::Fold));
+            assert_eq!(page.visible.len(), 1);
+            check(&mut page);
+        }
+        for action in filter_actions("missing") {
+            page.handle(action);
+        }
+        assert!(page.visible.is_empty());
+        check(&mut page);
+    }
+}
+
+#[test]
+fn system_totals_distinguish_missing_zero_and_stale_samples() {
+    use crate::core::SystemInfo;
+    use std::time::Duration;
+    crate::i18n::select("zh-CN");
+    let mut page = ProcessPage::default();
+    let mut data = snapshot(vec![row(1, 1)]);
+    let mut summary = |data: &Snapshot| {
+        draw(&mut page, data, 80, 12, None)
+            .lines()
+            .nth(1)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(summary(&data).matches('—').count(), 2);
+    data.system.state = SampleState::Failed(SourceError::Denied);
+    assert!(summary(&data).contains("整机不可用"));
+    data.system.state = SampleState::Ready;
+    data.system.data = Some(Arc::new(SystemInfo {
+        cpu_percent: Some(0.0),
+        ..Default::default()
+    }));
+    let zero = summary(&data);
+    assert!(zero.contains("0.0%") && zero.contains('—'));
+    Arc::make_mut(data.system.data.as_mut().unwrap()).memory_total = 1024;
+    data.system.interval = Duration::from_secs(1);
+    data.system.sampled_instant = Some(Instant::now() - Duration::from_secs(5));
+    let stale = summary(&data);
+    assert!(stale.contains("整机已过期"));
+    assert_eq!(stale.matches("0.0%").count(), 2);
+    data.system.sampled_instant = Some(Instant::now());
+    assert!(!summary(&data).contains("过期"));
+}
+
+#[test]
 fn scrolls_by_the_visible_height_and_fits_after_resize() {
     crate::i18n::select("zh-CN");
     let mut page = ProcessPage::default();
     let data = snapshot((11..50).map(|pid| row(pid, 1)).collect());
     draw(&mut page, &data, 80, 10, None);
     page.handle(PageAction::PageDown);
-    assert_eq!(page.selected(&data).unwrap().key.pid, 18);
+    assert_eq!(page.selected(&data).unwrap().key.pid, 17);
+    for (width, height, header) in [(80, 7, 1), (46, 10, 1), (47, 10, 2), (80, 8, 2)] {
+        draw(&mut page, &data, width, height, None);
+        assert_eq!(page.table.y, header);
+        assert_eq!(page.selected(&data).unwrap().key.pid, 17);
+    }
     page.handle(PageAction::End);
     let narrow = draw(&mut page, &data, 22, 5, None);
     assert!(narrow.contains("49"));
@@ -171,11 +269,11 @@ fn stale_data_keeps_metrics_and_recovers_layout() {
         data.processes.sampled_instant = Some(Instant::now() - Duration::from_secs(5));
         let stale = draw(&mut page, &data, 80, 24, None);
         assert!(stale.contains("Stale data"));
-        assert_eq!(page.table.height, 21);
+        assert_eq!(page.table.height, 17);
         data.processes.sampled_instant = Some(Instant::now());
         let live = draw(&mut page, &data, 80, 24, None);
         assert!(!live.contains("Stale data"));
-        assert_eq!(page.table.height, 22);
+        assert_eq!(page.table.height, 18);
     }
 }
 
@@ -511,13 +609,13 @@ fn mouse_sorts_actual_columns_and_preserves_instance() {
     b.cpu_percent = Some(9.);
     let data = snapshot(vec![a, b]);
     let mut page = ProcessPage::default();
-    for width in [32, 46, 80] {
+    for (width, header) in [(32, 1), (45, 1), (46, 2), (80, 2)] {
         let term = render_terminal(&mut page, &data, width, 12, None);
         let x = (0..width)
-            .find(|&x| term.backend().buffer()[(x, 1)].symbol() == "C")
+            .find(|&x| term.backend().buffer()[(x, header)].symbol() == "C")
             .unwrap();
-        page.mouse(mouse(Down(Left), 3, 2));
-        assert!(page.mouse(mouse(Down(Left), x, 1)));
+        assert!(page.mouse(mouse(Down(Left), 3, header + 1)));
+        assert!(page.mouse(mouse(Down(Left), x, header)));
         assert!(page.view.sort == super::tree::Sort::Cpu);
         assert_eq!(page.visible[0].index, 1);
         assert_eq!(page.selected(&data).unwrap().instance, Some(100));
@@ -538,7 +636,7 @@ fn drag_scrollbar_then_click_and_fold_a_tree() {
     let mut page = ProcessPage::default();
     page.set_mode(crate::config::ProcessMode::Tree);
     draw(&mut page, &data, 80, 10, None);
-    page.mouse(mouse(Down(Left), 79, 2));
+    page.mouse(mouse(Down(Left), 79, 3));
     assert!(page.mouse(mouse(Drag(Left), 76, 9)));
     draw(&mut page, &data, 80, 10, None);
     page.mouse(mouse(Up(Left), 79, 7));
@@ -569,23 +667,23 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
     };
     let mut term = test_terminal(90, 12);
     pages.show(&mut term, &ctx);
-    assert!(pages.mouse(mouse(Moved, 3, 1)));
+    assert!(pages.mouse(mouse(Moved, 3, 2)));
     pages.show(&mut term, &ctx);
     assert!(
-        term.backend().buffer()[(3, 1)]
+        term.backend().buffer()[(3, 2)]
             .modifier
             .intersects(ratatui::style::Modifier::REVERSED)
-            || term.backend().buffer()[(3, 1)].bg == crate::ui::theme::palette().hover
+            || term.backend().buffer()[(3, 2)].bg == crate::ui::theme::palette().hover
     );
-    assert!(!pages.mouse(mouse(Moved, 4, 1)));
-    assert!(pages.mouse(mouse(Moved, 4, 5)));
+    assert!(!pages.mouse(mouse(Moved, 4, 2)));
+    assert!(pages.mouse(mouse(Moved, 4, 6)));
     pages.show(&mut term, &ctx);
     assert!(pages.hovered.is_none());
     for action in filter_actions("1") {
         pages.handle(action, &ctx);
     }
     pages.show(&mut term, &ctx);
-    assert!(pages.mouse(mouse(Down(Left), 12, 3)));
+    assert!(pages.mouse(mouse(Down(Left), 12, 4)));
     let target = pages.processes.selected(&data).unwrap();
     assert_eq!(target.key.pid, 11);
     ctx.confirm = Some(Dialog::Process(target, None));
@@ -916,4 +1014,118 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
     assert!(show(4, 77, Ok(Some([2048, 4096]))).contains("TCP receive  2.0 KiB/s"));
     let failed = show(5, 77, Err(SourceError::Denied));
     assert!(failed.contains("TCP receive  —") && failed.contains(&SourceError::Denied.to_string()));
+}
+
+#[test]
+fn desktop_actions_follow_target_permissions_and_input_focus() {
+    use crate::{
+        config::keys::Binding as B,
+        ui::{Control::Key, FilterAction, Pages, Tab, testing::mouse},
+    };
+    use crossterm::event::{
+        MouseButton::Left,
+        MouseEventKind::{Down, ScrollUp},
+    };
+    let click = |x, y| mouse(Down(Left), x, y);
+    let data = snapshot(vec![row(101, 1)]);
+    let mut pages = Pages::default();
+    let mut term = test_terminal(120, 30);
+    let ctx = PageCtx::test(&data);
+    let controls = |pages: &Pages, y| {
+        (0..120)
+            .filter_map(|x| pages.shortcut(click(x, y)))
+            .collect::<Vec<_>>()
+    };
+    pages.show(&mut term, &ctx);
+    for key in [B::Refresh, B::Inspect, B::Kill] {
+        assert!(controls(&pages, 2).contains(&Key(key)));
+        assert!(!controls(&pages, 29).contains(&Key(key)));
+    }
+    assert_eq!(pages.shortcut(click(60, 0)), Some(Key(B::Filter)));
+    assert_eq!(pages.shortcut(click(5, 28)), Some(Key(B::Settings)));
+    pages.show(&mut term, &PageCtx::read_only(&data));
+    assert!(!controls(&pages, 2).contains(&Key(B::Kill)));
+    pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
+    pages.handle(PageAction::Filter(FilterAction::Input('x')), &ctx);
+    pages.show(&mut term, &ctx);
+    assert!(
+        term.backend()
+            .to_string()
+            .lines()
+            .next()
+            .unwrap()
+            .contains("x▏")
+    );
+    assert!(!pages.mouse(click(4, 4)));
+    assert!(controls(&pages, 2).is_empty());
+    assert_eq!(pages.shortcut(click(5, 28)), None);
+    pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(click(4, 4)));
+    assert_eq!(pages.active, Tab::Performance);
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(mouse(ScrollUp, 4, 4)));
+    assert_eq!(pages.active, Tab::Processes);
+    for (w, h) in [(79, 30), (120, 17)] {
+        pages.show(&mut test_terminal(w, h), &ctx);
+        assert_eq!(pages.shortcut(click(60, 0)), None);
+        assert!(controls(&pages, h - 1).contains(&Key(B::Filter)));
+    }
+}
+
+#[test]
+fn resource_shading_preserves_selection_and_missing_values() {
+    use crate::{
+        core::SystemInfo,
+        ui::{Pages, theme},
+    };
+    let mut hot = row(1, 1);
+    hot.cpu_percent = Some(30.0);
+    hot.memory_bytes = 1024 << 20;
+    let mut idle = row(2, 2);
+    idle.cpu_percent = Some(0.0);
+    let mut data = snapshot(vec![hot, idle, row(3, 3)]);
+    data.system.data = Some(Arc::new(SystemInfo {
+        memory_total: 4096 << 20,
+        ..Default::default()
+    }));
+    let mut pages = Pages::default();
+    let mut term = test_terminal(120, 30);
+    let ctx = PageCtx::test(&data);
+    pages.show(&mut term, &ctx);
+    let x = |key| {
+        pages
+            .processes
+            .table_input
+            .columns
+            .iter()
+            .find(|(_, c)| c.key == key)
+            .unwrap()
+            .0
+            .x
+    };
+    let cpu = x(super::tree::Sort::Cpu);
+    let mem = x(super::tree::Sort::Memory);
+    let buf = term.backend().buffer();
+    assert_eq!(buf[(cpu, 8)].bg, theme::CONTENT);
+    assert_eq!(buf[(20, 6)].symbol(), "›");
+    for col in [cpu, mem] {
+        assert_ne!(buf[(col, 6)].bg, theme::palette().selection);
+        assert_ne!(buf[(col, 6)].bg, buf[(col, 7)].bg);
+    }
+    pages.handle(PageAction::End, &ctx);
+    pages.show(&mut term, &ctx);
+    let buf = term.backend().buffer();
+    assert_eq!(buf[(cpu, 8)].bg, theme::palette().selection);
+    for col in [cpu, mem] {
+        assert_ne!(buf[(col, 6)].bg, buf[(col, 7)].bg);
+    }
+    theme::configure("default", false);
+    pages.show(&mut term, &ctx);
+    theme::configure("default", true);
+    let buf = term.backend().buffer();
+    for col in [cpu, mem] {
+        assert_eq!(buf[(col, 6)].bg, theme::CONTENT);
+        assert_eq!(buf[(col, 8)].bg, theme::palette().selection);
+    }
 }

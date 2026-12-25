@@ -10,6 +10,7 @@ use ratatui::layout::{
     Constraint::{Fill, Length},
 };
 
+#[derive(Clone, Copy)]
 pub(super) struct Column {
     pub field: Sort,
     pub label: fn() -> &'static str,
@@ -40,6 +41,31 @@ pub(super) const COLUMNS: &[Column] = &[
     Column::new(Sort::Memory, || tr("table.columns.memory"), Length(11), 46),
     Column::new(Sort::User, || tr("table.columns.user"), Length(16), 64),
 ];
+
+// Leave the heatmap columns together at the right edge in the wide layout.
+pub(super) fn columns(width: u16, desktop: bool) -> &'static [Column] {
+    const DESKTOP: &[Column] = &[COLUMNS[0], COLUMNS[1], COLUMNS[4], COLUMNS[2], COLUMNS[3]];
+    const WIDE: &[Column] = &[
+        COLUMNS[0],
+        COLUMNS[1],
+        COLUMNS[4],
+        Column {
+            width: Length(12),
+            ..COLUMNS[2]
+        },
+        Column {
+            width: Length(15),
+            ..COLUMNS[3]
+        },
+    ];
+    if desktop && width >= 78 {
+        WIDE
+    } else if desktop && width >= COLUMNS[4].min_width {
+        DESKTOP
+    } else {
+        &COLUMNS[..COLUMNS.partition_point(|c| c.min_width <= width)]
+    }
+}
 
 pub struct Visible {
     pub group: Option<Box<super::apps::Summary>>,

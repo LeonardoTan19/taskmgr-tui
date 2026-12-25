@@ -235,7 +235,7 @@ impl<T: ListRow> EntryList<T> {
             || !self.filter.is_empty()
             || self.visible.is_empty()
             || (tab != Tab::Startup && area.width < 54);
-        let [title, mut body, status, footer] = layout::regions(area, show_status);
+        let [title, mut body, status, footer] = layout::page_regions(area, show_status);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
         let (position, count) = self.position();

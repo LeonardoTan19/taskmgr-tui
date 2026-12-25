@@ -34,7 +34,7 @@ fn handles_empty_failed_and_tiny_views() {
     let mut page = PerformancePage::default();
     let empty = render(&mut page, &s, 100, 24);
     assert!(
-        empty.lines().nth(1).unwrap().contains("CPU · 整机  —"),
+        empty.lines().nth(4).unwrap().contains("CPU · 整机  —"),
         "{empty}"
     );
     page.handle(PageAction::End);
@@ -126,7 +126,7 @@ fn memory_swap_and_disk_summary_layout() {
         assert!(
             memory
                 .lines()
-                .nth(3)
+                .nth(6)
                 .unwrap()
                 .contains("交换区 1.0 KiB / 4.0 KiB"),
             "{memory}"
@@ -134,7 +134,7 @@ fn memory_swap_and_disk_summary_layout() {
         page.selected = 2;
         let disk = render(&mut page, &s, 100, 24);
         assert!(
-            disk.lines().nth(3).unwrap().contains("读取 2.0 KiB/s"),
+            disk.lines().nth(6).unwrap().contains("读取 2.0 KiB/s"),
             "{disk}"
         );
     }
@@ -278,7 +278,7 @@ fn disk_selection_tree_and_summary() {
         let screen = render(&mut page, &s, 110, 25);
         assert!(screen.contains("▸ sda"));
         assert!(!screen.contains("sda1"));
-        assert!(page.mouse(mouse(Down(Left), 5, 4)));
+        assert!(page.mouse(mouse(Down(Left), 25, 7)));
         let screen = render(&mut page, &s, 110, 25);
         assert!(screen.contains("sda2") && screen.contains("/alias"));
         assert_eq!(page.selected, 3);

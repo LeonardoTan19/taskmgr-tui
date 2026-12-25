@@ -63,6 +63,17 @@ impl Shortcuts {
         actions: &[(B, &'static str)],
         ctx: &crate::ui::PageCtx<'_>,
     ) {
+        self.draw_with_toolbar(frame, area, actions, ctx, None);
+    }
+
+    pub fn draw_with_toolbar(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        actions: &[(B, &'static str)],
+        ctx: &crate::ui::PageCtx<'_>,
+        toolbar: Option<Rect>,
+    ) {
         self.menu.clear();
         if ctx.recording.is_some() {
             self.menu.push((B::Record, tr("actions.stop")));
@@ -100,6 +111,9 @@ impl Shortcuts {
             self.menu.push((B::Record, tr("actions.record")));
         }
         self.menu.push((B::Quit, tr("actions.quit")));
+        let buttons = toolbar
+            .map(|title| self.process_actions(frame, title))
+            .unwrap_or_default();
         let mut footer = vec![];
         let mut remaining = usize::from(area.width);
         let mut tail = vec![];
@@ -113,15 +127,20 @@ impl Shortcuts {
             }
         }
         for &(key, label) in &self.menu[..local_count] {
-            if matches!(
-                key,
-                B::PageUp
-                    | B::RecordProcess
-                    | B::KillTree
-                    | B::ShowNetwork
-                    | B::FoldAll
-                    | B::Detail
-            ) {
+            if (toolbar.is_some() && key == B::Filter)
+                || buttons
+                    .iter()
+                    .any(|(_, control)| *control == Control::Key(key))
+                || matches!(
+                    key,
+                    B::PageUp
+                        | B::RecordProcess
+                        | B::KillTree
+                        | B::ShowNetwork
+                        | B::FoldAll
+                        | B::Detail
+                )
+            {
                 continue;
             }
             let item = hint(key, label);
@@ -131,6 +150,7 @@ impl Shortcuts {
             }
         }
         self.render(frame, area, &footer, &tail);
+        self.buttons.extend(buttons);
     }
 
     pub fn render(&mut self, frame: &mut Frame<'_>, area: Rect, actions: &[Hint], tail: &[Hint]) {
@@ -248,6 +268,10 @@ impl Shortcuts {
             .fg(palette().accent),
             status,
         );
+        self.editor_buttons(frame, keys);
+    }
+
+    pub fn editor_buttons(&mut self, frame: &mut Frame<'_>, keys: Rect) {
         self.render(
             frame,
             keys,
@@ -257,5 +281,34 @@ impl Shortcuts {
             ],
             &[],
         );
+    }
+
+    /// Only expose actions offered by the current page for the displayed target.
+    fn process_actions(&self, frame: &mut Frame<'_>, title: Rect) -> Vec<(Rect, Control)> {
+        let mut buttons = Vec::new();
+        let mut end = title.right() - 1;
+        for key in [B::Kill, B::Inspect, B::Refresh] {
+            if !self.menu.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            let label = match key {
+                B::Kill => tr("settings.fields.keybindings.processes.kill"),
+                B::Inspect => tr("actions.detail"),
+                _ => tr("actions.refresh"),
+            };
+            let line = Line::from(vec![
+                Span::raw(format!(" {} ", key.label())).fg(palette().accent),
+                Span::raw(format!("{label} ")),
+            ]);
+            let width = line.width() as u16;
+            if end.saturating_sub(title.x + 32) < width {
+                continue;
+            }
+            let rect = Rect::new(end - width, title.y, width, 1);
+            frame.render_widget(line, rect);
+            buttons.push((rect, Control::Key(key)));
+            end = rect.x - 1;
+        }
+        buttons
     }
 }

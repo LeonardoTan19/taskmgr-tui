@@ -48,7 +48,7 @@ impl PerformancePage {
             _ => metric(ctx.snapshot, &self.rows[self.selected], window),
         };
         let [title, body, status, keys] =
-            layout::regions(area, ctx.message.is_some() || metric.status.is_some());
+            layout::page_regions(area, ctx.message.is_some() || metric.status.is_some());
         tabs::draw(frame, title, Tab::Performance, ctx, String::new());
         let columns = layout::sidebar(body);
         let [list, detail] = columns.unwrap_or_else(|| {

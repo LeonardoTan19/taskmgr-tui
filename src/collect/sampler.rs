@@ -19,6 +19,10 @@ use crate::{
 };
 
 impl Sampling {
+    fn active_on(self, page: Domain) -> bool {
+        self.domain() == page || (self == Self::System && page == Domain::Processes)
+    }
+
     fn domain(self) -> Domain {
         match self {
             Self::System | Self::Disks | Self::Networks | Self::Gpus => Domain::Performance,
@@ -51,7 +55,7 @@ impl Schedule {
         }
         let base = self.sampling.intervals.get(kind);
         let domain = kind.domain();
-        if domain == self.active
+        if kind.active_on(self.active)
             || self.recording && matches!(domain, Domain::Performance | Domain::Processes)
         {
             base
@@ -363,7 +367,7 @@ impl Sampler {
         for (_, worker) in self
             .workers
             .iter()
-            .filter(|(group, _)| group.domain() == domain)
+            .filter(|(group, _)| group.active_on(domain))
         {
             worker.refresh();
         }
@@ -414,7 +418,7 @@ impl Sampler {
                 if *kind == Sampling::Traffic {
                     changed_target && target.is_some()
                 } else {
-                    (switched || changed) && domain == active
+                    (switched && kind.active_on(active)) || (changed && domain == active)
                 },
             );
         }
@@ -525,6 +529,13 @@ mod tests {
                 assert_eq!(plan.interval(kind), secs(base));
                 assert_eq!(plan.interval(Endpoints), super::super::worker::PAUSED);
             }
+            let process_page = Schedule {
+                sampling,
+                active: Domain::Processes,
+                recording: false,
+            };
+            assert_eq!(process_page.interval(System), secs(1));
+            assert_eq!(process_page.interval(Disks), secs(7 * scale));
         }
     }
 }

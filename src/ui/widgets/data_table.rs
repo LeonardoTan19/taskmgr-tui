@@ -32,6 +32,14 @@ pub struct Heading<K> {
     pub descending: bool,
 }
 
+/// Keep numbers clear of the next column and scrollbar without clipping wide values.
+pub fn number(mut line: Line<'_>, width: u16) -> Line<'_> {
+    if line.width() < usize::from(width) {
+        line.push_span(" ");
+    }
+    line.right_aligned()
+}
+
 pub enum TableEvent {
     Sort,
     Select { index: usize, column: Option<u16> },
@@ -126,27 +134,66 @@ impl<K: Copy + Eq> DataTable<K> {
                 }
             }
             if c.numeric {
-                line = line.right_aligned();
+                line = number(line, rect.width);
             }
             let cell = Cell::from(line);
             if self.focused == Some(i) {
                 cell.style(palette().focused())
+            } else if self.order.is_some_and(|order| order.key == c.key) {
+                cell.fg(palette().accent)
             } else {
-                cell
+                cell.fg(theme::MUTED)
             }
         }))
         .bold()
         .bg(palette().panel);
+        // Apply selection before rendering cells so colored resource cells survive it.
+        let rows = rows.enumerate().map(|(i, row)| {
+            if selected == Some(i) {
+                row.bg(palette().selection).fg(theme::TEXT).bold()
+            } else {
+                row
+            }
+        });
         let table = Table::new(rows, self.columns.iter().map(|(_, c)| c.width))
             .header(header)
             .highlight_spacing(HighlightSpacing::Always)
-            .highlight_symbol(theme::SELECTION_MARKER)
-            .row_highlight_style(palette().selected_row());
+            .highlight_symbol(theme::SELECTION_MARKER.fg(palette().accent));
         frame.render_stateful_widget(
             table,
             area,
             &mut TableState::default().with_selected(selected),
         );
+    }
+
+    /// Draw above the regular header, using its final widths after scrollbar layout.
+    pub fn draw_summary(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        value: impl Fn(K) -> Option<Line<'static>>,
+    ) {
+        frame
+            .buffer_mut()
+            .set_style(area, ratatui::style::Style::new().bg(palette().panel));
+        for (rect, column) in &mut self.columns {
+            let Some(line) = value(column.key) else {
+                continue;
+            };
+            let cell = Rect::new(rect.x, area.y, rect.width, 1);
+            if column.numeric {
+                // Clicking a total sorts the same column as clicking its title.
+                *rect = rect.union(cell);
+                let line = if self.order.is_some_and(|order| order.key == column.key) {
+                    line.fg(palette().accent)
+                } else {
+                    line
+                };
+                frame.render_widget(number(line, cell.width), cell);
+            } else {
+                frame.render_widget(line, cell);
+            }
+        }
     }
 
     fn next(&self, i: usize) -> Order<K> {

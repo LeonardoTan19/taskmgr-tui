@@ -189,16 +189,16 @@ fn hover_respects_help_and_clears_on_keyboard_navigation() {
     let mut pages = Pages::default();
     let mut term = test_terminal(80, 24);
     pages.show(&mut term, &ctx);
-    let original = term.backend().buffer()[(1, 23)].clone();
-    assert!(pages.mouse(mouse(MouseEventKind::Moved, 1, 23)));
+    let original = term.backend().buffer()[(16, 23)].clone();
+    assert!(pages.mouse(mouse(MouseEventKind::Moved, 16, 23)));
     pages.show(&mut term, &ctx);
-    assert_ne!(term.backend().buffer()[(1, 23)].style(), original.style());
+    assert_ne!(term.backend().buffer()[(16, 23)].style(), original.style());
     pages.clear_hover();
     pages.show(&mut term, &ctx);
-    assert_eq!(term.backend().buffer()[(1, 23)], original);
+    assert_eq!(term.backend().buffer()[(16, 23)], original);
     pages.toggle_help();
     pages.show(&mut term, &ctx);
-    assert!(!pages.mouse(mouse(MouseEventKind::Moved, 1, 23)));
+    assert!(!pages.mouse(mouse(MouseEventKind::Moved, 16, 23)));
     assert!(!pages.mouse(mouse(MouseEventKind::Moved, 1, 0)));
     assert!(pages.mouse(mouse(MouseEventKind::Moved, 20, 11)));
 }
@@ -569,9 +569,12 @@ fn recording_and_notices_keep_the_last_row_visible() {
                         .contains(crate::i18n::tr("app.readonly_badge").trim())
                 );
                 let y = h - 2 - u16::from(message.is_some() || w < 54);
-                assert_eq!(buf[(0, y)].symbol(), "›");
+                let left = crate::ui::layout::navigation(buf.area).map_or(0, |nav| nav.right());
+                assert_eq!(buf[(left, y)].symbol(), "›");
                 assert_eq!(
-                    (2..9).map(|x| buf[(x, y)].symbol()).collect::<String>(),
+                    (left + 2..left + 9)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>(),
                     "user-99"
                 );
                 assert!((0..w).any(|x| pages.shortcut(mouse(
@@ -628,14 +631,15 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
     ] {
         pages.switch_to(tab);
         pages.show(&mut terminal, &ctx);
-        let title = &terminal.backend().buffer()[(2, 1)];
+        let header = if tab == Tab::Processes { 2 } else { 1 };
+        let title = &terminal.backend().buffer()[(2, header)];
         assert_eq!(title.bg, palette().panel);
         assert!(title.modifier.contains(Modifier::BOLD));
-        assert!(!pages.mouse(mouse(Down(Left), 1, 1)));
-        assert!(pages.mouse(mouse(Moved, 2, 1)));
+        assert!(!pages.mouse(mouse(Down(Left), 1, header)));
+        assert!(pages.mouse(mouse(Moved, 2, header)));
         pages.show(&mut terminal, &ctx);
         assert_ne!(pages.focus(), Focus::Header);
-        assert!(pages.mouse(mouse(Down(Left), 2, 1)));
+        assert!(pages.mouse(mouse(Down(Left), 2, header)));
         pages.show(&mut terminal, &ctx);
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             let buf = terminal.backend().buffer();
@@ -645,12 +649,15 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         pages.handle(PageAction::Header, &ctx);
         pages.show(&mut terminal, &ctx);
         assert_eq!(pages.focus(), Focus::Header);
-        assert_eq!(terminal.backend().buffer()[(2, 1)].bg, palette().accent);
+        assert_eq!(
+            terminal.backend().buffer()[(2, header)].bg,
+            palette().accent
+        );
         assert!(pages.handle(PageAction::Sort, &ctx).is_none());
         pages.handle(PageAction::Header, &ctx);
         pages.show(&mut terminal, &ctx);
         let buf = terminal.backend().buffer();
-        assert!((2..40).any(|x| buf[(x, 1)].symbol() == "↓"), "{tab:?}");
+        assert!((2..40).any(|x| buf[(x, header)].symbol() == "↓"), "{tab:?}");
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             assert_eq!(buf[(2, 2)].symbol(), "b");
             assert_eq!(buf[(0, 2)].symbol(), "›");

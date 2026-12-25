@@ -10,7 +10,7 @@ pub(super) fn apply_ui(state: &mut State, settings: &Settings) {
     state.pages.set_history_window(settings.history_window);
     state.pages.processes.history_points = Some(settings.history_points);
     crate::i18n::select(&settings.language);
-    crate::ui::theme::select(&settings.theme);
+    crate::ui::theme::configure(&settings.theme, settings.heatmap);
     settings.keys.install();
 }
 

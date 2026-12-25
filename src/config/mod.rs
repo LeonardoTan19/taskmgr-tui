@@ -34,6 +34,7 @@ pub struct Settings {
     pub language: String,
     pub process_view: ProcessMode,
     pub theme: String,
+    pub heatmap: bool,
     pub keys: keys::Keys,
     pub level: String,
     pub record_interval: Duration,
@@ -143,6 +144,7 @@ impl Settings {
             Some("apps") => ProcessMode::Apps,
             _ => ProcessMode::List,
         };
+        let heatmap = get("ui", "heatmap", Value::is_bool).as_bool().unwrap();
         let theme = get("ui", "theme", |v| {
             v.as_str().is_some_and(|s| THEMES.contains(&s))
         })
@@ -178,6 +180,7 @@ impl Settings {
             history_window,
             language,
             theme,
+            heatmap,
             process_view,
             level,
             record_interval,
@@ -299,10 +302,11 @@ mod tests {
             fs::write(path, input).unwrap();
             assert!(current.reload(Some(path)).is_err());
         }
-        fs::write(path, "[ui]\ntheme='amber'").unwrap();
+        fs::write(path, "[ui]\ntheme='amber'\nheatmap=false").unwrap();
         let next = current.reload(Some(path)).unwrap();
         assert!(next.readonly);
         assert_eq!(next.theme, "amber");
+        assert!(!next.heatmap);
         fs::write(path, "[safety]\nreadonly=false\nconfirm_dangerous=false").unwrap();
         let mut writable = next.reload(Some(path)).unwrap();
         assert!(!writable.readonly && !writable.confirm);
@@ -326,6 +330,7 @@ mod tests {
             "[ui]\ntheme=123\nlanguage='en-US'\n[logging]\nretain_days=0\n[keybindings.list]\nfilter='g'\n[keybindings.processes]\nkill='f'\n[keybindings.global]\nquit='p'\nrefresh=['p','F5']",
         );
         assert_eq!(settings.theme, "default");
+        assert!(Settings::parse("[ui]\nheatmap=123").heatmap);
         assert_eq!(settings.language, "en-US");
         assert_eq!(settings.retain_days, 7);
         use keys::Binding;

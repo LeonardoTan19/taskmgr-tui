@@ -4,7 +4,7 @@ use crate::i18n::tr;
 use crate::query::field::{Unit, Value};
 use crate::ui::{
     Tab, layout,
-    widgets::{modal, status_bar, tabs},
+    widgets::{modal, scroll::ScrollArea, status_bar, tabs},
 };
 
 use crate::ui::theme::{MUTED, palette};
@@ -16,7 +16,7 @@ use ratatui::{
     },
     style::Stylize,
     text::{Line, Span},
-    widgets::{Paragraph, Row},
+    widgets::{Cell, Paragraph, Row},
 };
 
 use super::{
@@ -24,7 +24,11 @@ use super::{
     tree::{COLUMNS, Sort},
 };
 use crate::config::ProcessMode;
-use crate::{collect::SampleState, core::ProcessRow, ui::PageCtx};
+use crate::{
+    collect::{SampleState, Snapshot},
+    core::ProcessRow,
+    ui::PageCtx,
+};
 
 impl ProcessPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
@@ -48,14 +52,18 @@ impl ProcessPage {
         });
         let current = self.selected(ctx.snapshot);
         let filtered = !self.view.filter.is_empty();
-        let show_status = warning.is_some()
-            || ctx.message.is_some()
-            || filtered
-            || self.view.filter.draft.is_some()
-            || self.table_input.focused.is_some()
-            || self.on_group()
-            || (current.is_none() && !self.visible.is_empty());
-        let [title, body, status, keys] = layout::regions(area, show_status);
+        let desktop = layout::navigation(area).is_some();
+        let show_status = if self.view.filter.draft.is_some() {
+            !desktop
+        } else {
+            warning.is_some()
+                || ctx.message.is_some()
+                || filtered
+                || self.table_input.focused.is_some()
+                || self.on_group()
+                || (current.is_none() && !self.visible.is_empty())
+        };
+        let [title, body, status, keys] = layout::page_regions(area, show_status);
         let [outer, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
@@ -63,10 +71,23 @@ impl ProcessPage {
             .data
             .as_deref()
             .map_or(&[][..], Vec::as_slice);
-        let (table, range, selected) = self.viewport(frame, outer);
+        // Keep both totals together and leave at least four rows for processes.
+        let candidate = Rect::new(
+            outer.x,
+            outer.y + 1,
+            outer.width,
+            outer.height.saturating_sub(1),
+        );
+        let width = ScrollArea::table(candidate, self.visible.len()).width;
+        let summary = outer.height >= 6
+            && COLUMNS
+                .iter()
+                .any(|c| c.field == Sort::Memory && c.min_width <= width);
+        let (table, range, selected) =
+            self.viewport(frame, if summary { candidate } else { outer });
         let start = range.start;
         self.table = table;
-        let columns = &COLUMNS[..COLUMNS.partition_point(|c| c.min_width <= table.width)];
+        let columns = super::tree::columns(table.width, desktop);
         use crate::ui::widgets::data_table::{Heading, Order};
         self.table_input.order = Some(Order {
             key: self.view.sort,
@@ -80,29 +101,37 @@ impl ProcessPage {
             descending: c.field.descending(false),
         });
         let position = selected.map_or(0, |index| start + index + 1);
+        let mode = if self.applications() {
+            tr("processes.apps")
+        } else if self.view.mode == ProcessMode::Tree {
+            tr("processes.tree")
+        } else {
+            ""
+        };
+        let count = self.visible.len();
         tabs::draw(
             frame,
             title,
             Tab::Processes,
             ctx,
-            format!(
-                "  {}{position}/{}  {}",
-                if self.applications() {
-                    tr("processes.apps")
-                } else if self.view.mode == ProcessMode::Tree {
-                    tr("processes.tree")
-                } else {
-                    ""
-                },
-                self.visible.len(),
-                if columns.iter().any(|column| column.field == self.view.sort) {
+            if desktop {
+                format!(" ({count})   {mode}")
+            } else {
+                let sort = if columns.iter().any(|column| column.field == self.view.sort) {
                     String::new()
                 } else {
                     self.view.sort_label()
-                }
-            ),
+                };
+                format!("  {mode}{position}/{count}  {sort}")
+            },
         );
-        let body = self.visible[range].iter().map(|v| {
+        let capacity = ctx
+            .snapshot
+            .system
+            .data
+            .as_ref()
+            .map_or(0, |s| s.memory_total);
+        let body = self.visible[range].iter().enumerate().map(|(i, v)| {
             let row = v.display(rows);
             let name = format!(
                 "{}{}{}",
@@ -110,10 +139,22 @@ impl ProcessPage {
                 v.marker,
                 clean_name(&row.name)
             );
-            process_row(row, v.group.as_deref(), name, columns)
+            process_row(
+                row,
+                v.group.as_deref(),
+                name,
+                columns,
+                capacity,
+                selected == Some(i),
+            )
         });
         self.table_input
             .draw(frame, table, headings, body, selected);
+        if summary {
+            let area = Rect::new(table.x, outer.y, table.width, 1);
+            self.table_input
+                .draw_summary(frame, area, |key| system_summary(ctx.snapshot, key));
+        }
         if detail_height > 0
             && let Some(r) = self.selected(ctx.snapshot)
         {
@@ -156,8 +197,22 @@ impl ProcessPage {
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
+        let search = desktop.then(|| tabs::search_box(area, ctx));
+        if let Some(rect) = search {
+            let draft = self.view.filter.draft.as_deref();
+            tabs::search(
+                frame,
+                rect,
+                draft.unwrap_or(self.view.filter.text()),
+                draft.is_some(),
+            );
+        }
         if let Some(input) = &self.view.filter.draft {
-            self.shortcuts.editor(frame, status, keys, input);
+            if desktop {
+                self.shortcuts.editor_buttons(frame, keys);
+            } else {
+                self.shortcuts.editor(frame, status, keys, input);
+            }
             return;
         }
         status_bar::draw(frame, status, ctx.message, warning, || {
@@ -241,9 +296,36 @@ impl ProcessPage {
                     }
                 }
             }
-            self.shortcuts.draw(frame, keys, &hints, ctx);
+            self.shortcuts
+                .draw_with_toolbar(frame, keys, &hints, ctx, desktop.then_some(title));
+        }
+        if let Some(rect) = search {
+            self.shortcuts.add(rect, B::Filter);
         }
     }
+}
+
+fn system_summary(snapshot: &Snapshot, key: Sort) -> Option<Line<'static>> {
+    let system = &snapshot.system;
+    let info = system.data.as_deref();
+    let value = match key {
+        Sort::Name => {
+            let failed = matches!(system.state, SampleState::Failed(_) | SampleState::Stopped);
+            return Some(if failed && info.is_none() {
+                Line::from(tr("processes.system_unavailable")).yellow()
+            } else if failed || status_bar::age(system).is_some() {
+                Line::from(tr("processes.system_stale")).yellow()
+            } else {
+                Line::from(tr("processes.system")).fg(MUTED)
+            });
+        }
+        Sort::Cpu => info.and_then(|s| s.cpu_percent),
+        Sort::Memory => info
+            .filter(|s| s.memory_total > 0 && s.memory_used <= s.memory_total)
+            .map(|s| (100.0 * s.memory_used as f64 / s.memory_total as f64) as f32),
+        _ => return None,
+    };
+    Some(Line::from(crate::ui::text::pct(value)).bold())
 }
 
 pub(super) fn indent(table: Rect, depth: usize) -> usize {
@@ -255,11 +337,13 @@ fn process_row(
     group: Option<&super::apps::Summary>,
     mut name: String,
     columns: &[super::tree::Column],
+    capacity: u64,
+    selected: bool,
 ) -> Row<'static> {
     if let Some(g) = group {
         name.push_str(&format!(" ({})", g.count));
     }
-    let mut cells = vec![Line::from(name)];
+    let mut cells = vec![Cell::from(name)];
     for column in &columns[1..] {
         let value = column.field.value(row).map(|value| match value {
             Value::Text(s) => clean_name(&s).into_owned(),
@@ -272,12 +356,23 @@ fn process_row(
         if column.field == Sort::Cpu && group.is_some_and(|g| g.partial) {
             text.insert(0, '~');
         }
+        let style = match column.field {
+            Sort::Cpu => palette().resource(row.cpu_percent, selected),
+            Sort::Memory if capacity > 0 => palette().resource(
+                Some(100.0 * row.memory_bytes as f32 / capacity as f32),
+                selected,
+            ),
+            _ => ratatui::style::Style::new().fg(MUTED),
+        };
         let line = Line::from(text);
-        cells.push(if column.field.unit() == Unit::Text {
-            line
-        } else {
-            line.right_aligned()
-        });
+        cells.push(
+            Cell::from(match (column.field.unit(), column.width) {
+                (Unit::Text, _) => line,
+                (_, Length(width)) => crate::ui::widgets::data_table::number(line, width),
+                _ => line.right_aligned(),
+            })
+            .style(style),
+        );
     }
     Row::new(cells)
 }

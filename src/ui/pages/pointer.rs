@@ -25,7 +25,16 @@ impl Pages {
             return None;
         }
         if layer == InputLayer::Page && self.tab_bar.contains((x, y).into()) {
-            return tabs::tab_at(self.tab_bar, self.readonly, self.active, x)
+            if self.tab_bar.height > 1 {
+                let settings = tabs::settings_button(self.tab_bar);
+                if settings.contains((x, y).into()) {
+                    return Some((
+                        settings,
+                        Target::Control(Control::Key(crate::config::keys::Binding::Settings)),
+                    ));
+                }
+            }
+            return tabs::tab_at(self.tab_bar, self.readonly, self.active, x, y)
                 .map(|(tab, area)| (area, Target::Tab(tab)));
         }
         if !self.body_visible && !input.confirming {
@@ -86,7 +95,10 @@ impl Pages {
                 cell.fg = Color::Reset;
                 cell.bg = Color::Reset;
                 cell.modifier.insert(Modifier::REVERSED);
-            } else if cell.bg == Color::Reset || cell.bg == colors.panel {
+            } else if cell.bg == Color::Reset
+                || cell.bg == colors.panel
+                || cell.bg == crate::ui::theme::CONTENT
+            {
                 cell.bg = colors.hover;
             } else {
                 cell.modifier.insert(Modifier::UNDERLINED);

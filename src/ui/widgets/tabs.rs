@@ -1,10 +1,13 @@
 use crate::i18n::tr;
 use crate::ui::Tab;
-use crate::ui::theme::palette;
+use crate::ui::{
+    layout,
+    theme::{self, palette},
+};
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Stylize},
+    style::{Color, Style, Stylize},
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -58,7 +61,68 @@ fn tab_labels(
     })
 }
 
-pub fn tab_at(area: Rect, readonly: bool, active: Tab, column: u16) -> Option<(Tab, Rect)> {
+fn rail_items(area: Rect) -> impl Iterator<Item = (Tab, Rect)> {
+    Tab::ORDER.into_iter().enumerate().map(move |(i, tab)| {
+        (
+            tab,
+            Rect::new(area.x + 1, area.y + i as u16 * 2, area.width - 2, 1),
+        )
+    })
+}
+
+pub fn settings_button(rail: Rect) -> Rect {
+    Rect::new(rail.x + 1, rail.bottom() - 2, rail.width - 2, 1)
+}
+
+pub fn search_box(screen: Rect, ctx: &crate::ui::PageCtx<'_>) -> Rect {
+    let (available, _) = split_recording(screen.width, ctx);
+    let right = available.saturating_sub(
+        2 + read_badge(screen.width.into(), ctx.readonly)
+            .map_or(0, |s| Span::raw(s).width() as u16),
+    );
+    let width = (screen.width / 2).min(50).min(right.saturating_sub(22));
+    let x = ((screen.width - width) / 2).min(right.saturating_sub(width));
+    Rect::new(screen.x + x, screen.y, width, 1)
+}
+
+pub fn search(frame: &mut Frame<'_>, area: Rect, value: &str, editing: bool) {
+    use super::editor::{Keep, clip};
+    let key = crate::config::keys::Binding::Filter.label();
+    let text = if editing {
+        format!("{value}▏")
+    } else if value.is_empty() {
+        format!("{}  [{key}]", tr("app.search"))
+    } else {
+        value.into()
+    };
+    let text = clip(
+        text,
+        area.width.saturating_sub(4).into(),
+        if editing { Keep::End } else { Keep::Start },
+    );
+    let line = Line::from(vec![" ⌕  ".fg(palette().accent), Span::raw(text)]);
+    frame.render_widget(
+        Paragraph::new(line)
+            .bg(palette().selection)
+            .fg(if editing || !value.is_empty() {
+                theme::TEXT
+            } else {
+                theme::MUTED
+            }),
+        area,
+    );
+}
+
+pub fn tab_at(
+    area: Rect,
+    readonly: bool,
+    active: Tab,
+    column: u16,
+    row: u16,
+) -> Option<(Tab, Rect)> {
+    if area.height > 1 {
+        return rail_items(area).find(|(_, r)| r.contains((column, row).into()));
+    }
     let mut end = area.x;
     tab_labels(area.width.into(), readonly, active)
         .into_iter()
@@ -70,6 +134,9 @@ pub fn tab_at(area: Rect, readonly: bool, active: Tab, column: u16) -> Option<(T
 }
 
 pub fn area(screen: Rect, ctx: &crate::ui::PageCtx<'_>) -> Rect {
+    if let Some(rail) = layout::navigation(screen) {
+        return rail;
+    }
     if !crate::ui::layout::fits(screen, Tab::Processes) {
         return Rect::default();
     }
@@ -93,6 +160,10 @@ pub fn draw(
     ctx: &crate::ui::PageCtx<'_>,
     info: String,
 ) {
+    if let Some(rail) = layout::navigation(frame.area()) {
+        draw_rail(frame, rail, active, ctx, area, info);
+        return;
+    }
     let mut line = Line::default();
     let readonly = ctx.readonly;
     let (width, recording) = split_recording(area.width, ctx);
@@ -121,4 +192,83 @@ pub fn draw(
         line.push_span(Span::raw(badge).black().bg(Color::Yellow).bold());
     }
     frame.render_widget(Paragraph::new(line).bg(palette().panel), area);
+}
+
+fn draw_rail(
+    frame: &mut Frame<'_>,
+    rail: Rect,
+    active: Tab,
+    ctx: &crate::ui::PageCtx<'_>,
+    title: Rect,
+    info: String,
+) {
+    let p = palette();
+    let screen = frame.area();
+    let top = Rect {
+        height: 2,
+        ..screen
+    };
+    let chrome = Style::new().bg(p.panel).fg(theme::TEXT);
+    let buf = frame.buffer_mut();
+    buf.set_style(rail, chrome);
+    buf.set_style(top, chrome);
+    buf.set_style(title, Style::new().bg(theme::CONTENT).fg(theme::TEXT));
+    frame.render_widget(
+        Line::from(vec!["  ▂▅▇ ".fg(p.accent), tr("app.name").bold()]),
+        top,
+    );
+    let mut badges = Line::default();
+    if let Some(rec) = ctx.recording {
+        badges.push_span(rec.light_red().bold());
+    }
+    if ctx.readonly {
+        badges.push_span(tr("app.readonly_badge").yellow());
+    }
+    badges.push_span(" ");
+    frame.render_widget(badges.right_aligned(), top);
+    for (tab, rect) in rail_items(rail) {
+        let label = tab.labels().0;
+        let icon = match tab {
+            Tab::Processes => "▤",
+            Tab::Performance => "∿",
+            Tab::Services => "≡",
+            Tab::Startup => "↗",
+            Tab::Sessions => "♙",
+            Tab::Network => "⇄",
+        };
+        let mut line = Line::from(if active == tab {
+            "▎".fg(p.accent).bold()
+        } else {
+            " ".into()
+        });
+        if rect.width >= 18 {
+            line.push_span(format!(" {icon} "));
+        }
+        line.push_span(format!(" {label}"));
+        if active == tab {
+            frame
+                .buffer_mut()
+                .set_style(rect, Style::new().bg(p.selection));
+            line = line.bold();
+        }
+        frame.render_widget(Paragraph::new(line), rect);
+    }
+    let prefix = if rail.width >= 20 { "  ⚙  " } else { "  " };
+    frame.render_widget(
+        Line::from(format!("{prefix}{}", tr("settings.title"))),
+        settings_button(rail),
+    );
+    let mut heading = Line::from(vec!["  ".into(), active.labels().0.bold()]);
+    heading.push_span(Span::raw(info).fg(theme::MUTED));
+    frame.render_widget(heading, title);
+    if title.height > 1 {
+        frame.render_widget(
+            Line::from("─".repeat(title.width.into())).fg(theme::RULE),
+            Rect {
+                y: title.y + 1,
+                height: 1,
+                ..title
+            },
+        );
+    }
 }

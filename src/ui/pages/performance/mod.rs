@@ -10,7 +10,7 @@ use crate::{
     collect::{DomainView, SampleState},
     common::bytes,
     i18n::tr,
-    ui::{PageAction, PageCtx, widgets::status_bar},
+    ui::{PageAction, PageCtx, text::pct, widgets::status_bar},
 };
 use ratatui::{Frame, style::Color};
 use state::{Item, Row};
@@ -92,11 +92,6 @@ pub fn chart_points<T, H>(
         .collect()
 }
 
-fn pct(v: Option<f32>) -> String {
-    v.filter(|x| x.is_finite())
-        .map(|v| format!("{v:.1}%"))
-        .unwrap_or_else(|| "—".into())
-}
 // A group shows the highest observed value per metric, never a sum of
 // potentially overlapping mount points or virtual interfaces.
 fn peak<T: Ord>(values: impl Iterator<Item = Option<T>>) -> Option<T> {

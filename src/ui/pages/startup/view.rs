@@ -68,7 +68,7 @@ impl StartupPage {
             return;
         }
         let (position, count) = self.list.position();
-        let [title, body, status, footer] = layout::regions(frame.area(), true);
+        let [title, body, status, footer] = layout::page_regions(frame.area(), true);
         tabs::draw(
             frame,
             title,

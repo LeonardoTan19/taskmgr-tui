@@ -2,6 +2,13 @@ use crate::{
     core::{Change, EntryStatus, ServiceState, SessionState, SourceError},
     i18n::tr,
 };
+
+pub(super) fn pct(v: Option<f32>) -> String {
+    v.filter(|x| x.is_finite())
+        .map(|v| format!("{v:.1}%"))
+        .unwrap_or_else(|| "—".into())
+}
+
 impl std::fmt::Display for SourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

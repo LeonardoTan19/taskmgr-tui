@@ -24,7 +24,8 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-81B950?style=flat-square" alt="MIT 许可证"></a>
   </p>
 
-  <img src="docs/images/readme/hero.png" alt="性能页：查看 CPU、内存、磁盘、网络与 GPU 的历史曲线">
+  <img src="docs/images/readme/processes.png" alt="进程页按 CPU 降序排列，整机占用与各进程的 CPU 和内存列对齐">
+  <p>Windows 应用分组视图 · Ratatui 渲染 · 示例数据</p>
 </div>
 
 ## ✨ 功能特性
@@ -79,6 +80,8 @@ taskmgr-tui               # 打开进程页
 taskmgr-tui --readonly    # 只读查看，仍可录制
 taskmgr-tui --help        # 查看命令行选项
 ```
+
+窗口达到 80×18 时，左侧显示页面导航。点击进程页顶部搜索框或按 `f` 过滤，点击 CPU 或内存上方的整机百分比即可排序。资源列默认按占用着色，可在设置中关闭。
 
 各页面按键功能与 `[keybindings]` 配置方式详见[按键手册](docs/KEYBINDINGS.md)。
 
