@@ -2,11 +2,12 @@
   <h1>taskmgr-tui</h1>
 
   <p>
-    运行在终端里的跨平台任务管理器。按 CPU 或内存查找进程，展开进程树查看父子关系，<br>
-    在性能页查看整机资源的历史曲线，也可以管理服务、启动项与登录会话。
+    以 Windows 任务管理器为功能参照，面向 Windows 和 Linux 终端。<br>
+    定位高负载进程，查看资源趋势与网络连接，管理服务和启动项。
   </p>
 
   <p>
+    <a href="docs/PRODUCT.md"><strong>产品方向</strong></a> ·
     <a href="docs/ARCHITECTURE.md"><strong>架构文档</strong></a> ·
     <a href="docs/KEYBINDINGS.md"><strong>按键手册</strong></a> ·
     <a href="docs/QUERY.md">查询与过滤</a> ·
@@ -31,7 +32,7 @@
 - 🧭 **查找进程。** 按 CPU 或内存占用排序，过滤列表，切换视图，按 `Enter` 快速查看，按 `i` 打开[进程详情](docs/KEYBINDINGS.md#完整进程详情)查看命令行、性能历史和连接。
 - 🌲 **看清进程树。** 展开或折叠父子进程，按列排序，结束单个进程或整棵进程树。
 - 📈 **盯住整机性能。** 查看 CPU、内存、磁盘、网络与 GPU 的当前指标和历史曲线。
-- 🧰 **管理系统状态。** 查看并启停服务，按来源和作用域筛选[启动项](docs/KEYBINDINGS.md#启动项页)，管理登录会话。
+- 🧰 **管理系统状态。** 查看并启停服务，按来源和作用域筛选[启动项](docs/KEYBINDINGS.md#启动项页)，查看登录会话。
 - 🎬 **离线录制性能。** 在交互式终端里按 `o` 录制，也可以用命令行录制为 JSONL，支持回放、区间对比与 CSV 导出。
 - ⚙️ **按需配置。** 调整各页面采样间隔、历史窗口与快捷键，支持 Linux 和 Windows。
 
@@ -121,7 +122,8 @@ filter = "/"
 - [架构文档](docs/ARCHITECTURE.md)：模块划分、采样与存储设计、JSONL v2 格式。
 - [按键手册](docs/KEYBINDINGS.md)：各页面快捷键与自定义按键配置。
 - [录制回放](docs/REPLAY.md)：回放、区间对比与 CSV 导出。
-- [路线图](docs/ROADMAP.md)：开发计划与后续方向。
+- [产品方向](docs/PRODUCT.md)说明与 Windows 任务管理器的功能对照和界面设计取舍。
+- [开发路线图](docs/ROADMAP.md)跟踪下一步任务、里程碑和验收进度。
 
 ## 🤝 贡献
 
