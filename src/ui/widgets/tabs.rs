@@ -163,16 +163,8 @@ pub fn draw_table_title(
     ctx: &PageCtx<'_>,
     info: String,
 ) {
-    let mut rows = title.rows();
-    if let Some(heading) = rows.next() {
+    if let Some(heading) = title.rows().next() {
         draw(frame, heading, active, ctx, info);
-    }
-    // The bottom edge of the blank spacer sits flush against the table header.
-    if let Some(spacer) = rows.next() {
-        frame.buffer_mut().set_style(
-            spacer,
-            Style::new().underlined().underline_color(theme::RULE),
-        );
     }
 }
 

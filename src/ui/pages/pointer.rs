@@ -104,8 +104,12 @@ impl Pages {
                 .is_some_and(|y| area.y > y);
         let colors = theme::palette();
         let area = area.intersection(frame.area());
-        let buffer = frame.buffer_mut();
         let monochrome = crossterm::style::Colored::ansi_color_disabled_memoized();
+        if table_row && !monochrome {
+            crate::ui::widgets::data_table::highlight_row(frame, area);
+            return;
+        }
+        let buffer = frame.buffer_mut();
         for pos in area.positions() {
             let cell = &mut buffer[pos];
             if monochrome {
@@ -113,10 +117,6 @@ impl Pages {
                 cell.fg = Color::Reset;
                 cell.bg = Color::Reset;
                 cell.modifier.insert(Modifier::REVERSED);
-            } else if table_row {
-                if cell.bg == Color::Reset || cell.bg == theme::CONTENT {
-                    cell.bg = theme::ROW_HOVER;
-                }
             } else if cell.bg == Color::Reset
                 || cell.bg == colors.panel
                 || cell.bg == crate::ui::theme::CONTENT

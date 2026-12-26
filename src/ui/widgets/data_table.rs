@@ -11,10 +11,24 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
-    style::{Style, Stylize},
+    style::Stylize,
     text::Line,
     widgets::{Cell, HighlightSpacing, Row, Table, TableState},
 };
+
+/// Apply the same contrast to the whole row, including heatmap cells and dividers.
+pub fn highlight_row(frame: &mut Frame<'_>, area: Rect) {
+    let buffer = frame.buffer_mut();
+    // The marker cell has no heatmap. Its background tells us if selection
+    // already highlighted this row before hover was painted.
+    if area.is_empty() || buffer[(area.x, area.y)].bg == theme::ROW_HIGHLIGHT {
+        return;
+    }
+    for pos in area.positions() {
+        let cell = &mut buffer[pos];
+        cell.bg = theme::highlight_background(cell.bg);
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Order<K> {
@@ -122,12 +136,6 @@ impl<K: Copy + Eq> DataTable<K> {
         rows: impl ExactSizeIterator<Item = Row<'a>>,
         selected: Option<usize>,
     ) {
-        // Keep the right border clear of cell text and the scrollbar.
-        let bounds = area;
-        let area = Rect {
-            width: bounds.width.saturating_sub(1),
-            ..bounds
-        };
         // Match ratatui's fixed selection marker and column spacing.
         let [_, body] =
             Layout::horizontal([Constraint::Length(MARKER_WIDTH), Constraint::Fill(1)]).areas(area);
@@ -175,17 +183,12 @@ impl<K: Copy + Eq> DataTable<K> {
                 cell.fg(theme::MUTED)
             }
         }))
-        .style(
-            Style::new()
-                .bold()
-                .underlined()
-                .underline_color(theme::RULE),
-        );
-        // Apply selection before rendering cells so colored resource cells survive it.
+        .bold();
+        // Use a left marker and background. Full-width underlines flicker in Windows Terminal.
         let line_count = 1 + rows.len();
         let rows = rows.enumerate().map(|(i, row)| {
             if selected == Some(i) {
-                row.bg(theme::ROW_SELECTED).fg(theme::TEXT)
+                row.fg(theme::TEXT)
             } else {
                 row
             }
@@ -200,27 +203,16 @@ impl<K: Copy + Eq> DataTable<K> {
             &mut TableState::default().with_selected(selected),
         );
         self.draw_separators(frame, area, line_count);
-        let buffer = frame.buffer_mut();
-        let right = bounds.right() - 1;
-        buffer[(right, bounds.y)].set_style(Style::new().underlined().underline_color(theme::RULE));
-        if let Some(index) = selected {
-            let y = bounds.y + 1 + index as u16;
-            let accent = palette().accent;
-            let edge = Style::new().underlined().underline_color(accent);
-            // The first row already shares a rule with the table heading.
-            if index > 0 {
-                buffer.set_style(Rect::new(bounds.x, y - 1, bounds.width, 1), edge);
-            }
-            buffer.set_style(Rect::new(bounds.x, y, bounds.width, 1), edge);
-            buffer[(right, y)]
-                .set_symbol("│")
-                .set_fg(accent)
-                .set_bg(theme::ROW_SELECTED);
+        if let Some(i) = selected {
+            highlight_row(
+                frame,
+                Rect::new(area.x, area.y + 1 + i as u16, area.width, 1),
+            );
         }
     }
 
     fn draw_separators(&self, frame: &mut Frame<'_>, area: Rect, line_count: usize) {
-        // Use the table's existing gaps, preserving row backgrounds and header underlines.
+        // Use the table's existing gaps, preserving row backgrounds.
         let buffer = frame.buffer_mut();
         for pair in self.columns.windows(2) {
             let left = pair[0].0;

@@ -676,15 +676,13 @@ fn multirow_headers_highlight_the_whole_column_in_each_theme() {
         for x in table.left()..table.right() {
             let spacer = &buf[(x, table.y - 2)];
             assert_eq!(spacer.symbol(), " ");
-            assert!(spacer.modifier.contains(Modifier::UNDERLINED));
-            assert_eq!(spacer.underline_color, theme::RULE);
+            assert!(!spacer.modifier.contains(Modifier::UNDERLINED));
             let summary = &buf[(x, table.y - 1)];
             let title = &buf[(x, table.y)];
             assert_eq!(summary.bg, theme::CONTENT);
             assert_eq!(title.bg, theme::CONTENT);
             assert!(!summary.modifier.contains(Modifier::UNDERLINED));
-            assert!(title.modifier.contains(Modifier::UNDERLINED));
-            assert_eq!(title.underline_color, theme::RULE);
+            assert!(!title.modifier.contains(Modifier::UNDERLINED));
         }
         for pair in columns.windows(2) {
             let x = pair[0].0.right();
@@ -709,9 +707,6 @@ fn multirow_headers_highlight_the_whole_column_in_each_theme() {
             if i == 0 {
                 assert_eq!(buf[(second, rect.y)].bg, theme::CONTENT);
                 assert_eq!(buf[(rect.x - 1, rect.y)].bg, colors.panel);
-            }
-            for x in rect.left()..rect.right() {
-                assert_eq!(buf[(x, table.y)].underline_color, theme::RULE);
             }
             for pos in rect.positions() {
                 let cell = &buf[pos];
@@ -1147,7 +1142,7 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
 }
 
 #[test]
-fn selected_row_keeps_border_while_filter_or_help_is_open() {
+fn selected_row_keeps_left_marker_while_filter_or_help_is_open() {
     use crate::ui::{FilterAction, Pages, theme};
     use ratatui::style::Modifier;
     let data = snapshot(vec![row(1, 1), row(2, 2)]);
@@ -1161,12 +1156,11 @@ fn selected_row_keeps_border_while_filter_or_help_is_open() {
         let table = pages.processes.table;
         let y = table.y + 2;
         let buf = term.backend().buffer();
-        assert_eq!(buf[(table.x + 2, y)].bg, theme::ROW_SELECTED);
-        for x in [table.x, table.right() - 1] {
-            assert_eq!(buf[(x, y)].symbol(), "│");
-        }
+        assert_eq!(buf[(table.x + 2, y)].bg, theme::ROW_HIGHLIGHT);
+        assert_eq!(buf[(table.x, y)].symbol(), "│");
+        assert_ne!(buf[(table.right() - 1, y)].symbol(), "│");
         for line in [y - 1, y] {
-            assert!(buf[(table.x, line)].modifier.contains(Modifier::UNDERLINED));
+            assert!(!buf[(table.x, line)].modifier.contains(Modifier::UNDERLINED));
         }
     };
     check(&mut pages);
@@ -1187,6 +1181,8 @@ fn resource_shading_preserves_selection_and_missing_values() {
         ui::{Pages, theme},
     };
     let mut hot = row(1, 1);
+    // Use single-width glyphs so the test backend records every cell.
+    hot.name = "worker".into();
     hot.cpu_percent = Some(30.0);
     hot.memory_bytes = 1024 << 20;
     let mut idle = row(2, 2);
@@ -1223,16 +1219,40 @@ fn resource_shading_preserves_selection_and_missing_values() {
         }
     }
     assert_eq!(buf[(20, 6)].symbol(), "│");
+    let backgrounds = |term: &TestTerminal| {
+        (20..120)
+            .map(|x| term.backend().buffer()[(x, 6)].bg)
+            .collect::<Vec<_>>()
+    };
+    let selected = backgrounds(&term);
     for col in [cpu, mem] {
-        assert_ne!(buf[(col, 6)].bg, theme::ROW_SELECTED);
+        assert_ne!(buf[(col, 6)].bg, theme::ROW_HIGHLIGHT);
         assert_ne!(buf[(col, 6)].bg, buf[(col, 7)].bg);
     }
     pages.handle(PageAction::End, &ctx);
     pages.show(&mut term, &ctx);
     let buf = term.backend().buffer();
-    assert_eq!(buf[(cpu, 8)].bg, theme::ROW_SELECTED);
+    assert_eq!(buf[(cpu, 8)].bg, theme::ROW_HIGHLIGHT);
+    assert!(
+        selected
+            .iter()
+            .zip(backgrounds(&term))
+            .all(|(a, b)| *a != b)
+    );
     for col in [cpu, mem] {
         assert_ne!(buf[(col, 6)].bg, buf[(col, 7)].bg);
+    }
+    if !crossterm::style::Colored::ansi_color_disabled_memoized() {
+        use crate::ui::testing::mouse;
+        use crossterm::event::MouseEventKind::Moved;
+        assert!(pages.mouse(mouse(Moved, cpu, 6)));
+        pages.show(&mut term, &ctx);
+        assert_eq!(backgrounds(&term), selected);
+        pages.handle(PageAction::Home, &ctx);
+        pages.show(&mut term, &ctx);
+        assert_eq!(backgrounds(&term), selected);
+        pages.clear_hover();
+        pages.handle(PageAction::End, &ctx);
     }
     theme::configure("default", false);
     pages.show(&mut term, &ctx);
@@ -1240,6 +1260,6 @@ fn resource_shading_preserves_selection_and_missing_values() {
     let buf = term.backend().buffer();
     for col in [cpu, mem] {
         assert_eq!(buf[(col, 6)].bg, theme::CONTENT);
-        assert_eq!(buf[(col, 8)].bg, theme::ROW_SELECTED);
+        assert_eq!(buf[(col, 8)].bg, theme::ROW_HIGHLIGHT);
     }
 }

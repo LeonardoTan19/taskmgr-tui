@@ -274,12 +274,6 @@ fn sidebar_toggle_preserves_navigation_across_resizes() {
     assert_eq!(buf[(2, 0)].symbol(), "»");
     assert_eq!(buf[(2, 4)].symbol(), "∿");
     assert_eq!(buf[(5, 3)].symbol(), " ");
-    assert!(
-        buf[(5, 3)]
-            .modifier
-            .contains(ratatui::style::Modifier::UNDERLINED)
-    );
-    assert_eq!(buf[(5, 3)].underline_color, crate::ui::theme::RULE);
     assert_eq!(
         pages.shortcut(click(2, 22)),
         Some(Control::Key(Binding::Settings))
@@ -428,8 +422,8 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
             .modifier
             .contains(ratatui::style::Modifier::REVERSED)
         {
-            assert_eq!(buf[(0, 3)].bg, crate::ui::theme::ROW_HOVER);
-            assert_eq!(buf[(78, 3)].bg, crate::ui::theme::ROW_HOVER);
+            assert_eq!(buf[(0, 3)].bg, crate::ui::theme::ROW_HIGHLIGHT);
+            assert_eq!(buf[(78, 3)].bg, crate::ui::theme::ROW_HIGHLIGHT);
         }
         assert_eq!(buf[(79, 3)], original[(79, 3)]);
         assert_eq!(buf[(0, 2)], original[(0, 2)]);
@@ -456,19 +450,19 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         pages.show(&mut term, &ctx);
         let buf = term.backend().buffer();
         let accent = crate::ui::theme::palette().accent;
-        for x in [0, 78] {
-            assert_eq!(buf[(x, 4)].symbol(), "│");
-            assert_eq!(buf[(x, 4)].fg, accent);
-        }
+        assert_eq!(buf[(0, 4)].symbol(), "│");
+        assert_eq!(buf[(0, 4)].fg, accent);
+        assert_ne!(buf[(78, 4)].symbol(), "│");
+        assert_eq!(buf[(78, 4)].bg, crate::ui::theme::ROW_HIGHLIGHT);
         for y in [3, 4] {
             for x in 0..79 {
                 let cell = &buf[(x, y)];
-                assert!(cell.modifier.contains(ratatui::style::Modifier::UNDERLINED));
-                assert_eq!(cell.underline_color, accent);
+                assert!(!cell.modifier.contains(ratatui::style::Modifier::UNDERLINED));
+                assert_eq!(cell.underline_color, ratatui::style::Color::Reset);
             }
             assert_ne!(buf[(79, y)].underline_color, accent);
         }
-        assert_eq!(buf[(2, 4)].bg, crate::ui::theme::ROW_SELECTED);
+        assert_eq!(buf[(2, 4)].bg, crate::ui::theme::ROW_HIGHLIGHT);
         let name = (2..9).map(|x| buf[(x, 4)].symbol()).collect::<String>();
         assert_eq!(name, "item-05");
         assert!(pages.mouse(mouse(Down(Left), 79, 8)));
@@ -761,11 +755,8 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         let title = &terminal.backend().buffer()[(2, header)];
         assert_eq!(title.bg, ratatui::style::Color::Reset);
         assert_ne!(title.bg, palette().panel);
-        assert!(
-            title
-                .modifier
-                .contains(Modifier::BOLD | Modifier::UNDERLINED)
-        );
+        assert!(title.modifier.contains(Modifier::BOLD));
+        assert!(!title.modifier.contains(Modifier::UNDERLINED));
         assert!(!pages.mouse(mouse(Down(Left), 1, header)));
         assert!(pages.mouse(mouse(Moved, 2, header)));
         pages.show(&mut terminal, &ctx);

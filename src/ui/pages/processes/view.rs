@@ -126,7 +126,7 @@ impl ProcessPage {
             .data
             .as_ref()
             .map_or(0, |s| s.memory_total);
-        let body = self.visible[range].iter().enumerate().map(|(i, v)| {
+        let body = self.visible[range].iter().map(|v| {
             let row = v.display(rows);
             let name = format!(
                 "{}{}{}",
@@ -134,14 +134,7 @@ impl ProcessPage {
                 v.marker,
                 clean_name(&row.name)
             );
-            process_row(
-                row,
-                v.group.as_deref(),
-                name,
-                columns,
-                capacity,
-                selected == Some(i),
-            )
+            process_row(row, v.group.as_deref(), name, columns, capacity)
         });
         self.table_input
             .draw(frame, table, headings, body, selected);
@@ -314,7 +307,6 @@ fn process_row(
     mut name: String,
     columns: &[super::tree::Column],
     capacity: u64,
-    selected: bool,
 ) -> Row<'static> {
     if let Some(g) = group {
         name.push_str(&format!(" ({})", g.count));
@@ -333,11 +325,10 @@ fn process_row(
             text.insert(0, '~');
         }
         let style = match column.field {
-            Sort::Cpu => palette().resource(row.cpu_percent, selected),
-            Sort::Memory if capacity > 0 => palette().resource(
-                Some(100.0 * row.memory_bytes as f32 / capacity as f32),
-                selected,
-            ),
+            Sort::Cpu => palette().resource(row.cpu_percent),
+            Sort::Memory if capacity > 0 => {
+                palette().resource(Some(100.0 * row.memory_bytes as f32 / capacity as f32))
+            }
             _ => ratatui::style::Style::new().fg(MUTED),
         };
         let line = Line::from(text);
