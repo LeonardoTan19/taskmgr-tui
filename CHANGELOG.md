@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.6](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.5...v0.3.6) - 2026-12-26
+
+### Added
+
+- *(ui)* 统一离线预览渲染入口并更新 README 进程页截图
+- *(ui)* 支持折叠侧栏，优化表格交互并恢复网络性能图样式
+- *(ui)* 增加性能概览卡片并统一列表页过滤交互
+- *(ui)* 重构任务管理器导航与进程页资源视图
+- *(config)* 隐藏未识别配置键并提示删除
+- *(config)* 支持配置后台采样间隔倍率
+
+### Fixed
+
+- *(ui)* 统一选中行标记并修复性能卡片选中遮罩
+- *(ui)* 修复 Windows Terminal 表格刷新闪烁并统一悬停与选中行高亮
+
+### Other
+
+- *(ui)* 统一页面页脚渲染并复用详情文本换行逻辑
+- 明确任务管理器产品方向与核心页面重构计划
+- 按场景合并重复用例并精简低价值测试
+- *(keys)* 拆分表头按键分组并清理历史遗留命名
+- *(bench)* 补齐进程树与性能页复用基准并修复历史时间漂移
+
 ## [0.3.5](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.4...v0.3.5) - 2026-12-24
 
 ### Added
