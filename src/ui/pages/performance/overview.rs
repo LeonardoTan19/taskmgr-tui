@@ -131,28 +131,40 @@ impl PerformancePage {
             let y = area.y + (top - self.offset) as u16;
             let visible = lines.end.min(bottom) - top;
             let rect = Rect::new(area.x, y, width, visible as u16);
-            if self.selected == index {
-                frame
-                    .buffer_mut()
-                    .set_style(rect, theme::palette().selected_row());
-            }
+            let selected = self.selected == index;
             if visible < 3 {
                 let mut label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
-                if row.item.is_none() {
+                if row.item.is_none() || selected {
                     label = label.bold();
                 }
                 frame.render_widget(label, rect);
-                continue;
+            } else {
+                self.cards.push((rect, index));
+                let data = self
+                    .metrics
+                    .entry(index)
+                    .or_insert_with(|| metric(s, row, window));
+                let next = draw_card(frame, rect, row, data, window);
+                self.next_column = self.next_column.into_iter().chain(next).min();
             }
-            self.cards.push((rect, index));
-            let data = self
-                .metrics
-                .entry(index)
-                .or_insert_with(|| metric(s, row, window));
-            let next = draw_card(frame, rect, row, data, window);
-            self.next_column = self.next_column.into_iter().chain(next).min();
+            if selected {
+                // Paint after the mini chart so selection covers its panel too.
+                let buf = frame.buffer_mut();
+                buf.set_style(rect, Style::new().bg(theme::palette().selection));
+                for y in rect.top()..rect.bottom() {
+                    buf[(rect.x, y)]
+                        .set_symbol("▎")
+                        .set_fg(row.category.color());
+                }
+            }
         }
-        self.scroll.draw(frame, area, len, self.offset);
+        // Without a scrollbar the divider is outside the interactive list.
+        let scroll_area = if len > height {
+            area
+        } else {
+            Rect { width, ..area }
+        };
+        self.scroll.draw(frame, scroll_area, len, self.offset);
     }
 }
 
@@ -178,7 +190,10 @@ fn draw_card(
     }
     frame.render_widget(label.bold().fg(color), text);
     if warning {
-        frame.render_widget("!".yellow().bold(), Rect::new(rect.x, rect.y + 1, 1, 1));
+        frame.render_widget(
+            "!".yellow().bold(),
+            Rect::new(plot.right(), rect.y + 1, 1, 1),
+        );
     }
     let directions = match row.category {
         Category::Disk | Category::Network => ["↓ ", "↑ "],

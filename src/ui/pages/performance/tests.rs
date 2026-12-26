@@ -156,8 +156,10 @@ fn navigation_skips_many_cores_and_keeps_other_groups_open() {
     assert!(initial.contains("▸ CPU (4)"));
     assert!(!initial.contains("核心 0"));
     assert!(press(&mut page, Right).contains("▾ CPU"));
-    assert!(press(&mut page, Right).contains("逻辑核心 0"));
-    press(&mut page, Left);
+    let core = press(&mut page, Right);
+    assert!(core.contains("▎     核心 0"), "{core}");
+    assert!(!core.contains("▎     核心 1"));
+    assert!(!press(&mut page, Left).contains("▎     核心 0"));
     assert_eq!(page.selected, 0);
     page.handle(PageAction::PageDown);
     press(&mut page, Toggle);
@@ -527,7 +529,7 @@ fn overview_keeps_real_rates_gaps_and_stale_warnings() {
 }
 
 #[test]
-fn selected_performance_items_keep_their_highlight_without_arrows_or_underlines() {
+fn performance_selection_spans_the_card_and_survives_hover() {
     use crate::ui::{Pages, Tab, testing::mouse, theme};
     use crossterm::event::MouseEventKind::Moved;
     use ratatui::style::Modifier;
@@ -540,19 +542,23 @@ fn selected_performance_items_keep_their_highlight_without_arrows_or_underlines(
             ..Default::default()
         };
         let mut term = test_terminal(width, height);
-        pages.show(&mut term, &ctx);
-        let cell = &term.backend().buffer()[(x, y)];
-        assert_eq!(cell.bg, theme::palette().selection);
-        assert_ne!(cell.symbol(), "›");
+        let before = term.draw(|f| pages.draw(f, &ctx)).unwrap().buffer.clone();
+        let cell = &before[(x, y)];
+        assert_eq!(cell.symbol(), "▎");
+        assert_eq!(cell.fg, Category::Cpu.color());
         assert!(pages.mouse(mouse(Moved, x, y)));
-        pages.show(&mut term, &ctx);
+        let after = term.draw(|f| pages.draw(f, &ctx)).unwrap().buffer;
         let area = pages.hovered.unwrap();
         for pos in area.positions() {
-            assert!(
-                !term.backend().buffer()[pos]
-                    .modifier
-                    .contains(Modifier::UNDERLINED)
-            );
+            assert_eq!(before[pos].bg, theme::palette().selection);
+            if pos.x == area.x {
+                assert_eq!(before[pos].symbol(), "▎");
+            }
+            let cell = &after[pos];
+            assert!(!cell.modifier.contains(Modifier::UNDERLINED));
+            if !cell.modifier.contains(Modifier::REVERSED) {
+                assert_eq!(cell, &before[pos]);
+            }
         }
     }
 }

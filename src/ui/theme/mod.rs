@@ -44,8 +44,4 @@ impl Palette {
     pub(super) fn focused(self) -> Style {
         Style::new().black().bg(self.accent).bold()
     }
-
-    pub(super) fn selected_row(self) -> Style {
-        Style::new().fg(self.accent).bg(self.selection).bold()
-    }
 }

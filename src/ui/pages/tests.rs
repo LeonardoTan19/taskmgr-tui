@@ -216,7 +216,7 @@ fn list_pages_keep_independent_filters_and_selections() {
         let y = if tab == Tab::Startup {
             10
         } else {
-            (2..11).find(|&y| buf[(0, y)].symbol() == "│").unwrap()
+            (2..11).find(|&y| buf[(0, y)].symbol() == "▎").unwrap()
         };
         (if tab == Tab::Startup { 0 } else { 2 }..80)
             .map(|x| buf[(x, y)].symbol())
@@ -450,7 +450,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         pages.show(&mut term, &ctx);
         let buf = term.backend().buffer();
         let accent = crate::ui::theme::palette().accent;
-        assert_eq!(buf[(0, 4)].symbol(), "│");
+        assert_eq!(buf[(0, 4)].symbol(), "▎");
         assert_eq!(buf[(0, 4)].fg, accent);
         assert_ne!(buf[(78, 4)].symbol(), "│");
         assert_eq!(buf[(78, 4)].bg, crate::ui::theme::ROW_HIGHLIGHT);
@@ -686,7 +686,7 @@ fn recording_and_notices_keep_the_last_row_visible() {
                 let y = h - 2 - u16::from(message.is_some() || w < 54);
                 let left =
                     crate::ui::layout::navigation(buf.area, false).map_or(0, |nav| nav.right());
-                assert_eq!(buf[(left, y)].symbol(), "│");
+                assert_eq!(buf[(left, y)].symbol(), "▎");
                 assert_eq!(
                     (left + 2..left + 9)
                         .map(|x| buf[(x, y)].symbol())
@@ -766,7 +766,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             let buf = terminal.backend().buffer();
             assert_eq!(buf[(2, 2)].symbol(), "a");
-            assert_eq!(buf[(0, 3)].symbol(), "│");
+            assert_eq!(buf[(0, 3)].symbol(), "▎");
         }
         pages.handle(PageAction::Header, &ctx);
         pages.show(&mut terminal, &ctx);
@@ -786,7 +786,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert!((2..40).any(|x| buf[(x, header)].symbol() == "↓"), "{tab:?}");
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             assert_eq!(buf[(2, 2)].symbol(), "b");
-            assert_eq!(buf[(0, 2)].symbol(), "│");
+            assert_eq!(buf[(0, 2)].symbol(), "▎");
         }
     }
 }

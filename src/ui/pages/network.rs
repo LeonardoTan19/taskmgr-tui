@@ -220,11 +220,11 @@ mod tests {
         assert!(page.mouse(mouse(Down(Left), header[0].find("PID").unwrap() as u16, 1)));
         let [title, first, second, unknown] = render(&mut page, &snapshot, 50);
         assert!(title.contains("PID↑"));
-        assert!(first.contains("app2") && second.contains("app10") && second.starts_with('│'));
+        assert!(first.contains("app2") && second.contains("app10") && second.starts_with('▎'));
         assert!(unknown.contains('?'));
         snapshot.endpoints.data = Some(vec![row(None), row(Some(10)), row(Some(2))].into());
         let [title, first, second, _] = render(&mut page, &snapshot, 120);
-        assert!(first.contains("app2") && second.starts_with('│'));
+        assert!(first.contains("app2") && second.starts_with('▎'));
         assert!(page.mouse(mouse(Down(Left), title.find("PID").unwrap() as u16, 1)));
         let [title, first, _, unknown] = render(&mut page, &snapshot, 120);
         assert!(title.contains("PID↓") && first.contains("app10") && unknown.contains('?'));
@@ -309,7 +309,7 @@ mod tests {
             );
         }
         page.handle(PageAction::Down, &ctx);
-        assert!(show(&mut page, 40)[2].starts_with('│'));
+        assert!(show(&mut page, 40)[2].starts_with('▎'));
         for action in filter_actions(":12345") {
             page.handle(action, &ctx);
         }

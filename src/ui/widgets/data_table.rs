@@ -196,7 +196,7 @@ impl<K: Copy + Eq> DataTable<K> {
         let table = Table::new(rows, self.columns.iter().map(|(_, c)| c.width))
             .header(header)
             .highlight_spacing(HighlightSpacing::Always)
-            .highlight_symbol("│ ".fg(palette().accent));
+            .highlight_symbol("▎ ".fg(palette().accent));
         frame.render_stateful_widget(
             table,
             area,

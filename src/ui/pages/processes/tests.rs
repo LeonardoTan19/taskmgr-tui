@@ -1157,7 +1157,7 @@ fn selected_row_keeps_left_marker_while_filter_or_help_is_open() {
         let y = table.y + 2;
         let buf = term.backend().buffer();
         assert_eq!(buf[(table.x + 2, y)].bg, theme::ROW_HIGHLIGHT);
-        assert_eq!(buf[(table.x, y)].symbol(), "│");
+        assert_eq!(buf[(table.x, y)].symbol(), "▎");
         assert_ne!(buf[(table.right() - 1, y)].symbol(), "│");
         for line in [y - 1, y] {
             assert!(!buf[(table.x, line)].modifier.contains(Modifier::UNDERLINED));
@@ -1218,7 +1218,7 @@ fn resource_shading_preserves_selection_and_missing_values() {
             assert_eq!(buf[(x, y)].bg, buf[(cpu, y)].bg);
         }
     }
-    assert_eq!(buf[(20, 6)].symbol(), "│");
+    assert_eq!(buf[(20, 6)].symbol(), "▎");
     let backgrounds = |term: &TestTerminal| {
         (20..120)
             .map(|x| term.backend().buffer()[(x, 6)].bg)
