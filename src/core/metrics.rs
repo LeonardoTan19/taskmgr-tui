@@ -39,6 +39,15 @@ pub struct DiskLayout {
     pub filesystem: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskTime {
+    #[cfg_attr(windows, allow(dead_code))]
+    BusyMs(u64),
+    // Windows reports both counters in the same 100 ns units.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    Idle { idle: u64, query: u64 },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DiskCounters {
     pub layout: DiskLayout,
@@ -48,6 +57,7 @@ pub struct DiskCounters {
     pub available: u64,
     pub read_bytes: Option<u64>,
     pub write_bytes: Option<u64>,
+    pub time: Option<DiskTime>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -59,6 +69,18 @@ pub struct DiskInfo {
     pub available: u64,
     pub read_bps: Option<u64>,
     pub write_bps: Option<u64>,
+    pub active_percent: Option<f32>,
+}
+
+/// Negotiated link rates in bits per second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkSpeed {
+    #[cfg_attr(windows, allow(dead_code))]
+    Shared(u64),
+    Directional {
+        rx: u64,
+        tx: u64,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -67,6 +89,7 @@ pub struct NetworkCounters {
     pub name: String,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    pub link: Option<LinkSpeed>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,6 +98,7 @@ pub struct NetworkInfo {
     pub name: String,
     pub rx_bps: Option<u64>,
     pub tx_bps: Option<u64>,
+    pub utilization: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default)]

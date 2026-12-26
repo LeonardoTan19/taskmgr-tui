@@ -86,7 +86,10 @@ pub(crate) fn sample_many(
         req[6..8].copy_from_slice(&((libc::NLM_F_REQUEST | libc::NLM_F_DUMP) as u16).to_ne_bytes());
         req[8..12].copy_from_slice(&family.to_ne_bytes());
         req[16..19].copy_from_slice(&[family as u8, libc::IPPROTO_TCP as u8, 2]);
-        req[20..24].copy_from_slice(&(!(1u32 << 10)).to_ne_bytes()); // omit listeners
+        // TIME_WAIT, CLOSE and LISTEN have no live payload to sample. In
+        // particular a closing socket may already have lost its TCP_INFO.
+        let states = !((1u32 << 6) | (1 << 7) | (1 << 10));
+        req[20..24].copy_from_slice(&states.to_ne_bytes());
         // SAFETY: both buffers remain valid for the duration of the calls.
         if unsafe { libc::send(fd.as_raw_fd(), req.as_ptr().cast(), req.len(), 0) }
             != req.len() as isize
@@ -167,6 +170,10 @@ fn parse(
         let Some(owners) = owned.get(&inode) else {
             continue;
         };
+        // The socket can change state while the kernel is building the dump.
+        if matches!(msg[1], 6 | 7 | 10) {
+            continue;
+        }
         let cookie = u64::from_ne_bytes(read(msg, 44)?);
         let mut attrs = &msg[72..];
         let mut counters = None;
@@ -175,15 +182,11 @@ fn parse(
             let kind = u16::from_ne_bytes(read(attrs, 2)?);
             let payload = attrs.get(4..size).ok_or(SourceError::Io)?;
             if kind == 2 {
-                let value = |offset| {
-                    read(payload, offset)
-                        .map(u64::from_ne_bytes)
-                        .map_err(|_| SourceError::Unsupported)
-                };
-                counters = Some([
-                    value(std::mem::offset_of!(libc::tcp_info, tcpi_bytes_received))?,
-                    value(std::mem::offset_of!(libc::tcp_info, tcpi_bytes_sent))?,
-                ]);
+                let value = |offset| read(payload, offset).map(u64::from_ne_bytes);
+                counters = value(std::mem::offset_of!(libc::tcp_info, tcpi_bytes_received))
+                    .ok()
+                    .zip(value(std::mem::offset_of!(libc::tcp_info, tcpi_bytes_sent)).ok())
+                    .map(|(rx, tx)| [rx, tx]);
                 break;
             }
             attrs = attrs
@@ -191,8 +194,15 @@ fn parse(
                 .ok_or(SourceError::Io)?;
         }
         for pid in owners {
-            if let Some(Ok(rows)) = out.get_mut(pid) {
-                rows.insert(cookie, counters.ok_or(SourceError::Unsupported)?);
+            let Some(result) = out.get_mut(pid) else {
+                continue;
+            };
+            if let Some(bytes) = counters {
+                if let Ok(rows) = result {
+                    rows.insert(cookie, bytes);
+                }
+            } else {
+                *result = Err(SourceError::Unsupported);
             }
         }
     }
@@ -229,6 +239,23 @@ mod tests {
         assert!(deltas.contains(&[4096, 123]), "{deltas:?}");
         assert!(deltas.contains(&[123, 4096]), "{deltas:?}");
     }
+    #[test]
+    fn closed_sockets_and_missing_tcp_info_do_not_invalidate_other_processes() {
+        let mut frame = [0u8; 88];
+        frame[..4].copy_from_slice(&88u32.to_ne_bytes());
+        frame[4..6].copy_from_slice(&20u16.to_ne_bytes());
+        frame[84..].copy_from_slice(&42u32.to_ne_bytes());
+        let owners = HashMap::from([(42, vec![1])]);
+        let mut out = HashMap::from([(1, Ok(Counters::new())), (2, Ok(Counters::new()))]);
+        frame[17] = 7;
+        parse(&frame, 0, &owners, &mut out).unwrap();
+        assert!(out[&1].is_ok());
+        frame[17] = 1;
+        parse(&frame, 0, &owners, &mut out).unwrap();
+        assert_eq!(out[&1], Err(SourceError::Unsupported));
+        assert!(out[&2].is_ok());
+    }
+
     #[test]
     fn invalid_dump_is_not_zero_traffic() {
         for frame in [vec![0; 15], vec![0; 72]] {

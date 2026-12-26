@@ -71,6 +71,7 @@ pub(super) fn network_rows(s: &sysinfo::Networks) -> Vec<NetworkCounters> {
             name: n.to_string_lossy().into_owned(),
             rx_bytes: d.total_received(),
             tx_bytes: d.total_transmitted(),
+            ..Default::default()
         })
         .collect();
     rows.sort_by(|a, b| a.id.cmp(&b.id));

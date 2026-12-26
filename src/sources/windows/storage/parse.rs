@@ -1,6 +1,13 @@
 use super::{Extent, Partition};
+use crate::core::DiskTime;
 use std::mem::offset_of;
 use windows_sys::Win32::System::Ioctl::*;
+
+pub(super) fn disk_time(data: &[u8]) -> Option<DiskTime> {
+    let idle = bytes(data, offset_of!(DISK_PERFORMANCE, IdleTime))?;
+    let query = bytes(data, offset_of!(DISK_PERFORMANCE, QueryTime))?;
+    (query > 0).then_some(DiskTime::Idle { idle, query })
+}
 
 pub(super) fn disk_key(data: &[u8]) -> Option<String> {
     type Header = DRIVE_LAYOUT_INFORMATION_EX;
@@ -82,6 +89,26 @@ pub(super) fn extents(data: &[u8]) -> Option<Vec<Extent>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_time_requires_valid_idle_and_query_fields() {
+        let mut data = [0u8; size_of::<DISK_PERFORMANCE>()];
+        let query = offset_of!(DISK_PERFORMANCE, QueryTime);
+        let idle = offset_of!(DISK_PERFORMANCE, IdleTime);
+        assert_eq!(disk_time(&data), None);
+        data[query..query + 8].copy_from_slice(&123456789012345i64.to_le_bytes());
+        data[idle..idle + 8].copy_from_slice(&7654321000i64.to_le_bytes());
+        assert_eq!(
+            disk_time(&data),
+            Some(DiskTime::Idle {
+                idle: 7654321000,
+                query: 123456789012345
+            })
+        );
+        assert_eq!(disk_time(&data[..query + 7]), None);
+        data[idle..idle + 8].copy_from_slice(&(-1i64).to_le_bytes());
+        assert_eq!(disk_time(&data), None);
+    }
 
     #[test]
     fn extent_array_requires_all_entries_and_positive_lengths() {

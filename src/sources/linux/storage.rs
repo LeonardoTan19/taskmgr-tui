@@ -1,11 +1,17 @@
 //! Join sysfs block devices, mount namespace entries and diskstats by dev_t.
-use crate::core::{DiskCounters, DiskKind, DiskLayout};
+use crate::core::{DiskCounters, DiskKind, DiskLayout, DiskTime};
 use crate::sources::storage::gaps;
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
+
+#[derive(Clone, Copy)]
+pub(super) struct DiskStats {
+    pub bytes: (u64, u64),
+    pub busy_ms: Option<u64>,
+}
 
 struct Block {
     dev: u64,
@@ -129,7 +135,7 @@ impl Layout {
     pub fn combine(
         self,
         volumes: Vec<DiskCounters>,
-        stats: &HashMap<u64, (u64, u64)>,
+        stats: &HashMap<u64, DiskStats>,
     ) -> Vec<DiskCounters> {
         let mut rows = Vec::with_capacity(self.blocks.len() + volumes.len());
         let mut ids = HashMap::new();
@@ -157,8 +163,9 @@ impl Layout {
                     ..Default::default()
                 },
                 total: b.size,
-                read_bytes: io.map(|v| v.0),
-                write_bytes: io.map(|v| v.1),
+                read_bytes: io.map(|v| v.bytes.0),
+                write_bytes: io.map(|v| v.bytes.1),
+                time: io.and_then(|v| v.busy_ms).map(DiskTime::BusyMs),
                 ..Default::default()
             });
         }
@@ -214,10 +221,17 @@ mod tests {
         assert_eq!(layout.parent(Path::new("/other"), None), None);
         let rows = layout.combine(
             vec![],
-            &HashMap::from([(number("8:0").unwrap(), (123, 456))]),
+            &HashMap::from([(
+                number("8:0").unwrap(),
+                DiskStats {
+                    bytes: (123, 456),
+                    busy_ms: Some(30),
+                },
+            )]),
         );
         assert_eq!(rows[0].layout.unallocated, Some(10));
         assert_eq!(rows[0].read_bytes, Some(123));
+        assert_eq!(rows[0].time, Some(DiskTime::BusyMs(30)));
         assert_eq!(rows[1].layout.parent.as_deref(), Some("id-sda"));
         assert_eq!(rows[1].read_bytes, None);
         assert_eq!(rows[3].layout.backing, ["sda1", "sdb"]);

@@ -31,7 +31,11 @@ impl NetworkSource for Networks {
     fn sample(&mut self) -> Result<Vec<NetworkCounters>, SourceError> {
         let s = init(&mut self.0, sysinfo::Networks::new)?;
         s.refresh(true);
-        Ok(network_rows(s))
+        let mut rows = network_rows(s);
+        for row in &mut rows {
+            row.link = super::link::read(&row.name);
+        }
+        Ok(rows)
     }
 }
 

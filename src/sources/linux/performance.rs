@@ -1,5 +1,7 @@
-use super::storage::Layout;
-use crate::core::{DiskCounters, DiskLayout, GpuInfo, NetworkCounters, SourceError, SystemInfo};
+use super::storage::{DiskStats, Layout};
+use crate::core::{
+    DiskCounters, DiskLayout, GpuInfo, LinkSpeed, NetworkCounters, SourceError, SystemInfo,
+};
 use crate::sources::io_error;
 use crate::sources::{
     DiskSource, GpuSource, NetworkSource, SystemSource,
@@ -40,7 +42,30 @@ impl NetworkSource for Networks {
         }
         let s = init(&mut self.0, sysinfo::Networks::new)?;
         s.refresh(true);
-        Ok(network_rows(s))
+        let mut rows = network_rows(s);
+        for row in &mut rows {
+            let path = std::path::Path::new("/sys/class/net").join(&row.name);
+            if !path.join("device").exists() {
+                continue;
+            }
+            let speed = std::fs::read_to_string(path.join("speed")).ok();
+            let duplex = std::fs::read_to_string(path.join("duplex")).ok();
+            row.link = link(speed.as_deref(), duplex.as_deref());
+        }
+        Ok(rows)
+    }
+}
+
+fn link(speed: Option<&str>, duplex: Option<&str>) -> Option<LinkSpeed> {
+    let mbps = speed?.trim().parse::<u32>().ok()?;
+    if mbps == 0 || mbps == u32::MAX {
+        return None;
+    }
+    let bps = u64::from(mbps) * 1_000_000;
+    match duplex?.trim() {
+        "full" => Some(LinkSpeed::Directional { rx: bps, tx: bps }),
+        "half" => Some(LinkSpeed::Shared(bps)),
+        _ => None,
     }
 }
 
@@ -63,7 +88,7 @@ impl DiskSource for Disks {
             .iter()
             .map(|d| {
                 let parent = layout.parent(d.mount_point(), d.id());
-                let io = d.id().and_then(|id| stats.get(&id).copied());
+                let io = d.id().and_then(|id| stats.get(&id).map(|s| s.bytes));
                 volume(
                     d,
                     DiskLayout {
@@ -80,7 +105,7 @@ impl DiskSource for Disks {
 
 // Match st_dev to kernel device numbers. A mount may be visible even when
 // its /dev entry is outside our namespace. Kernel sectors are 512 bytes.
-fn disk_stats(text: &str) -> std::collections::HashMap<u64, (u64, u64)> {
+fn disk_stats(text: &str) -> std::collections::HashMap<u64, DiskStats> {
     text.lines()
         .filter_map(|line| {
             let mut fields = line.split_ascii_whitespace();
@@ -88,7 +113,15 @@ fn disk_stats(text: &str) -> std::collections::HashMap<u64, (u64, u64)> {
             let minor = fields.next()?.parse().ok()?;
             let read = fields.nth(3)?.parse::<u64>().ok()?.checked_mul(512)?;
             let written = fields.nth(3)?.parse::<u64>().ok()?.checked_mul(512)?;
-            Some((libc::makedev(major, minor), (read, written)))
+            // Field 10 follows write time and the number of in-flight requests.
+            let busy_ms = fields.nth(2).and_then(|v| v.parse().ok());
+            Some((
+                libc::makedev(major, minor),
+                DiskStats {
+                    bytes: (read, written),
+                    busy_ms,
+                },
+            ))
         })
         .collect()
 }
@@ -100,6 +133,27 @@ mod tests {
     fn disk_counters_match_mount_device_numbers_and_ignore_truncated_rows() {
         let stats = disk_stats("8 1 sda1 1 2 3 4 5 6 7 8 9 10 11\n8 2 sda2 1 2");
         assert_eq!(stats.len(), 1);
-        assert_eq!(stats[&libc::makedev(8, 1)], (1536, 3584));
+        let row = stats[&libc::makedev(8, 1)];
+        assert_eq!(row.bytes, (1536, 3584));
+        assert_eq!(row.busy_ms, Some(10));
+    }
+
+    #[test]
+    fn link_requires_a_known_speed_and_duplex() {
+        assert_eq!(
+            link(Some("1000\n"), Some("full\n")),
+            Some(LinkSpeed::Directional {
+                rx: 1_000_000_000,
+                tx: 1_000_000_000
+            })
+        );
+        assert_eq!(
+            link(Some("100"), Some("half")),
+            Some(LinkSpeed::Shared(100_000_000))
+        );
+        for speed in [None, Some("0"), Some("-1"), Some("4294967295")] {
+            assert_eq!(link(speed, Some("full")), None);
+        }
+        assert_eq!(link(Some("1000"), None), None);
     }
 }

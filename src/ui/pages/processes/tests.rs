@@ -196,7 +196,7 @@ fn system_totals_distinguish_missing_zero_and_stale_samples() {
             .unwrap()
             .to_owned()
     };
-    assert_eq!(summary(&data).matches('—').count(), 2);
+    assert_eq!(summary(&data).matches('—').count(), 4);
     data.system.state = SampleState::Failed(SourceError::Denied);
     assert!(summary(&data).contains("整机不可用"));
     data.system.state = SampleState::Ready;
@@ -1327,4 +1327,98 @@ fn rate_sort_keeps_missing_last_and_filter_uses_bytes_per_second() {
         page.handle(action);
     }
     assert_eq!(order(&page), [1]);
+}
+
+#[test]
+fn io_headers_use_physical_device_peaks_and_expire_independently() {
+    use crate::core::{DiskInfo, DiskKind, DiskLayout, NetworkInfo};
+    use std::time::Duration;
+    let mut page = ProcessPage::default();
+    let mut data = snapshot(vec![row(1, 1)]);
+    let disk = |kind, active_percent| DiskInfo {
+        layout: DiskLayout {
+            kind,
+            ..Default::default()
+        },
+        active_percent: Some(active_percent),
+        ..Default::default()
+    };
+    data.disks.state = SampleState::Ready;
+    data.disks.data = Some(Arc::new(vec![
+        disk(DiskKind::Device, 12.),
+        disk(DiskKind::Partition, 99.),
+        disk(DiskKind::Device, 65.),
+        disk(DiskKind::Virtual, 98.),
+    ]));
+    data.networks.state = SampleState::Ready;
+    data.networks.data = Some(Arc::new(
+        [None, Some(23.5), Some(9.)]
+            .map(|utilization| NetworkInfo {
+                utilization,
+                ..Default::default()
+            })
+            .into(),
+    ));
+    let header = |page: &mut ProcessPage, data: &Snapshot| {
+        draw(page, data, 132, 22, None)
+            .lines()
+            .nth(4)
+            .unwrap()
+            .to_owned()
+    };
+    for filter in ["", "missing"] {
+        if !filter.is_empty() {
+            for action in filter_actions(filter) {
+                page.handle(action);
+            }
+        }
+        let text = header(&mut page, &data);
+        assert!(text.contains("65.0%") && text.contains("23.5%"), "{text}");
+    }
+    data.disks.interval = Duration::from_secs(1);
+    data.disks.sampled_instant = Some(Instant::now() - Duration::from_secs(5));
+    let text = header(&mut page, &data);
+    assert!(!text.contains("65.0%") && text.contains("23.5%"));
+    data.networks.state = SampleState::Failed(SourceError::Io);
+    assert_eq!(header(&mut page, &data).matches('—').count(), 4);
+}
+
+#[test]
+fn io_heatmap_keeps_the_unfiltered_denominator() {
+    use super::tree::Sort;
+    use crate::ui::theme::palette;
+    let mut rows = vec![row(1, 1), row(2, 2), row(3, 3)];
+    for (r, (disk, network)) in rows.iter_mut().zip([(90, 10), (10, 90)]) {
+        r.metrics = Some(Box::new(crate::core::ProcessMetrics {
+            disk_bps: Some(disk),
+            network_bps: Some(network),
+            ..Default::default()
+        }));
+    }
+    let data = snapshot(rows);
+    let mut page = ProcessPage::default();
+    let check = |page: &mut ProcessPage| {
+        let term = render_terminal(page, &data, 132, 22, None);
+        let buf = term.backend().buffer();
+        for (key, percent) in [(Sort::Disk, 10.), (Sort::Network, 90.)] {
+            let (rect, _) = page
+                .table_input
+                .columns
+                .iter()
+                .find(|(_, c)| c.key == key)
+                .unwrap();
+            let y =
+                page.table.y + 1 + page.visible.iter().position(|v| v.index == 1).unwrap() as u16;
+            assert_eq!(
+                Some(buf[(rect.x + 1, y)].bg),
+                palette().resource(Some(percent)).bg
+            );
+        }
+    };
+    check(&mut page);
+    for action in filter_actions("pid=2") {
+        page.handle(action);
+    }
+    page.handle(PageAction::Header);
+    check(&mut page);
 }

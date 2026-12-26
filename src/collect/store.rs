@@ -59,6 +59,14 @@ impl<T, H> DomainView<T, H> {
         }
     }
 
+    fn sync_latest(&self, dest: &mut Self) -> bool {
+        if !self.changed(dest) {
+            return false;
+        }
+        *dest = self.latest();
+        true
+    }
+
     fn changed(&self, old: &Self) -> bool {
         self.interval != old.interval
             || self.state != old.state
@@ -221,10 +229,9 @@ impl Store {
                     | sync(&view.gpus, &mut frame.gpus, since)
             }
             Domain::Processes => {
-                let system = view.system.changed(&frame.system);
-                if system {
-                    frame.system = view.system.latest();
-                }
+                let resources = view.system.sync_latest(&mut frame.system)
+                    | view.disks.sync_latest(&mut frame.disks)
+                    | view.networks.sync_latest(&mut frame.networks);
                 let generation = self.subscriptions.inspection.lock().unwrap().generation;
                 let traffic = if view
                     .traffic
@@ -237,7 +244,7 @@ impl Store {
                     frame.traffic.data.take().is_some()
                 };
                 if !view.processes.changed(&frame.processes) {
-                    return system || traffic;
+                    return resources || traffic;
                 }
                 latest!(processes)
             }
@@ -380,6 +387,12 @@ mod tests {
         assert!(same_data(&recording.system.data, &process.system.data));
         assert!(process.system.history.is_empty());
         assert!(!store.update_frame(&mut process, Domain::Processes, window));
+        store.publish_domain(|s| &mut s.disks, Ok(vec![]), 1, &mut Arc::default());
+        assert!(store.update_frame(&mut process, Domain::Processes, window));
+        assert!(process.disks.data.is_some() && process.disks.history.is_empty());
+        store.publish_domain(|s| &mut s.networks, Ok(vec![]), 1, &mut Arc::default());
+        assert!(store.update_frame(&mut process, Domain::Processes, window));
+        assert!(process.networks.data.is_some() && process.networks.history.is_empty());
         assert!(store.update_frame(&mut perf, Domain::Performance, window));
         assert!(Arc::ptr_eq(
             &store.frame_view().system.history[0].1,

@@ -84,25 +84,33 @@ register_pages! {
 }
 
 impl Pages {
-    pub(crate) fn status_age(&self, snapshot: &crate::collect::Snapshot) -> Option<u64> {
+    pub(crate) fn status_age(
+        &self,
+        snapshot: &crate::collect::Snapshot,
+    ) -> Option<(u64, [bool; 3])> {
         fn stale<T, H>(view: &crate::collect::DomainView<T, H>) -> Option<u64> {
             super::widgets::status_bar::age(view).map(|age| age.as_secs())
         }
         if self.settings.is_some() || !self.body_visible {
             return None;
         }
-        match self.active {
+        let mut stale_headers = [false; 3];
+        let age = match self.active {
             Tab::Performance => self.performance.status_age(snapshot),
-            // The system label changes only once when it becomes stale. Only
-            // the process status line displays a running age in seconds.
             Tab::Processes => {
-                stale(&snapshot.processes).or_else(|| stale(&snapshot.system).map(|_| 0))
+                stale_headers = [
+                    stale(&snapshot.system).is_some(),
+                    stale(&snapshot.disks).is_some(),
+                    stale(&snapshot.networks).is_some(),
+                ];
+                stale(&snapshot.processes).or_else(|| stale_headers.contains(&true).then_some(0))
             }
             Tab::Services => stale(&snapshot.services),
             Tab::Startup => stale(&snapshot.startup),
             Tab::Sessions => stale(&snapshot.sessions),
             Tab::Network => stale(&snapshot.endpoints),
-        }
+        };
+        age.map(|seconds| (seconds, stale_headers))
     }
 
     /// Called only when neither the snapshot, input nor the status has changed.

@@ -20,6 +20,7 @@ pub(super) fn volume(
         available: d.available_space(),
         read_bytes: io.map(|v| v.0),
         write_bytes: io.map(|v| v.1),
+        time: None,
     }
 }
 

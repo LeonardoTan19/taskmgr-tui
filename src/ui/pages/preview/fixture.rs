@@ -129,6 +129,7 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
             name: "NVMe SSD".into(),
             total: 512 << 30,
             available: 212 << 30,
+            active_percent: Some(12.4),
             read_bps: Some(wave(i, 42) * 170_000),
             write_bps: Some(wave(i, 68) * 31_000),
             ..Default::default()
@@ -140,6 +141,7 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
         vec![NetworkInfo {
             id: "1".into(),
             name: "Ethernet".into(),
+            utilization: Some(6.2),
             rx_bps: Some(wave(i, 74) * 88_000),
             tx_bps: Some(wave(i, 30) * 12_000),
         }]

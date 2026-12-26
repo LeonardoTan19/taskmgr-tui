@@ -20,7 +20,9 @@ use crate::{
 
 impl Sampling {
     fn active_on(self, page: Domain) -> bool {
-        self.domain() == page || (self == Self::System && page == Domain::Processes)
+        self.domain() == page
+            || (page == Domain::Processes
+                && matches!(self, Self::System | Self::Disks | Self::Networks))
     }
 
     fn domain(self) -> Domain {
@@ -555,7 +557,8 @@ mod tests {
                 recording: false,
             };
             assert_eq!(process_page.interval(System), secs(1));
-            assert_eq!(process_page.interval(Disks), secs(7 * scale));
+            assert_eq!(process_page.interval(Disks), secs(7));
+            assert_eq!(process_page.interval(Networks), secs(2));
         }
     }
 }

@@ -1,5 +1,5 @@
 use crate::{
-    core::{DiskInfo, GpuInfo, NetworkInfo, SourceError, SystemInfo},
+    core::{DiskInfo, DiskTime, GpuInfo, LinkSpeed, NetworkInfo, SourceError, SystemInfo},
     sources::{self, DiskSource, GpuSource, NetworkSource, SystemSource},
 };
 use std::{
@@ -71,13 +71,8 @@ type Pair = [Option<u64>; 2];
 
 /// Match by device ID, never by enumeration order. Replace the entire map on
 /// each sample, so a reattached device starts without a baseline.
-fn rates(
-    previous: &HashMap<String, Pair>,
-    id: &str,
-    current: Pair,
-    elapsed: Option<Duration>,
-) -> Pair {
-    let (Some(old), Some(dt)) = (previous.get(id), elapsed) else {
+fn rates(previous: Option<Pair>, current: Pair, elapsed: Option<Duration>) -> Pair {
+    let (Some(old), Some(dt)) = (previous, elapsed) else {
         return [None; 2];
     };
     std::array::from_fn(|i| {
@@ -87,6 +82,53 @@ fn rates(
             .try_into()
             .ok()
     })
+}
+
+fn activity(
+    old: Option<DiskTime>,
+    current: Option<DiskTime>,
+    elapsed: Option<Duration>,
+) -> Option<f32> {
+    use DiskTime::{BusyMs, Idle};
+    let dt = elapsed?.as_secs_f64();
+    if dt == 0. {
+        return None;
+    }
+    let fraction = match (old?, current?) {
+        (BusyMs(before), BusyMs(now)) => now.checked_sub(before)? as f64 / (dt * 1000.),
+        (
+            Idle {
+                idle: i0,
+                query: q0,
+            },
+            Idle {
+                idle: i1,
+                query: q1,
+            },
+        ) => {
+            let interval = q1.checked_sub(q0)?;
+            if interval == 0 {
+                return None;
+            }
+            // Use the driver's own sampling interval. Concurrent read and write
+            // requests can overlap, so summing their durations would overcount.
+            1. - i1.checked_sub(i0)? as f64 / interval as f64
+        }
+        _ => return None,
+    };
+    percent(Some((100. * fraction) as f32))
+}
+
+fn utilization(rx: Option<u64>, tx: Option<u64>, link: Option<LinkSpeed>) -> Option<f32> {
+    let (received, sent) = (rx? as f64 * 8., tx? as f64 * 8.);
+    let fraction = match link? {
+        LinkSpeed::Shared(bps) if bps > 0 => (received + sent) / bps as f64,
+        LinkSpeed::Directional { rx, tx } if rx > 0 && tx > 0 => {
+            (received / rx as f64).max(sent / tx as f64)
+        }
+        _ => return None,
+    };
+    percent(Some((100. * fraction) as f32))
 }
 
 pub(super) fn disks() -> impl FnMut(Duration) -> Result<Vec<DiskInfo>, SourceError> {
@@ -100,9 +142,16 @@ pub(super) fn disks() -> impl FnMut(Duration) -> Result<Vec<DiskInfo>, SourceErr
                 .into_iter()
                 .map(|disk| {
                     let counters = [disk.read_bytes, disk.write_bytes];
-                    let [read_bps, write_bps] = rates(&previous, &disk.id, counters, elapsed);
-                    next.insert(disk.id.clone(), counters);
+                    let old = previous.get(&disk.id).copied();
+                    let [read_bps, write_bps] =
+                        rates(old.map(|(bytes, _)| bytes), counters, elapsed);
+                    next.insert(disk.id.clone(), (counters, disk.time));
                     DiskInfo {
+                        active_percent: activity(
+                            old.and_then(|(_, time)| time),
+                            disk.time,
+                            elapsed,
+                        ),
                         layout: disk.layout,
                         id: disk.id,
                         name: disk.name,
@@ -130,9 +179,17 @@ pub(super) fn networks() -> impl FnMut(Duration) -> Result<Vec<NetworkInfo>, Sou
                 .into_iter()
                 .map(|net| {
                     let counters = [Some(net.rx_bytes), Some(net.tx_bytes)];
-                    let [rx_bps, tx_bps] = rates(&previous, &net.id, counters, elapsed);
-                    next.insert(net.id.clone(), counters);
+                    let link = net.link;
+                    let old = previous.get(&net.id).copied();
+                    let [rx_bps, tx_bps] = rates(old.map(|(bytes, _)| bytes), counters, elapsed);
+                    next.insert(net.id.clone(), (counters, link));
                     NetworkInfo {
+                        utilization: if old.is_some_and(|(_, previous_link)| previous_link == link)
+                        {
+                            utilization(rx_bps, tx_bps, link)
+                        } else {
+                            None
+                        },
                         id: net.id,
                         name: net.name,
                         rx_bps,
@@ -151,21 +208,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn busy_time_and_link_utilization_handle_gaps_resets_and_duplex() {
+        let dt = Some(Duration::from_millis(500));
+        let busy = |ms| Some(DiskTime::BusyMs(ms));
+        assert_eq!(activity(busy(200), busy(525), dt), Some(65.));
+        assert_eq!(activity(busy(200), busy(800), dt), Some(100.));
+        assert_eq!(activity(busy(200), busy(100), dt), None);
+        assert_eq!(activity(None, busy(200), dt), None);
+        assert_eq!(activity(busy(200), busy(200), dt), Some(0.));
+        let rate = |link| utilization(Some(12_500_000), Some(25_000_000), link);
+        let gigabit = 1_000_000_000;
+        assert_eq!(
+            rate(Some(LinkSpeed::Directional {
+                rx: gigabit,
+                tx: gigabit
+            })),
+            Some(20.)
+        );
+        assert_eq!(
+            rate(Some(LinkSpeed::Directional {
+                rx: gigabit,
+                tx: 250_000_000
+            })),
+            Some(80.)
+        );
+        assert_eq!(rate(Some(LinkSpeed::Shared(gigabit))), Some(30.));
+        assert_eq!(rate(None), None);
+        assert_eq!(
+            utilization(None, Some(0), Some(LinkSpeed::Shared(gigabit))),
+            None
+        );
+    }
+
+    #[test]
+    fn windows_disk_activity_uses_query_clock_and_rejects_resets() {
+        let sample = |idle, query| Some(DiskTime::Idle { idle, query });
+        let dt = Some(Duration::from_millis(950));
+        let old = sample(20_000_000, 100_000_000);
+        assert_eq!(
+            activity(old, sample(23_500_000, 110_000_000), dt),
+            Some(65.)
+        );
+        assert_eq!(activity(old, sample(30_000_000, 110_000_000), dt), Some(0.));
+        assert_eq!(
+            activity(old, sample(20_000_000, 110_000_000), dt),
+            Some(100.)
+        );
+        assert_eq!(activity(old, old, dt), None);
+        assert_eq!(activity(old, sample(0, 110_000_000), dt), None);
+        assert_eq!(activity(old, sample(21_000_000, 90_000_000), dt), None);
+        assert_eq!(activity(old, sample(21_000_000, 110_000_000), None), None);
+    }
+
+    #[test]
     fn rates_use_elapsed_time_and_handle_resets_independently() {
-        let old = HashMap::from([("eth0".to_string(), [Some(100), Some(200)])]);
+        let old = Some([Some(100), Some(200)]);
         let counters = [Some(400), Some(0)];
         let dt = Some(Duration::from_millis(1500));
-        assert_eq!(rates(&old, "eth0", counters, dt), [Some(200), None]);
-        assert_eq!(rates(&old, "eth0", [None, Some(200)], dt), [None, Some(0)]);
-        assert_eq!(rates(&old, "eth0", counters, None), [None; 2]);
-        assert_eq!(rates(&old, "eth1", counters, dt), [None; 2]);
+        assert_eq!(rates(old, counters, dt), [Some(200), None]);
+        assert_eq!(rates(old, [None, Some(200)], dt), [None, Some(0)]);
+        assert_eq!(rates(old, counters, None), [None; 2]);
+        assert_eq!(rates(None, counters, dt), [None; 2]);
     }
 
     #[test]
     fn reject_counter_overflow_and_invalid_time_or_percent() {
-        let old = HashMap::from([("a".to_owned(), [Some(0); 2])]);
+        let old = Some([Some(0); 2]);
         for d in [Duration::ZERO, Duration::from_millis(250)] {
-            assert_eq!(rates(&old, "a", [Some(u64::MAX); 2], Some(d)), [None; 2]);
+            assert_eq!(rates(old, [Some(u64::MAX); 2], Some(d)), [None; 2]);
         }
         let interval = Duration::from_secs(2);
         assert!(continuous(Duration::from_millis(250), interval));

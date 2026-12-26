@@ -148,6 +148,7 @@ fn drive(index: u32) -> Option<Drive> {
                 kind,
                 ..Default::default()
             },
+            time: parse::disk_time(&io),
             read_bytes: bytes(&io, offset_of!(DISK_PERFORMANCE, BytesRead)),
             write_bytes: bytes(&io, offset_of!(DISK_PERFORMANCE, BytesWritten)),
             ..Default::default()

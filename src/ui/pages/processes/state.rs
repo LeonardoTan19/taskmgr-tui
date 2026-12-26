@@ -35,8 +35,15 @@ enum Selection {
     Group(Identity),
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) struct RateTotals {
+    pub disk: u128,
+    pub network: u128,
+}
+
 #[derive(Default)]
 pub struct ProcessPage {
+    pub(super) rates: RateTotals,
     pub(super) view: View,
     pub(super) table_input: crate::ui::widgets::data_table::DataTable<super::tree::Sort>,
     pub(super) visible: Vec<Visible>,
@@ -123,7 +130,13 @@ impl ProcessPage {
         let initial = self.rows.replace(weak).is_none() && self.selection.is_none();
         self.tree.take();
         let mut retained = std::collections::HashSet::new();
+        // Count each original row once, independent of group expansion and filters.
+        self.rates = RateTotals::default();
         for row in rows.iter() {
+            if let Some(metrics) = &row.metrics {
+                self.rates.disk += u128::from(metrics.disk_bps.unwrap_or_default());
+                self.rates.network += u128::from(metrics.network_bps.unwrap_or_default());
+            }
             if self.view.collapsed.contains(&identity(row)) {
                 retained.insert(identity(row));
             }

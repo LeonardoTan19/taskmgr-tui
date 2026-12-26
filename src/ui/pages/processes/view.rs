@@ -73,7 +73,7 @@ impl ProcessPage {
             .data
             .as_deref()
             .map_or(&[][..], Vec::as_slice);
-        // Keep both totals together and leave at least four rows for processes.
+        // Leave at least four rows for processes below the resource totals.
         let [_, candidate] = Layout::vertical([Length(1), Fill(1)]).areas(outer);
         let summary = outer.height >= 6
             && ScrollArea::table(candidate, self.visible.len()).width >= MEMORY.min_width;
@@ -133,7 +133,7 @@ impl ProcessPage {
                 v.marker,
                 clean_name(&row.name)
             );
-            process_row(row, v.group.as_deref(), name, columns, capacity)
+            process_row(row, v.group.as_deref(), name, columns, capacity, self.rates)
         });
         self.table_input
             .draw(frame, table, headings, body, selected);
@@ -271,6 +271,22 @@ impl ProcessPage {
     }
 }
 
+fn peak<T, H>(
+    domain: &crate::collect::DomainView<Vec<T>, H>,
+    value: impl Fn(&T) -> Option<f32>,
+) -> Option<f32> {
+    if domain.state != SampleState::Ready || status_bar::age(domain).is_some() {
+        return None;
+    }
+    domain
+        .data
+        .as_ref()?
+        .iter()
+        .filter_map(value)
+        .filter(|v| v.is_finite())
+        .reduce(f32::max)
+}
+
 fn system_summary(snapshot: &Snapshot, key: Sort) -> Option<Line<'static>> {
     let system = &snapshot.system;
     let info = system.data.as_deref();
@@ -287,6 +303,11 @@ fn system_summary(snapshot: &Snapshot, key: Sort) -> Option<Line<'static>> {
         }
         Sort::Cpu => info.and_then(|s| s.cpu_percent),
         Sort::Memory => info.and_then(|s| s.memory_percent()),
+        Sort::Disk => peak(&snapshot.disks, |d| {
+            d.active_percent
+                .filter(|_| d.layout.kind == crate::core::DiskKind::Device)
+        }),
+        Sort::Network => peak(&snapshot.networks, |n| n.utilization),
         _ => return None,
     };
     Some(Line::from(crate::ui::text::pct(value)).bold())
@@ -302,6 +323,7 @@ fn process_row(
     mut name: String,
     columns: &[super::tree::Column],
     capacity: u64,
+    rates: super::state::RateTotals,
 ) -> Row<'static> {
     if let Some(g) = group {
         name.push_str(&format!(" ({})", g.count));
@@ -322,7 +344,17 @@ fn process_row(
         if text != "—" && group.is_some_and(|g| g.partial.contains(&column.field)) {
             text.insert(0, '~');
         }
+        let share =
+            |value: Option<u64>, total: u128| value.map(|v| 100. * v as f32 / total.max(1) as f32);
         let style = match column.field {
+            Sort::Disk => palette().resource(share(
+                row.metrics.as_ref().and_then(|m| m.disk_bps),
+                rates.disk,
+            )),
+            Sort::Network => palette().resource(share(
+                row.metrics.as_ref().and_then(|m| m.network_bps),
+                rates.network,
+            )),
             Sort::Cpu => palette().resource(row.cpu_percent),
             Sort::Memory if capacity > 0 => {
                 palette().resource(Some(100.0 * row.memory_bytes as f32 / capacity as f32))

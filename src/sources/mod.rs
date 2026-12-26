@@ -17,6 +17,10 @@ mod tests;
 mod windows_storage;
 
 #[cfg(all(test, target_os = "linux"))]
+#[path = "windows/link.rs"]
+mod windows_link;
+
+#[cfg(all(test, target_os = "linux"))]
 #[path = "windows/startup/tasks.rs"]
 mod windows_tasks;
 
