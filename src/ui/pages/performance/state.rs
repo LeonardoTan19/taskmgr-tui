@@ -23,6 +23,15 @@ pub(super) enum Item {
     Device(String),
 }
 
+impl Item {
+    pub(super) fn device_id(&self) -> Option<&str> {
+        match self {
+            Self::Device(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Row {
     pub category: Category,
     pub item: Option<Item>,
@@ -55,7 +64,10 @@ impl MenuSource {
 #[derive(Default)]
 pub struct PerformancePage {
     menu_source: Option<MenuSource>,
-    pub(super) last_metric: Option<super::Metric>,
+    pub(super) metrics: HashMap<usize, super::Metric>,
+    pub(super) cards: Vec<(ratatui::layout::Rect, usize)>,
+    pub(super) menu_height: usize,
+    pub(super) card_height: usize,
     pub(in crate::ui) reuse_metric: bool,
     pub(super) origin: Option<std::time::Instant>,
     pub(in crate::ui) next_column: Option<std::time::Instant>,

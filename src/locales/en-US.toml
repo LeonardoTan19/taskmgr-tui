@@ -22,7 +22,7 @@ language_changed = "Switched to %{language}"
 name = "Task Manager"
 readonly_badge = " RO "
 refresh_requested = "Refresh requested"
-search = "Search name, PID or user"
+search = "Search or filter"
 terminal_too_small = "Enlarge terminal"
 
 [cli]
@@ -130,9 +130,12 @@ category = "Group"
 level = "Level"
 
 [performance.cpu]
+busiest = "Busiest core"
 core = "Core %{i}"
+logical = "Logical CPUs"
 logical_core = "Logical core %{i}"
 total = "CPU · Overall"
+usage = "Utilization"
 
 [performance.disk]
 backing = "Backing devices"
@@ -178,7 +181,6 @@ no_match = "No matching processes"
 reselect_hint = " %{keys} Select a process"
 selection_required = "Select a process first"
 started = " PPID %{parent}  Started %{start}"
-system = "System"
 system_stale = "System stale"
 system_unavailable = "System N/A"
 tree = "Tree  "

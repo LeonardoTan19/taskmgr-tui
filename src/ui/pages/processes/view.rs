@@ -21,7 +21,7 @@ use ratatui::{
 
 use super::{
     ProcessPage,
-    tree::{COLUMNS, Sort},
+    tree::{MEMORY, Sort, columns},
 };
 use crate::config::ProcessMode;
 use crate::{
@@ -53,17 +53,12 @@ impl ProcessPage {
         let current = self.selected(ctx.snapshot);
         let filtered = !self.view.filter.is_empty();
         let desktop = layout::navigation(area).is_some();
-        let show_status = if self.view.filter.draft.is_some() {
-            !desktop
-        } else {
-            warning.is_some()
-                || ctx.message.is_some()
-                || filtered
-                || self.table_input.focused.is_some()
-                || self.on_group()
-                || (current.is_none() && !self.visible.is_empty())
-        };
-        let [title, body, status, keys] = layout::page_regions(area, show_status);
+        let show_status = warning.is_some()
+            || ctx.message.is_some()
+            || self.table_input.focused.is_some()
+            || self.on_group()
+            || (current.is_none() && !self.visible.is_empty());
+        let [title, body, status, keys] = self.view.filter.regions(area, show_status);
         let [outer, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
@@ -72,22 +67,14 @@ impl ProcessPage {
             .as_deref()
             .map_or(&[][..], Vec::as_slice);
         // Keep both totals together and leave at least four rows for processes.
-        let candidate = Rect::new(
-            outer.x,
-            outer.y + 1,
-            outer.width,
-            outer.height.saturating_sub(1),
-        );
-        let width = ScrollArea::table(candidate, self.visible.len()).width;
+        let [_, candidate] = Layout::vertical([Length(1), Fill(1)]).areas(outer);
         let summary = outer.height >= 6
-            && COLUMNS
-                .iter()
-                .any(|c| c.field == Sort::Memory && c.min_width <= width);
+            && ScrollArea::table(candidate, self.visible.len()).width >= MEMORY.min_width;
         let (table, range, selected) =
             self.viewport(frame, if summary { candidate } else { outer });
         let start = range.start;
         self.table = table;
-        let columns = super::tree::columns(table.width, desktop);
+        let columns = columns(table.width, desktop);
         use crate::ui::widgets::data_table::{Heading, Order};
         self.table_input.order = Some(Order {
             key: self.view.sort,
@@ -197,22 +184,9 @@ impl ProcessPage {
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
-        let search = desktop.then(|| tabs::search_box(area, ctx));
-        if let Some(rect) = search {
-            let draft = self.view.filter.draft.as_deref();
-            tabs::search(
-                frame,
-                rect,
-                draft.unwrap_or(self.view.filter.text()),
-                draft.is_some(),
-            );
-        }
+        let search = self.view.filter.draw_search(frame, ctx);
         if let Some(input) = &self.view.filter.draft {
-            if desktop {
-                self.shortcuts.editor_buttons(frame, keys);
-            } else {
-                self.shortcuts.editor(frame, status, keys, input);
-            }
+            self.shortcuts.editor(frame, status, keys, input);
             return;
         }
         status_bar::draw(frame, status, ctx.message, warning, || {
@@ -249,13 +223,7 @@ impl ProcessPage {
         if self.table_input.focused.is_some() {
             crate::ui::widgets::data_table::header_actions(&mut self.shortcuts, frame, keys, ctx);
         } else {
-            let mut hints = vec![];
-            if self.returning {
-                hints.push((B::Clear, tr("actions.back")));
-            } else if filtered {
-                hints.push((B::Clear, tr("actions.clear")));
-            }
-            hints.push((B::Filter, tr("actions.filter")));
+            let mut hints = self.view.filter.hints(self.returning);
             if current.is_some() {
                 hints.push((B::Inspect, tr("inspector.title")));
             }
@@ -316,13 +284,11 @@ fn system_summary(snapshot: &Snapshot, key: Sort) -> Option<Line<'static>> {
             } else if failed || status_bar::age(system).is_some() {
                 Line::from(tr("processes.system_stale")).yellow()
             } else {
-                Line::from(tr("processes.system")).fg(MUTED)
+                return None;
             });
         }
         Sort::Cpu => info.and_then(|s| s.cpu_percent),
-        Sort::Memory => info
-            .filter(|s| s.memory_total > 0 && s.memory_used <= s.memory_total)
-            .map(|s| (100.0 * s.memory_used as f64 / s.memory_total as f64) as f32),
+        Sort::Memory => info.and_then(|s| s.memory_percent()),
         _ => return None,
     };
     Some(Line::from(crate::ui::text::pct(value)).bold())

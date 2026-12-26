@@ -11,6 +11,13 @@ pub struct SystemInfo {
     pub swap_total: u64,
 }
 
+impl SystemInfo {
+    pub fn memory_percent(&self) -> Option<f32> {
+        (self.memory_total > 0 && self.memory_used <= self.memory_total)
+            .then(|| (100.0 * self.memory_used as f64 / self.memory_total as f64) as f32)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiskKind {

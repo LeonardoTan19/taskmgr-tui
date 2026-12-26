@@ -1,7 +1,10 @@
 use crate::{
+    config::keys::Binding as B,
+    i18n::tr,
     query::{Query, field::Searchable},
-    ui::FilterAction,
+    ui::{FilterAction, PageCtx, layout},
 };
+use ratatui::{Frame, layout::Rect};
 
 pub struct FilterState<R> {
     text: String,
@@ -20,6 +23,34 @@ impl<R> Default for FilterState<R> {
 }
 
 impl<R: Searchable> FilterState<R> {
+    pub fn regions(&self, area: Rect, status: bool) -> [Rect; 4] {
+        let show_status = if self.draft.is_some() {
+            layout::navigation(area).is_none()
+        } else {
+            status || !self.is_empty()
+        };
+        layout::page_regions(area, show_status)
+    }
+
+    pub fn draw_search(&self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) -> Option<Rect> {
+        layout::navigation(frame.area())?;
+        let area = super::tabs::search_box(frame.area(), ctx);
+        let value = self.draft.as_deref().unwrap_or(self.text());
+        super::tabs::search(frame, area, value, self.draft.is_some());
+        Some(area)
+    }
+
+    pub fn hints(&self, returning: bool) -> Vec<(B, &'static str)> {
+        let mut hints = Vec::new();
+        if returning {
+            hints.push((B::Clear, tr("actions.back")));
+        } else if !self.is_empty() {
+            hints.push((B::Clear, tr("actions.clear")));
+        }
+        hints.push((B::Filter, tr("actions.filter")));
+        hints
+    }
+
     pub fn set(&mut self, text: String) {
         self.draft = Some(text);
         self.update(FilterAction::Apply);

@@ -4,6 +4,7 @@ mod disk;
 mod gpu;
 mod memory;
 mod network;
+mod overview;
 mod state;
 mod view;
 use crate::{
@@ -60,6 +61,16 @@ impl PerformancePage {
             .category
             .age(s)
             .map(|age| age.as_secs())
+            .or_else(|| {
+                // The cards only display a warning marker. Redraw on each
+                // transition to stale even when the selected domain is idle.
+                let stale = self
+                    .cards
+                    .iter()
+                    .filter(|&&(_, i)| self.rows[i].category.age(s).is_some())
+                    .count();
+                (stale != 0).then_some(stale as u64)
+            })
     }
 }
 
@@ -106,6 +117,7 @@ fn empty<T, H>(name: &str, d: &DomainView<Vec<T>, H>) -> Metric {
             msg!("performance.empty", name = name)
         },
         status: health(d),
+        readings: ["—".into(), String::new()],
         series: vec![],
         unit: Unit::Rate,
     }
@@ -117,19 +129,12 @@ impl crate::ui::Page for PerformancePage {
     fn input(&self) -> crate::ui::PageInput<'_> {
         crate::ui::PageInput {
             scroll: Some(&self.scroll),
+            regions: Some(&self.cards),
             ..crate::ui::PageInput::new(&self.shortcuts, crate::config::keys::Focus::Performance)
         }
     }
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        let Some(hit) = self.scroll.hit(event, self.selected) else {
-            return false;
-        };
-        self.offset = hit.offset;
-        self.selected = hit.index;
-        if hit.clicked && self.rows[hit.index].count > 0 {
-            self.handle(PageAction::Performance(PerformanceAction::Toggle));
-        }
-        true
+        self.menu_mouse(event)
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<crate::ui::PageIntent> {
         self.handle(action);

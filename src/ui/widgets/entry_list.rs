@@ -231,11 +231,9 @@ impl<T: ListRow> EntryList<T> {
         let show_status = self.table.focused.is_some()
             || warning.is_some()
             || ctx.message.is_some()
-            || self.filter.draft.is_some()
-            || !self.filter.is_empty()
             || self.visible.is_empty()
             || (tab != Tab::Startup && area.width < 54);
-        let [title, mut body, status, footer] = layout::page_regions(area, show_status);
+        let [title, mut body, status, footer] = self.filter.regions(area, show_status);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
         let (position, count) = self.position();
@@ -262,6 +260,7 @@ impl<T: ListRow> EntryList<T> {
             lines,
             selected,
         );
+        let search = self.filter.draw_search(frame, ctx);
         if let Some(input) = &self.filter.draft {
             self.shortcuts.editor(frame, status, footer, input);
             return None;
@@ -280,19 +279,16 @@ impl<T: ListRow> EntryList<T> {
         if ctx.confirm.is_none() {
             if self.table.focused.is_some() {
                 super::data_table::header_actions(&mut self.shortcuts, frame, footer, ctx);
-                return Some(footer);
+            } else {
+                let mut hints = self.filter.hints(self.returning);
+                hints.extend_from_slice(actions);
+                hints.push((B::Header, tr("table.sort.header")));
+                hints.push((B::PageUp, tr("actions.page")));
+                self.shortcuts.draw(frame, footer, &hints, ctx);
             }
-            let mut hints = vec![(B::Filter, tr("actions.filter"))];
-
-            if self.returning {
-                hints.push((B::Clear, tr("actions.back")));
-            } else if !self.filter.is_empty() {
-                hints.push((B::Clear, tr("actions.clear")));
+            if let Some(rect) = search {
+                self.shortcuts.add(rect, B::Filter);
             }
-            hints.extend_from_slice(actions);
-            hints.push((B::Header, tr("table.sort.header")));
-            hints.push((B::PageUp, tr("actions.page")));
-            self.shortcuts.draw(frame, footer, &hints, ctx);
         }
         Some(footer)
     }

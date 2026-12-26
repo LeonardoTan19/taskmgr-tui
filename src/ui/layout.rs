@@ -5,7 +5,11 @@ use ratatui::layout::{
 
 /// Tab bar, page body, status and key hints.
 pub(super) fn regions(area: Rect, status: bool) -> [Rect; 4] {
-    Layout::vertical([Length(1), Fill(1), Length(u16::from(status)), Length(1)]).areas(area)
+    split(area, 1, status)
+}
+
+fn split(area: Rect, title: u16, status: bool) -> [Rect; 4] {
+    Layout::vertical([Length(title), Fill(1), Length(u16::from(status)), Length(1)]).areas(area)
 }
 
 /// The navigation and the content share one breakpoint for drawing and hit testing.
@@ -22,14 +26,7 @@ pub(super) fn page_regions(screen: Rect, status: bool) -> [Rect; 4] {
         return regions(screen, status);
     };
     let content = Rect::new(nav.right(), nav.y, screen.width - nav.width, nav.height);
-    let [title, body, status, footer] = Layout::vertical([
-        Length(if screen.height >= 22 { 2 } else { 1 }),
-        Fill(1),
-        Length(u16::from(status)),
-        Length(1),
-    ])
-    .areas(content);
-    [title, body, status, footer]
+    split(content, if screen.height >= 22 { 2 } else { 1 }, status)
 }
 
 /// Rendering and pointer routing must agree when only the resize notice fits.

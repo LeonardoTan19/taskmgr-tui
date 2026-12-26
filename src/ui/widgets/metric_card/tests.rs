@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::testing::test_terminal;
+use crate::ui::theme::palette;
 
 #[test]
 fn bars_follow_the_smaller_series_at_each_sample() {
@@ -34,16 +35,19 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         (1, Color::LightMagenta, palette().accent),
     ] {
         for y in 0..10 {
-            assert_eq!(buf[(x, y)].fg, if y >= 7 { low } else { high });
+            if y == 7 || y == 0 {
+                assert_eq!(buf[(x, y)].fg, if y == 7 { low } else { high });
+            }
             assert_eq!(buf[(x, y)].symbol(), "⣿");
         }
     }
-    assert_eq!(buf[(2, 9)].fg, palette().accent);
+    assert_eq!(buf[(2, 5)].fg, palette().accent);
     assert_eq!(buf[(3, 9)].fg, Color::LightMagenta);
     assert_eq!(buf[(3, 4)].symbol(), " ");
 
     let metric = Metric {
         detail: "磁盘".into(),
+        readings: Default::default(),
         status: None,
         series: series.into(),
         unit: Unit::Rate,

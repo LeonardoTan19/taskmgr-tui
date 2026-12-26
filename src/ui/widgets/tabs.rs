@@ -1,7 +1,6 @@
 use crate::i18n::tr;
-use crate::ui::Tab;
 use crate::ui::{
-    layout,
+    PageCtx, Tab, layout,
     theme::{self, palette},
 };
 use ratatui::{
@@ -74,7 +73,7 @@ pub fn settings_button(rail: Rect) -> Rect {
     Rect::new(rail.x + 1, rail.bottom() - 2, rail.width - 2, 1)
 }
 
-pub fn search_box(screen: Rect, ctx: &crate::ui::PageCtx<'_>) -> Rect {
+pub fn search_box(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
     let (available, _) = split_recording(screen.width, ctx);
     let right = available.saturating_sub(
         2 + read_badge(screen.width.into(), ctx.readonly)
@@ -133,18 +132,18 @@ pub fn tab_at(
         })
 }
 
-pub fn area(screen: Rect, ctx: &crate::ui::PageCtx<'_>) -> Rect {
+pub fn area(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
     if let Some(rail) = layout::navigation(screen) {
         return rail;
     }
-    if !crate::ui::layout::fits(screen, Tab::Processes) {
+    if !layout::fits(screen, Tab::Processes) {
         return Rect::default();
     }
     let (width, _) = split_recording(screen.width, ctx);
     Rect::new(screen.x, screen.y, width, 1)
 }
 
-fn split_recording<'a>(width: u16, ctx: &crate::ui::PageCtx<'a>) -> (u16, &'a str) {
+fn split_recording<'a>(width: u16, ctx: &PageCtx<'a>) -> (u16, &'a str) {
     let badge = match ctx.recording {
         Some(_) if width < 26 => "● REC",
         Some(text) => text,
@@ -153,13 +152,7 @@ fn split_recording<'a>(width: u16, ctx: &crate::ui::PageCtx<'a>) -> (u16, &'a st
     (width.saturating_sub(Span::raw(badge).width() as u16), badge)
 }
 
-pub fn draw(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    active: Tab,
-    ctx: &crate::ui::PageCtx<'_>,
-    info: String,
-) {
+pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, info: String) {
     if let Some(rail) = layout::navigation(frame.area()) {
         draw_rail(frame, rail, active, ctx, area, info);
         return;
@@ -198,7 +191,7 @@ fn draw_rail(
     frame: &mut Frame<'_>,
     rail: Rect,
     active: Tab,
-    ctx: &crate::ui::PageCtx<'_>,
+    ctx: &PageCtx<'_>,
     title: Rect,
     info: String,
 ) {
@@ -236,39 +229,31 @@ fn draw_rail(
             Tab::Sessions => "♙",
             Tab::Network => "⇄",
         };
-        let mut line = Line::from(if active == tab {
-            "▎".fg(p.accent).bold()
+        let text = if rect.width >= 18 {
+            format!(" {icon}  {label}")
         } else {
-            " ".into()
-        });
-        if rect.width >= 18 {
-            line.push_span(format!(" {icon} "));
-        }
-        line.push_span(format!(" {label}"));
-        if active == tab {
-            frame
-                .buffer_mut()
-                .set_style(rect, Style::new().bg(p.selection));
-            line = line.bold();
-        }
-        frame.render_widget(Paragraph::new(line), rect);
+            format!(" {label}")
+        };
+        let mut line = if active == tab {
+            Line::from("▎".fg(p.accent)).bg(p.selection).bold()
+        } else {
+            Line::from(" ")
+        };
+        line.push_span(text);
+        frame.render_widget(line, rect);
     }
     let prefix = if rail.width >= 20 { "  ⚙  " } else { "  " };
     frame.render_widget(
         Line::from(format!("{prefix}{}", tr("settings.title"))),
         settings_button(rail),
     );
-    let mut heading = Line::from(vec!["  ".into(), active.labels().0.bold()]);
-    heading.push_span(Span::raw(info).fg(theme::MUTED));
+    let heading = Line::from(vec![
+        "  ".into(),
+        active.labels().0.bold(),
+        info.fg(theme::MUTED),
+    ]);
     frame.render_widget(heading, title);
-    if title.height > 1 {
-        frame.render_widget(
-            Line::from("─".repeat(title.width.into())).fg(theme::RULE),
-            Rect {
-                y: title.y + 1,
-                height: 1,
-                ..title
-            },
-        );
+    if let Some(rule) = title.rows().nth(1) {
+        frame.render_widget("─".repeat(rule.width.into()).fg(theme::RULE), rule);
     }
 }

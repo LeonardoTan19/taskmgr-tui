@@ -1,7 +1,7 @@
 use crate::{
     common::bytes,
     i18n::tr,
-    ui::{theme::palette, widgets::status_bar},
+    ui::{theme, widgets::status_bar},
 };
 use ratatui::{
     Frame,
@@ -11,12 +11,13 @@ use ratatui::{
     },
     style::{Color, Stylize},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::Paragraph,
 };
 use std::time::{Duration, Instant};
 
 pub struct Metric {
     pub detail: String,
+    pub readings: [String; 2],
     pub status: Option<status_bar::Status>,
     pub series: Vec<Series>,
     pub unit: Unit,
@@ -44,78 +45,115 @@ pub fn rate(v: Option<u64>) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
+impl Metric {
+    pub fn expire(&mut self, window: Window) {
+        // Points are newest first. Expired peaks must leave the y-axis scale.
+        for curve in &mut self.series {
+            let keep = curve
+                .values
+                .partition_point(|(t, _)| window.now.duration_since(*t) <= window.span);
+            curve.values.truncate(keep);
+        }
+    }
+
+    fn max(&self) -> f64 {
+        match self.unit {
+            Unit::Percent => 100.,
+            Unit::Bytes(capacity) if capacity > 0. => capacity,
+            _ => {
+                self.series
+                    .iter()
+                    .flat_map(|s| &s.values)
+                    .map(|(_, v)| *v)
+                    .fold(1., f64::max)
+                    * 1.1
+            }
+        }
+    }
+}
+
+pub fn draw_trend(
+    frame: &mut Frame<'_>,
+    plot: Rect,
+    metric: &Metric,
+    window: Window,
+) -> Option<Instant> {
+    draw_bars(frame, plot, &metric.series, window, metric.max())
+}
+
 pub fn draw_metric(
     frame: &mut Frame<'_>,
     area: Rect,
     metric: &Metric,
     window: Window,
 ) -> Option<Instant> {
+    let inset = u16::from(area.width >= 44);
+    let area = Rect::new(area.x + inset, area.y, area.width - 2 * inset, area.height);
     let [summary, chart] = Layout::vertical([
         Length((metric.detail.lines().count() as u16).min(area.height)),
         Fill(1),
     ])
     .areas(area);
-    frame.render_widget(
-        Paragraph::new(metric.detail.as_str()).fg(palette().accent),
-        summary,
-    );
+    frame.render_widget(Paragraph::new(metric.detail.as_str()).bold(), summary);
     if metric.series.is_empty() || chart.height < 4 || chart.width < 18 {
         return None;
     }
     // Keep the key outside the plot, including when the graph is short.
     let mut legend = Line::default();
     for series in &metric.series {
-        legend.push_span(Span::styled(format!("●{} ", series.name), series.color));
+        legend.push_span(Span::raw(format!("● {}  ", series.name)).fg(series.color));
     }
-    if legend.width() + 10 <= chart.width as usize {
-        legend.spans.insert(0, Span::raw(tr("performance.history")));
-    }
-    let block = Block::new()
-        .borders(ratatui::widgets::Borders::TOP)
-        .title(legend);
-    let inner = block.inner(chart);
-    frame.render_widget(block, chart);
-    let max = match metric.unit {
-        Unit::Percent => 100.,
-        Unit::Bytes(capacity) if capacity > 0. => capacity,
-        _ => {
-            metric
-                .series
-                .iter()
-                .flat_map(|s| &s.values)
-                .map(|(_, v)| *v)
-                .fold(1., f64::max)
-                * 1.1
-        }
-    };
+    let max = metric.max();
     let top = match metric.unit {
         Unit::Percent => "100%".into(),
         Unit::Bytes(_) => bytes(max as u64),
         Unit::Rate => rate(Some(max as u64)),
     };
-    let [body, time] = Layout::vertical([Fill(1), Length(1)]).areas(inner);
-    let label_width = if top.len() + 9 <= body.width as usize {
-        top.len() as u16 + 1
+    let [mut key, plot, time] = Layout::vertical([Length(1), Fill(1), Length(1)]).areas(chart);
+    let duration = format!("-{}s", window.span.as_secs_f64());
+    // Move the scale between the time labels when the legend needs the whole key.
+    let scale = if legend.width() + top.len() < key.width as usize {
+        let width = top.len() as u16 + 1;
+        key.width -= width;
+        Rect::new(key.right(), key.y, width, 1)
     } else {
-        0
+        let width = time.width.saturating_sub(duration.len() as u16 + 6);
+        Rect::new(time.right() - 5 - width, time.y, width, 1)
     };
-    let [labels, plot] = Layout::horizontal([Length(label_width), Fill(1)]).areas(body);
-    if label_width > 0 {
-        frame.render_widget(Line::from(top).dark_gray(), labels);
-        if labels.height > 1 {
-            frame.render_widget(
-                Line::from("0").dark_gray(),
-                Rect::new(labels.x, labels.bottom() - 1, labels.width, 1),
-            );
-        }
+    let history = Span::raw(tr("performance.history").trim_start()).fg(theme::MUTED);
+    if legend.width() + history.width() <= key.width as usize {
+        legend.spans.insert(0, history);
+    }
+    frame.render_widget(legend, key);
+    if scale.width as usize >= top.len() {
+        frame.render_widget(Line::from(top).fg(theme::MUTED).right_aligned(), scale);
+    }
+    if !crossterm::style::Colored::ansi_color_disabled_memoized() {
+        draw_grid(frame, plot);
     }
     let [left, right] = Layout::horizontal([Fill(1), Length(4)]).areas(time);
-    frame.render_widget(
-        Line::from(format!("-{}s", window.span.as_secs_f64())).dark_gray(),
-        left,
-    );
-    frame.render_widget(Line::from(tr("performance.now")).dark_gray(), right);
+    frame.render_widget(Line::from(duration).fg(theme::MUTED), left);
+    frame.render_widget(Line::from(tr("performance.now")).fg(theme::MUTED), right);
     draw_bars(frame, plot, &metric.series, window, max)
+}
+
+fn draw_grid(frame: &mut Frame<'_>, plot: Rect) {
+    let buf = frame.buffer_mut();
+    let dx = (plot.width / 8).max(6);
+    let dy = (plot.height / 5).max(3);
+    for y in 0..plot.height {
+        for x in 0..plot.width {
+            let symbol = match (x % dx == 0, y % dy == 0) {
+                (true, true) => '┼',
+                (true, false) => '│',
+                (false, true) => '─',
+                (false, false) => continue,
+            };
+            buf[(plot.x + x, plot.y + y)]
+                .set_char(symbol)
+                .set_fg(theme::RULE);
+        }
+    }
 }
 
 // A terminal cell has a single foreground color. Bin samples by display column,
@@ -157,8 +195,14 @@ fn draw_bars(
             *high = high.max(value);
         }
     }
+    if !populated {
+        return None;
+    }
     let buf = frame.buffer_mut();
     let mut bars = Vec::with_capacity(series.len());
+    let dots = f64::from(plot.height) * 4.;
+    let dots_for = |value: f64| (value / max * dots).round().clamp(1., dots) as u32;
+    let shaded = plot.height > 3 && !crossterm::style::Colored::ansi_color_disabled_memoized();
     for (x, column) in columns.chunks_exact(series.len()).enumerate() {
         bars.clear();
         bars.extend(
@@ -168,15 +212,10 @@ fn draw_bars(
                 .filter_map(|(i, v)| v.map(|(low, high)| (high, low, i))),
         );
         bars.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // Keep the full height even if two boundaries fall in the same cell.
-        let dots_for = |value: f64| {
-            (value / max * plot.height as f64 * 4.)
-                .round()
-                .clamp(1., plot.height as f64 * 4.) as u32
-        };
         let Some(&(peak, _, _)) = bars.last() else {
             continue;
         };
+        // Keep the full height even if two boundaries fall in the same cell.
         let peak_dots = dots_for(peak);
         let mut filled = 0;
         for &(high, low, i) in &bars {
@@ -188,18 +227,27 @@ fn draw_bars(
             };
             for y in filled..height {
                 let symbol = bar_cell(low_dots.saturating_sub(y * 4), peak_dots - y * 4);
-                buf[(plot.x + x as u16, plot.bottom() - 1 - y as u16)]
-                    .set_char(symbol)
-                    .set_fg(series[i].color);
+                let cell = &mut buf[(plot.x + x as u16, plot.bottom() - 1 - y as u16)];
+                let color = series[i].color;
+                cell.set_char(symbol).set_fg(color);
+                // Keep the upper edge bright against a subdued fill. Unfilled
+                // halves of a cell still expose the column's minimum.
+                if shaded
+                    && y + 1 < height
+                    && let Color::Rgb(r, g, b) = color
+                {
+                    let tint = |v: u8| 30 + v / 4;
+                    let fill = Color::Rgb(tint(r), tint(g), tint(b));
+                    cell.set_fg(fill);
+                    if symbol == '⣿' {
+                        cell.set_bg(fill);
+                    }
+                }
             }
             filled = height;
         }
     }
-    if populated {
-        boundary.checked_add(step)
-    } else {
-        None
-    }
+    boundary.checked_add(step)
 }
 
 // Braille dots run from bottom to top as 7,3,2,1 on the left and

@@ -100,8 +100,7 @@ fn memory_swap_and_disk_summary_layout() {
         assert!(
             screen
                 .lines()
-                .skip_while(|line| !line.contains("●"))
-                .nth(1)
+                .find(|line| line.contains("●"))
                 .is_some_and(|line| line.contains(top)),
             "{screen}"
         );
@@ -278,7 +277,7 @@ fn disk_selection_tree_and_summary() {
         let screen = render(&mut page, &s, 110, 25);
         assert!(screen.contains("▸ sda"));
         assert!(!screen.contains("sda1"));
-        assert!(page.mouse(mouse(Down(Left), 25, 7)));
+        assert!(page.mouse(mouse(Down(Left), 25, 13)));
         let screen = render(&mut page, &s, 110, 25);
         assert!(screen.contains("sda2") && screen.contains("/alias"));
         assert_eq!(page.selected, 3);
@@ -425,12 +424,12 @@ fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
         .push_back((now, Arc::new(sample.project(&mut Arc::default()))));
     render(&mut page, &s, 100, 24);
     assert!(page.next_column.is_some());
-    let values = &mut page.last_metric.as_mut().unwrap().series[0].values;
+    let values = &mut page.metrics.get_mut(&page.selected).unwrap().series[0].values;
     values.push((now - Duration::from_secs(61), 99.));
     let ptr = values.as_ptr();
     page.reuse_metric = true;
     render(&mut page, &s, 100, 24);
-    let values = &page.last_metric.as_ref().unwrap().series[0].values;
+    let values = &page.metrics[&page.selected].series[0].values;
     assert_eq!(values.as_ptr(), ptr);
     assert_eq!(values, &[(now, 12.)]);
     assert!(page.next_column.is_some());
@@ -441,4 +440,145 @@ fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
     s.system.history.clear();
     render(&mut page, &s, 100, 24);
     assert!(page.next_column.is_none());
+}
+
+#[test]
+fn overview_keeps_real_rates_gaps_and_stale_warnings() {
+    use crate::core::{GpuInfo, NetworkInfo};
+    let now = Instant::now();
+    let mut s = Snapshot::default();
+    s.system.state = SampleState::Ready;
+    s.system.data = Some(Arc::new(SystemInfo {
+        cores: vec![None, Some(f32::NAN), Some(87.5)],
+        cpu_percent: Some(0.),
+        memory_used: 3072,
+        memory_total: 4096,
+        ..Default::default()
+    }));
+    let networks = vec![
+        NetworkInfo {
+            rx_bps: Some(2048),
+            ..Default::default()
+        },
+        NetworkInfo {
+            rx_bps: Some(1024),
+            tx_bps: Some(0),
+            ..Default::default()
+        },
+    ];
+    s.networks.state = SampleState::Ready;
+    s.networks.history.push_back((
+        now - Duration::from_secs(15),
+        Arc::new(networks.project(&mut Arc::default())),
+    ));
+    s.networks.data = Some(Arc::new(networks));
+    s.gpus.data = Some(Arc::new(vec![
+        GpuInfo {
+            usage: Some(10.),
+            ..Default::default()
+        },
+        GpuInfo {
+            usage: Some(98.),
+            ..Default::default()
+        },
+    ]));
+    let mut page = PerformancePage::default();
+    for lang in ["zh-CN", "en-US"] {
+        crate::i18n::select(lang);
+        for (w, h) in [(80, 24), (120, 30), (160, 50)] {
+            let text = render(&mut page, &s, w, h);
+            for value in [
+                "0.0%",
+                "75.0%",
+                "3.0 KiB",
+                "↓ 2.0 KiB/s",
+                "↑ 0.0 B/s",
+                "98.0%",
+                "#2  87.5%",
+                "100%",
+                "-60s",
+            ] {
+                assert!(text.contains(value), "{value}: {text}");
+            }
+            assert_eq!(page.cards.len(), 5);
+            assert!(page.next_column.is_some(), "only a mini chart has history");
+        }
+    }
+    let network = page
+        .rows
+        .iter()
+        .position(|r| r.category == Category::Network)
+        .unwrap();
+    let values = &page.metrics[&network].series[0].values;
+    let ptr = values.as_ptr();
+    page.reuse_metric = true;
+    render(&mut page, &s, 160, 50);
+    assert_eq!(page.metrics[&network].series[0].values.as_ptr(), ptr);
+    assert_eq!(page.status_age(&s), None);
+    s.networks.sampled_instant = Some(now - Duration::from_secs(10));
+    s.networks.interval = Duration::from_secs(1);
+    assert!(page.status_age(&s).is_some());
+    let text = render(&mut page, &s, 80, 24);
+    assert!(text.contains('!'));
+    s.networks.history.clear();
+    s.networks.sampled_instant = Some(Instant::now());
+    assert!(!render(&mut page, &s, 80, 24).contains('!'));
+    assert_eq!(page.next_column, None);
+}
+
+#[test]
+fn overview_maps_whole_cards_and_scroll_track_across_resizes() {
+    use crate::ui::{Page, testing::mouse};
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    crate::i18n::select("en-US");
+    let mut s = Snapshot::default();
+    s.system.state = SampleState::Ready;
+    s.system.data = Some(Arc::new(SystemInfo {
+        cores: vec![Some(33.); 256],
+        ..Default::default()
+    }));
+    let mut page = PerformancePage::default();
+    render(&mut page, &s, 120, 30);
+    let (cpu, _) = page.cards[0];
+    for y in cpu.y..cpu.bottom() {
+        assert_eq!(page.input().body(cpu.x + 1, y), Some(cpu));
+    }
+    assert!(page.mouse(mouse(ScrollDown, cpu.x, cpu.y)));
+    assert_eq!(page.selected, 1);
+    assert!(page.mouse(mouse(ScrollUp, cpu.x, cpu.y)));
+    assert_eq!(page.selected, 0);
+    assert!(page.mouse(mouse(Down(Left), cpu.x + 1, cpu.bottom() - 1)));
+    render(&mut page, &s, 120, 30);
+    assert!(page.mouse(mouse(Down(Left), cpu.x + 1, cpu.bottom())));
+    assert!(page.rows[page.selected].item == Some(Item::Core(0)));
+    render(&mut page, &s, 120, 30);
+    assert!(!page.mouse(mouse(Down(Left), cpu.right(), cpu.y)));
+    assert!(page.mouse(mouse(Drag(Left), cpu.right(), 28)));
+    let text = render(&mut page, &s, 120, 30);
+    assert!(text.contains("GPU") && page.offset > 240);
+    assert!(page.mouse(mouse(Drag(Left), cpu.right(), 16)));
+    render(&mut page, &s, 120, 30);
+    assert!(page.cards.is_empty());
+    assert!(matches!(page.rows[page.selected].item, Some(Item::Core(_))));
+    page.handle(PageAction::Home);
+    render(&mut page, &s, 80, 24);
+    assert!(page.mouse(mouse(ScrollDown, 16, 5)));
+    let text = render(&mut page, &s, 80, 24);
+    assert!(text.contains("Logical core 0"));
+    page.handle(PageAction::Down);
+    for (w, h) in [(48, 12), (79, 17), (80, 24), (120, 30)] {
+        let text = render(&mut page, &s, w, h);
+        assert!(
+            text.contains("Logical core 1") && text.contains("33.0%") && text.contains("-60s"),
+            "{text}"
+        );
+        assert_eq!(
+            page.card_height,
+            match w {
+                48 => 1,
+                120 => 4,
+                _ => 3,
+            }
+        );
+    }
 }

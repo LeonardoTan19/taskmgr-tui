@@ -19,6 +19,13 @@ pub(super) struct Column {
 }
 
 impl Column {
+    const fn wide(self, width: u16) -> Self {
+        Self {
+            width: Length(width),
+            ..self
+        }
+    }
+
     const fn new(
         field: Sort,
         label: fn() -> &'static str,
@@ -34,36 +41,24 @@ impl Column {
     }
 }
 
-pub(super) const COLUMNS: &[Column] = &[
-    Column::new(Sort::Name, || tr("table.columns.name"), Fill(1), 0),
-    Column::new(Sort::Pid, || "PID", Length(10), 0),
-    Column::new(Sort::Cpu, || "CPU", Length(7), 32),
-    Column::new(Sort::Memory, || tr("table.columns.memory"), Length(11), 46),
-    Column::new(Sort::User, || tr("table.columns.user"), Length(16), 64),
-];
+const NAME: Column = Column::new(Sort::Name, || tr("table.columns.name"), Fill(1), 0);
+const PID: Column = Column::new(Sort::Pid, || "PID", Length(10), 0);
+const CPU: Column = Column::new(Sort::Cpu, || "CPU", Length(7), 32);
+pub(super) const MEMORY: Column =
+    Column::new(Sort::Memory, || tr("table.columns.memory"), Length(11), 46);
+const USER: Column = Column::new(Sort::User, || tr("table.columns.user"), Length(16), 64);
+const COLUMNS: &[Column] = &[NAME, PID, CPU, MEMORY, USER];
 
-// Leave the heatmap columns together at the right edge in the wide layout.
+// Keep the heatmap columns together at the right edge in the wide layout.
 pub(super) fn columns(width: u16, desktop: bool) -> &'static [Column] {
-    const DESKTOP: &[Column] = &[COLUMNS[0], COLUMNS[1], COLUMNS[4], COLUMNS[2], COLUMNS[3]];
-    const WIDE: &[Column] = &[
-        COLUMNS[0],
-        COLUMNS[1],
-        COLUMNS[4],
-        Column {
-            width: Length(12),
-            ..COLUMNS[2]
-        },
-        Column {
-            width: Length(15),
-            ..COLUMNS[3]
-        },
-    ];
-    if desktop && width >= 78 {
+    if !desktop || width < USER.min_width {
+        return &COLUMNS[..COLUMNS.partition_point(|c| c.min_width <= width)];
+    }
+    if width >= 78 {
+        const WIDE: &[Column] = &[NAME, PID, USER, CPU.wide(12), MEMORY.wide(15)];
         WIDE
-    } else if desktop && width >= COLUMNS[4].min_width {
-        DESKTOP
     } else {
-        &COLUMNS[..COLUMNS.partition_point(|c| c.min_width <= width)]
+        &[NAME, PID, USER, CPU, MEMORY]
     }
 }
 

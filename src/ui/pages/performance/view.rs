@@ -2,7 +2,6 @@ use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 use std::time::{Duration, Instant};
 
-use crate::ui::theme;
 use crate::ui::{
     PageCtx, Tab, layout,
     widgets::{metric_card::draw_metric, status_bar, tabs},
@@ -13,11 +12,9 @@ use ratatui::{
         Constraint::{Fill, Length},
         Layout,
     },
-    style::Stylize,
-    widgets::{Block, List, ListItem, ListState},
 };
 
-use super::{PerformancePage, Window, metric};
+use super::{Category, PerformancePage, Window, cpu, metric};
 impl PerformancePage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         self.next_column = None;
@@ -34,19 +31,19 @@ impl PerformancePage {
             now,
             span: self.window.unwrap_or(Duration::from_secs(60)),
         };
-        let metric = match self.last_metric.take() {
-            Some(mut cached) if reuse => {
-                // Points are newest first. Expired peaks must also leave the y-axis scale.
-                for curve in &mut cached.series {
-                    let keep = curve
-                        .values
-                        .partition_point(|(t, _)| now.duration_since(*t) <= window.span);
-                    curve.values.truncate(keep);
-                }
-                cached
+        // Only chart ticks reuse the same snapshot and menu rows.
+        if reuse {
+            for metric in self.metrics.values_mut() {
+                metric.expire(window);
             }
-            _ => metric(ctx.snapshot, &self.rows[self.selected], window),
-        };
+        } else {
+            self.metrics.clear();
+        }
+        let selected = &self.rows[self.selected];
+        let metric = self
+            .metrics
+            .entry(self.selected)
+            .or_insert_with(|| metric(ctx.snapshot, selected, window));
         let [title, body, status, keys] =
             layout::page_regions(area, ctx.message.is_some() || metric.status.is_some());
         tabs::draw(frame, title, Tab::Performance, ctx, String::new());
@@ -59,30 +56,12 @@ impl PerformancePage {
             let height = (body.height / 3).min(rows).clamp(1, 5);
             Layout::vertical([Length(height), Fill(1)]).areas(body)
         });
-        let height = usize::from(list.height);
-        self.offset = crate::ui::widgets::selection::offset(
-            self.offset,
-            self.selected,
-            self.rows.len(),
-            height,
-        );
-        let items = self.rows.iter().skip(self.offset).take(height).map(|r| {
-            let item = ListItem::new(r.label.as_str());
-            if r.item.is_none() { item.bold() } else { item }
-        });
-        let mut menu = List::new(items)
-            .highlight_style(theme::palette().selected_row())
-            .highlight_symbol(theme::SELECTION_MARKER);
-        let mut menu_area = list;
-        if columns.is_some() {
-            menu = menu.block(Block::new().borders(ratatui::widgets::Borders::RIGHT));
-        } else if self.rows.len() > height {
-            menu_area.width -= 1;
-        }
-        let mut state = ListState::default().with_selected(Some(self.selected - self.offset));
-        frame.render_stateful_widget(menu, menu_area, &mut state);
-        self.scroll.draw(frame, list, self.rows.len(), self.offset);
-        self.next_column = draw_metric(frame, detail, &metric, window);
+        let detail = if selected.category == Category::Cpu && selected.item.is_none() {
+            cpu::draw_stats(frame, detail, ctx.snapshot.system.data.as_deref())
+        } else {
+            detail
+        };
+        self.next_column = draw_metric(frame, detail, metric, window);
         status_bar::draw(
             frame,
             status,
@@ -90,8 +69,8 @@ impl PerformancePage {
             metric.status.clone(),
             String::new,
         );
-        self.last_metric = Some(metric);
-        self.shortcuts.draw(
+        self.draw_menu(frame, list, columns.is_some(), ctx.snapshot, window);
+        self.shortcuts.draw_with_toolbar(
             frame,
             keys,
             &[
@@ -107,6 +86,7 @@ impl PerformancePage {
                 (B::PageUp, tr("performance.actions.category")),
             ],
             ctx,
+            layout::navigation(area).map(|_| title),
         );
     }
 }

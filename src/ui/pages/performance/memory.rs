@@ -11,7 +11,7 @@ pub(super) fn metric(
             window,
             d,
             tr("performance.memory.ram"),
-            palette().accent,
+            Category::Memory.color(),
             |v| Some(v.memory_used as f64),
         ))
     }
@@ -20,7 +20,7 @@ pub(super) fn metric(
             window,
             d,
             tr("performance.memory.swap"),
-            palette().secondary,
+            palette().accent,
             |v| Some(v.swap_used as f64),
         ))
     }
@@ -53,6 +53,14 @@ pub(super) fn metric(
     }) as f64;
     Metric {
         detail,
+        readings: [
+            pct(d.data.as_ref().and_then(|v| v.memory_percent())),
+            d.data
+                .as_ref()
+                .filter(|v| v.memory_percent().is_some())
+                .map(|v| bytes(v.memory_used))
+                .unwrap_or_default(),
+        ],
         status: health(d),
         series: curves,
         unit: Unit::Bytes(max),

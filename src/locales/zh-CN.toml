@@ -22,7 +22,7 @@ language_changed = "已切换至%{language}"
 name = "任务管理器"
 readonly_badge = " 只读 "
 refresh_requested = "已请求刷新"
-search = "搜索名称、PID 或用户"
+search = "搜索或输入过滤条件"
 terminal_too_small = "请放大终端"
 
 [cli]
@@ -130,9 +130,12 @@ category = "类别"
 level = "层级"
 
 [performance.cpu]
+busiest = "最忙核心"
 core = "核心 %{i}"
+logical = "逻辑处理器"
 logical_core = "逻辑核心 %{i}"
 total = "CPU · 整机"
+usage = "利用率"
 
 [performance.disk]
 backing = "关联设备"
@@ -178,7 +181,6 @@ no_match = "无匹配进程"
 reselect_hint = " %{keys} 重新选择进程"
 selection_required = "请先选择进程"
 started = " PPID %{parent}  启动时间 %{start}"
-system = "整机"
 system_stale = "整机已过期"
 system_unavailable = "整机不可用"
 tree = "进程树  "

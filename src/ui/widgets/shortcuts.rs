@@ -112,7 +112,7 @@ impl Shortcuts {
         }
         self.menu.push((B::Quit, tr("actions.quit")));
         let buttons = toolbar
-            .map(|title| self.process_actions(frame, title))
+            .map(|title| self.toolbar_actions(frame, title))
             .unwrap_or_default();
         let mut footer = vec![];
         let mut remaining = usize::from(area.width);
@@ -126,8 +126,9 @@ impl Shortcuts {
                 tail.push(item);
             }
         }
+        let desktop = crate::ui::layout::navigation(frame.area()).is_some();
         for &(key, label) in &self.menu[..local_count] {
-            if (toolbar.is_some() && key == B::Filter)
+            if (desktop && key == B::Filter)
                 || buttons
                     .iter()
                     .any(|(_, control)| *control == Control::Key(key))
@@ -258,20 +259,18 @@ impl Shortcuts {
     }
 
     pub fn editor(&mut self, frame: &mut Frame<'_>, status: Rect, keys: Rect, input: &str) {
-        frame.render_widget(
-            Paragraph::new(super::editor::clip(
-                msg!("filter.edit", input = input),
-                status.width.into(),
-                super::editor::Keep::End,
-            ))
-            .bg(palette().panel)
-            .fg(palette().accent),
-            status,
-        );
-        self.editor_buttons(frame, keys);
-    }
-
-    pub fn editor_buttons(&mut self, frame: &mut Frame<'_>, keys: Rect) {
+        if !status.is_empty() {
+            frame.render_widget(
+                Paragraph::new(super::editor::clip(
+                    msg!("filter.edit", input = input),
+                    status.width.into(),
+                    super::editor::Keep::End,
+                ))
+                .bg(palette().panel)
+                .fg(palette().accent),
+                status,
+            );
+        }
         self.render(
             frame,
             keys,
@@ -284,18 +283,18 @@ impl Shortcuts {
     }
 
     /// Only expose actions offered by the current page for the displayed target.
-    fn process_actions(&self, frame: &mut Frame<'_>, title: Rect) -> Vec<(Rect, Control)> {
+    fn toolbar_actions(&self, frame: &mut Frame<'_>, title: Rect) -> Vec<(Rect, Control)> {
         let mut buttons = Vec::new();
         let mut end = title.right() - 1;
-        for key in [B::Kill, B::Inspect, B::Refresh] {
+        for (key, label) in [
+            (B::Kill, "settings.fields.keybindings.processes.kill"),
+            (B::Inspect, "actions.detail"),
+            (B::Refresh, "actions.refresh"),
+        ] {
             if !self.menu.iter().any(|(k, _)| *k == key) {
                 continue;
             }
-            let label = match key {
-                B::Kill => tr("settings.fields.keybindings.processes.kill"),
-                B::Inspect => tr("actions.detail"),
-                _ => tr("actions.refresh"),
-            };
+            let label = tr(label);
             let line = Line::from(vec![
                 Span::raw(format!(" {} ", key.label())).fg(palette().accent),
                 Span::raw(format!("{label} ")),

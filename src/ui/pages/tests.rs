@@ -44,6 +44,61 @@ fn filter_editor_owns_the_entire_status_line() {
 }
 
 #[test]
+fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
+    use crate::{
+        collect::Snapshot,
+        config::keys::Binding as B,
+        ui::{Control, FilterAction::*},
+    };
+    crate::i18n::select("en-US");
+    let data = Snapshot::default();
+    let ctx = PageCtx::read_only(&data);
+    let mut pages = Pages::default();
+    let mut wide = test_terminal(100, 24);
+    let mut compact = test_terminal(79, 24);
+    let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
+    let filter = Some(Control::Key(B::Filter));
+    for tab in Tab::ORDER {
+        pages.active = tab;
+        pages.show(&mut wide, &ctx);
+        if tab == Tab::Performance {
+            assert_eq!(pages.shortcut(click(50, 0)), None);
+            continue;
+        }
+        assert_eq!(pages.shortcut(click(50, 0)), filter, "{tab:?}");
+        assert!(!(0..100).any(|x| pages.shortcut(click(x, 23)) == filter));
+        for action in [Begin, Input('x'), Apply, Begin, Input('y')] {
+            pages.handle(PageAction::Filter(action), &ctx);
+        }
+        pages.show(&mut wide, &ctx);
+        assert!(
+            wide.backend()
+                .to_string()
+                .lines()
+                .next()
+                .unwrap()
+                .contains("xy▏")
+        );
+        assert_eq!(pages.shortcut(click(50, 0)), None);
+        pages.show(&mut compact, &ctx);
+        assert!(compact.backend().to_string().contains("Filter xy▏"));
+        pages.handle(PageAction::Filter(Cancel), &ctx);
+        pages.show(&mut wide, &ctx);
+        assert!(
+            wide.backend()
+                .to_string()
+                .lines()
+                .next()
+                .unwrap()
+                .contains("⌕  x ")
+        );
+        pages.handle(PageAction::Filter(Clear), &ctx);
+        pages.show(&mut compact, &ctx);
+        assert!((0..79).any(|x| pages.shortcut(click(x, 23)) == filter));
+    }
+}
+
+#[test]
 fn all_tabs_share_status_style_and_report_stale_samples() {
     use crate::{
         collect::{SampleState, Snapshot},

@@ -134,7 +134,7 @@ fn system_totals_stay_aligned_and_independent_of_visible_processes() {
         memory_total: 4,
         ..Default::default()
     }));
-    for (locale, label) in [("zh-CN", "整机"), ("en-US", "System")] {
+    for locale in ["zh-CN", "en-US"] {
         crate::i18n::select(locale);
         let mut page = ProcessPage::default();
         let term = render_terminal(&mut page, &data, 80, 24, None);
@@ -158,9 +158,13 @@ fn system_totals_stay_aligned_and_independent_of_visible_processes() {
         let check = |page: &mut ProcessPage| {
             let text = draw(page, &data, 80, 24, None);
             let summary = text.lines().nth(4).unwrap();
-            for value in [label, "32.5%", "75.0%"] {
+            for value in ["32.5%", "75.0%"] {
                 assert!(summary.contains(value), "{text}");
             }
+            assert!(
+                !summary.contains("整机") && !summary.contains("System"),
+                "{text}"
+            );
         };
         check(&mut page);
         for mode in [ProcessMode::Tree, ProcessMode::Apps] {

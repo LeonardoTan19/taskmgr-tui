@@ -41,10 +41,7 @@ pub(super) fn metric(
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
-    let id = match item {
-        Some(Item::Device(id)) => Some(id.as_str()),
-        _ => None,
-    };
+    let id = item.and_then(Item::device_id);
     let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
         return empty(Category::Disk.title(), d);
     };
@@ -81,20 +78,22 @@ pub(super) fn metric(
         }
         .map(|v| v as f64)
     };
+    let (read, write) = (rate(read), rate(write));
     Metric {
         detail: msg!(
             "performance.disk.io",
             name = name,
-            read = rate(read),
-            write = rate(write)
+            read = read,
+            write = write
         ),
+        readings: [read, write],
         status: health(d),
         series: vec![
             series(
                 window,
                 d,
                 tr("performance.disk.read"),
-                palette().accent,
+                Category::Disk.color(),
                 |r| history(r, 0),
             ),
             series(

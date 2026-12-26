@@ -1,0 +1,217 @@
+use super::{Category, Metric, PerformanceAction, PerformancePage, Row, Window, metric};
+use crate::{
+    collect::Snapshot,
+    ui::{
+        PageAction, theme,
+        widgets::{metric_card::draw_trend, selection, status_bar::Status},
+    },
+};
+use crossterm::event::{MouseEvent, MouseEventKind};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Color, Style, Stylize},
+    text::Line,
+    widgets::{Block, Borders},
+};
+use std::time::Instant;
+
+impl Category {
+    pub(super) fn color(self) -> Color {
+        match self {
+            Self::Cpu => theme::palette().accent,
+            Self::Memory => theme::palette().secondary,
+            Self::Disk => Color::Rgb(150, 216, 113),
+            Self::Network => Color::Rgb(255, 183, 108),
+            Self::Gpu => Color::Rgb(234, 146, 210),
+        }
+    }
+}
+
+impl PerformancePage {
+    // Headers occupy multiple lines. All devices occupy one.
+    fn lines(&self, index: usize) -> std::ops::Range<usize> {
+        let row = &self.rows[index];
+        let headers = row.category as usize + usize::from(row.item.is_some());
+        let start = index + headers * self.card_height.saturating_sub(1);
+        let height = if row.item.is_none() {
+            self.card_height
+        } else {
+            1
+        };
+        start..start + height
+    }
+
+    fn row_at(&self, y: usize) -> usize {
+        // Only the five headers add lines, so at most 15 steps at any core count.
+        let mut i = y.min(self.rows.len() - 1);
+        while self.lines(i).start > y {
+            i -= 1;
+        }
+        i
+    }
+
+    pub(super) fn menu_mouse(&mut self, event: MouseEvent) -> bool {
+        if self.card_height == 0 || self.rows.is_empty() {
+            return false;
+        }
+        let lines = self.lines(self.selected);
+        let current = if event.kind == MouseEventKind::ScrollDown {
+            lines.end - 1
+        } else {
+            lines.start
+        };
+        let Some(hit) = self.scroll.hit(event, current) else {
+            return false;
+        };
+        self.offset = hit.offset;
+        self.selected = self.row_at(hit.index);
+        // Scrolling past part of a card should move focus to a fully visible row.
+        if !hit.clicked {
+            let lines = self.lines(self.selected);
+            if lines.start < hit.offset {
+                self.selected += 1;
+            } else if lines.end > hit.offset + self.menu_height {
+                self.selected -= 1;
+            }
+        }
+        if hit.clicked && self.rows[self.selected].count > 0 {
+            self.handle(PageAction::Performance(PerformanceAction::Toggle));
+        }
+        true
+    }
+
+    pub(super) fn draw_menu(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        side: bool,
+        s: &Snapshot,
+        window: Window,
+    ) {
+        let height = usize::from(area.height);
+        let card_height = if side && area.width >= 21 && height >= 15 {
+            (height / Category::ORDER.len()).min(4)
+        } else {
+            1
+        };
+        if self.card_height != card_height {
+            // Anchor the same logical row when changing between cards and compact rows.
+            let index = self.row_at(self.offset);
+            self.card_height = card_height;
+            self.offset = self.lines(index).start;
+        }
+        self.menu_height = height;
+        self.cards.clear();
+        let len = self.lines(self.rows.len() - 1).end;
+        let selected = self.lines(self.selected);
+        self.offset = selection::offset(
+            self.offset.min(selected.start),
+            selected.end - 1,
+            len,
+            height,
+        );
+        if side {
+            frame.render_widget(
+                Block::new()
+                    .borders(Borders::RIGHT)
+                    .border_style(Style::new().fg(theme::RULE)),
+                area,
+            );
+        }
+        let width = area.width - u16::from(side || len > height);
+        let start = self.row_at(self.offset);
+        let bottom = self.offset + height;
+        for (index, row) in self.rows.iter().enumerate().skip(start) {
+            let lines = self.lines(index);
+            if lines.start >= bottom {
+                break;
+            }
+            let top = lines.start.max(self.offset);
+            let y = area.y + (top - self.offset) as u16;
+            let visible = lines.end.min(bottom) - top;
+            let rect = Rect::new(area.x, y, width, visible as u16);
+            let active = self.selected == index;
+            if active {
+                frame
+                    .buffer_mut()
+                    .set_style(rect, theme::palette().selected_row());
+            }
+            if visible < 3 {
+                let marker = if active {
+                    theme::SELECTION_MARKER
+                } else {
+                    "  "
+                };
+                let mut label = Line::from(vec![marker.into(), row.label.as_str().into()]);
+                if row.item.is_none() {
+                    label = label.bold();
+                }
+                frame.render_widget(label, rect);
+                continue;
+            }
+            self.cards.push((rect, index));
+            let data = self
+                .metrics
+                .entry(index)
+                .or_insert_with(|| metric(s, row, window));
+            let next = draw_card(frame, rect, row, data, window, active);
+            self.next_column = self.next_column.into_iter().chain(next).min();
+        }
+        self.scroll.draw(frame, area, len, self.offset);
+    }
+}
+
+fn draw_card(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    row: &Row,
+    data: &Metric,
+    window: Window,
+    active: bool,
+) -> Option<Instant> {
+    // Leave 13 columns for either a category label or a directional rate.
+    let plot = Rect::new(rect.x + 1, rect.y, rect.width - 15, 3);
+    let text = Rect::new(plot.right() + 1, rect.y, 13, 3);
+    let color = row.category.color();
+    if active {
+        frame.render_widget("›".fg(color), rect);
+    }
+    let warning = matches!(data.status, Some(Status::Warning(_) | Status::Error(_)));
+    let mut label = Line::from(row.label.as_str());
+    if label.width() > usize::from(text.width) {
+        label = Line::from(format!(
+            "{} {}",
+            row.label.chars().next().unwrap_or(' '),
+            row.category.title()
+        ));
+    }
+    frame.render_widget(label.bold().fg(color), text);
+    if warning {
+        frame.render_widget("!".yellow().bold(), Rect::new(rect.x, rect.y + 1, 1, 1));
+    }
+    let directions = match row.category {
+        Category::Disk | Category::Network => ["↓ ", "↑ "],
+        _ => ["", ""],
+    };
+    let color = if warning { Color::Yellow } else { theme::TEXT };
+    for ((value, prefix), area) in data
+        .readings
+        .iter()
+        .zip(directions)
+        .zip(text.rows().skip(1))
+    {
+        if value.is_empty() {
+            continue;
+        }
+        let mut value = format!("{prefix}{value}");
+        if Line::from(value.as_str()).width() > text.width as usize {
+            value = value.replace(' ', "");
+        }
+        frame.render_widget(value.fg(color), area);
+    }
+    frame
+        .buffer_mut()
+        .set_style(plot, Style::new().bg(theme::palette().panel));
+    draw_trend(frame, plot, data, window)
+}
