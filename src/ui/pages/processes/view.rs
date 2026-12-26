@@ -103,7 +103,7 @@ impl ProcessPage {
             ""
         };
         let count = self.visible.len();
-        tabs::draw_table_title(
+        tabs::draw_underlined_title(
             frame,
             title,
             Tab::Processes,

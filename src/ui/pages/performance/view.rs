@@ -49,7 +49,7 @@ impl PerformancePage {
             ctx.message.is_some() || metric.status.is_some(),
             ctx.sidebar_collapsed,
         );
-        tabs::draw(frame, title, Tab::Performance, ctx, String::new());
+        tabs::draw_underlined_title(frame, title, Tab::Performance, ctx, String::new());
         let columns = layout::sidebar(body);
         let [list, detail] = columns.unwrap_or_else(|| {
             // Leave room for the summary and at least four chart rows when possible.

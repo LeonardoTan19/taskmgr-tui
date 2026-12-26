@@ -156,7 +156,7 @@ fn split_recording<'a>(width: u16, ctx: &PageCtx<'a>) -> (u16, &'a str) {
     (width.saturating_sub(Span::raw(badge).width() as u16), badge)
 }
 
-pub fn draw_table_title(
+pub fn draw_underlined_title(
     frame: &mut Frame<'_>,
     title: Rect,
     active: Tab,
@@ -165,6 +165,9 @@ pub fn draw_table_title(
 ) {
     if let Some(heading) = title.rows().next() {
         draw(frame, heading, active, ctx, info);
+        // Compact layouts share the last title row with the navigation.
+        let rule = title.rows().nth(1).unwrap_or(heading);
+        frame.buffer_mut().set_style(rule, theme::RULE_UNDERLINE);
     }
 }
 

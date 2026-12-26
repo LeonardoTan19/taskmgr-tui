@@ -243,7 +243,7 @@ impl<T: ListRow> EntryList<T> {
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
         let (position, count) = self.position();
-        tabs::draw_table_title(frame, title, tab, ctx, format!("  {position}/{count}"));
+        tabs::draw_underlined_title(frame, title, tab, ctx, format!("  {position}/{count}"));
         if let Some(text) = banner {
             frame.render_widget(
                 ratatui::widgets::Paragraph::new(text).yellow(),

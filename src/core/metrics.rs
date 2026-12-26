@@ -32,6 +32,8 @@ pub enum DiskKind {
 
 #[derive(Clone, Debug, Default)]
 pub struct DiskLayout {
+    /// Device or mount path without the model or source in the full display name.
+    pub short_name: Option<String>,
     pub kind: DiskKind,
     pub parent: Option<String>,
     pub backing: Vec<String>,

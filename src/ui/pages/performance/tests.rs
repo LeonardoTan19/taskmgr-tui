@@ -157,9 +157,26 @@ fn navigation_skips_many_cores_and_keeps_other_groups_open() {
     assert!(!initial.contains("核心 0"));
     assert!(press(&mut page, Right).contains("▾ CPU"));
     let core = press(&mut page, Right);
-    assert!(core.contains("▎     核心 0"), "{core}");
-    assert!(!core.contains("▎     核心 1"));
-    assert!(!press(&mut page, Left).contains("▎     核心 0"));
+    assert!(core.contains("▎ 核心 0"), "{core}");
+    assert!(!core.contains("▎ 核心 1"));
+    let mut terminal = test_terminal(100, 24);
+    let buf = terminal
+        .draw(|f| page.draw(f, &PageCtx::read_only(&s)))
+        .unwrap()
+        .buffer;
+    let cpu = page.cards[0].0;
+    let palette = crate::ui::theme::palette();
+    for y in [cpu.bottom(), cpu.bottom() + 1] {
+        let percent = (cpu.left()..cpu.right())
+            .find(|&x| buf[(x, y)].symbol() == "%")
+            .unwrap();
+        assert_eq!(buf[(percent, y)].fg, crate::ui::theme::TEXT);
+    }
+    for x in cpu.left()..cpu.right() {
+        assert_eq!(buf[(x, cpu.bottom())].bg, palette.selection);
+        assert_eq!(buf[(x, cpu.bottom() + 1)].bg, palette.panel);
+    }
+    assert!(!press(&mut page, Left).contains("▎ 核心 0"));
     assert_eq!(page.selected, 0);
     page.handle(PageAction::PageDown);
     press(&mut page, Toggle);
@@ -256,10 +273,20 @@ fn disk_selection_tree_and_summary() {
             ..Default::default()
         };
         let disks = Arc::new(vec![
-            row("sda", Device, None, 10),
+            {
+                let mut device = row("sda", Device, None, 10);
+                device.name = "sda Example Solid State Drive".into();
+                device.layout.short_name = Some("sda".into());
+                device
+            },
             row("sda1", Partition, Some("sda"), 7),
             row("/mnt", Volume, Some("sda1"), 7),
-            row("/alias", Volume, Some("sda1"), 7),
+            {
+                let mut mount = row("/alias", Volume, Some("sda1"), 7);
+                mount.name = "/my data  /dev/sda1".into();
+                mount.layout.short_name = Some("/my data".into());
+                mount
+            },
             row("sda2", Partition, Some("sda"), 3),
             row("sdb", Device, None, 5),
             row("md0", Virtual, None, 40),
@@ -281,7 +308,30 @@ fn disk_selection_tree_and_summary() {
         assert!(!screen.contains("sda1"));
         assert!(page.mouse(mouse(Down(Left), 25, 13)));
         let screen = render(&mut page, &s, 110, 25);
-        assert!(screen.contains("sda2") && screen.contains("/alias"));
+        assert!(screen.contains("▎ ▾ sda"), "{screen}");
+        assert!(screen.contains("sda Example Solid State Drive"));
+        assert_eq!(page.rows[3].label, "▾ sda");
+        assert_eq!(page.rows[6].label, "│ └─ /my data");
+        for (label, reading) in [
+            ("▾ sda", "2 KiB"),
+            ("├─ sda1", "2 KiB"),
+            ("│ ├─ /mnt", "50.0%"),
+        ] {
+            assert!(
+                screen
+                    .lines()
+                    .any(|line| line.contains(label) && line.contains(reading)),
+                "{screen}"
+            );
+        }
+        let wide = render(&mut page, &s, 160, 32);
+        assert!(
+            wide.lines().any(|line| line.contains("│ └─ /my data")
+                && line.contains("━")
+                && line.contains("50.0%")),
+            "{wide}"
+        );
+        assert!(screen.contains("└─ sda2"));
         assert_eq!(page.selected, 3);
         assert!(!metric(&s, &page.rows[3]).detail.contains("可用"));
         page.handle(PageAction::Down);
@@ -617,5 +667,30 @@ fn overview_maps_whole_cards_and_scroll_track_across_resizes() {
                 _ => 3,
             }
         );
+    }
+}
+
+#[test]
+fn child_readings_fit_beside_three_digit_core_names() {
+    crate::i18n::select("zh-CN");
+    let mut s = Snapshot::default();
+    s.system.data = Some(Arc::new(SystemInfo {
+        cores: vec![Some(100.); 101],
+        ..Default::default()
+    }));
+    let mut page = PerformancePage::default();
+    page.update(&s);
+    page.handle(PageAction::Performance(PerformanceAction::Right));
+    page.update(&s);
+    page.selected = 101;
+    for w in [80, 120, 160] {
+        let screen = render(&mut page, &s, w, 24);
+        let row = screen
+            .lines()
+            .find(|line| line.contains("▎ 核心 100"))
+            .unwrap();
+        if w == 160 {
+            assert!(row.contains("核心 100   ━━━━━━━━━━ 100.0%"), "{row}");
+        }
     }
 }

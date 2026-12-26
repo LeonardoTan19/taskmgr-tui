@@ -1,6 +1,6 @@
 use super::Category;
 use crate::common::clean_name;
-use crate::core::{DiskInfo, GpuInfo, NetworkInfo};
+use crate::core::{DiskInfo, DiskKind, GpuInfo, NetworkInfo};
 use crate::i18n::tr;
 use crate::{collect::Snapshot, ui::PageAction};
 use std::{
@@ -32,11 +32,40 @@ impl Item {
     }
 }
 
+pub(super) fn usage_percent(used: u64, total: u64) -> Option<f32> {
+    if total == 0 || used > total {
+        return None;
+    }
+    Some((100. * used as f64 / total as f64) as f32)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DiskReading {
+    Capacity(u64),
+    Usage(Option<f32>),
+}
+
+impl DiskReading {
+    fn from_disk(disk: &DiskInfo) -> Self {
+        if disk.layout.kind == DiskKind::Volume {
+            let used = disk.total.saturating_sub(disk.available);
+            Self::Usage(usage_percent(used, disk.total))
+        } else {
+            Self::Capacity(disk.total)
+        }
+    }
+}
+
+fn disk_label(disk: &DiskInfo) -> std::borrow::Cow<'_, str> {
+    clean_name(disk.layout.short_name.as_deref().unwrap_or(&disk.name))
+}
+
 pub(super) struct Row {
     pub category: Category,
     pub item: Option<Item>,
     pub label: String,
     pub(super) count: usize,
+    pub disk_reading: Option<DiskReading>,
     disk_parent: Option<usize>,
 }
 
@@ -92,8 +121,9 @@ impl PerformancePage {
             self.rows.extend(children.map(|(item, name)| Row {
                 category,
                 item: Some(item),
-                label: format!("    {name}"),
+                label: name,
                 count: 0,
+                disk_reading: None,
                 disk_parent: None,
             }));
         }
@@ -112,6 +142,7 @@ impl PerformancePage {
             item: None,
             label,
             count,
+            disk_reading: None,
             disk_parent: None,
         });
         open
@@ -139,34 +170,43 @@ impl PerformancePage {
                 .map_or(&[][..], Vec::as_slice);
             let open = self.expanded_disks.contains(&disk.id);
             let marker = if open {
-                "▾"
+                "▾ "
             } else if parts.is_empty() {
-                " "
+                ""
             } else {
-                "▸"
+                "▸ "
             };
             self.rows.push(Row {
                 category: Category::Disk,
                 item: Some(Item::Device(disk.id.clone())),
-                label: format!("  {marker} {}", clean_name(&disk.name)),
+                label: format!("{marker}{}", disk_label(disk)),
                 count: parts.len(),
+                disk_reading: Some(DiskReading::from_disk(disk)),
                 disk_parent: None,
             });
             if !open {
                 continue;
             }
-            for part in parts {
-                // Partitions and whole-device mounts share one expansion level.
-                let volumes = children.get(part.id.as_str()).into_iter().flatten();
-                for (depth, child) in std::iter::once(part).chain(volumes).enumerate() {
-                    let indent = if depth == 0 { "      " } else { "        " };
-                    self.rows.push(Row {
-                        category: Category::Disk,
-                        item: Some(Item::Device(child.id.clone())),
-                        label: format!("{indent}{}", clean_name(&child.name)),
-                        count: 0,
-                        disk_parent: Some(index),
-                    });
+            // Partitions and mounts expand together but retain their visual hierarchy.
+            let mut append = |child: &DiskInfo, guide: &str, last: bool| {
+                let branch = if last { "└─" } else { "├─" };
+                self.rows.push(Row {
+                    category: Category::Disk,
+                    item: Some(Item::Device(child.id.clone())),
+                    label: format!("{guide}{branch} {}", disk_label(child)),
+                    count: 0,
+                    disk_reading: Some(DiskReading::from_disk(child)),
+                    disk_parent: Some(index),
+                });
+            };
+            for (i, part) in parts.iter().enumerate() {
+                let last = i + 1 == parts.len();
+                append(part, "", last);
+                if let Some(volumes) = children.get(part.id.as_str()) {
+                    let guide = if last { "  " } else { "│ " };
+                    for (j, volume) in volumes.iter().enumerate() {
+                        append(volume, guide, j + 1 == volumes.len());
+                    }
                 }
             }
         }

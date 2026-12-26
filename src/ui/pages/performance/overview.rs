@@ -1,4 +1,5 @@
-use super::{Category, Metric, PerformanceAction, PerformancePage, Row, Window, metric};
+use super::state::{DiskReading, usage_percent};
+use super::{Category, Item, Metric, PerformanceAction, PerformancePage, Row, Window, metric, pct};
 use crate::{
     collect::Snapshot,
     ui::{
@@ -133,11 +134,12 @@ impl PerformancePage {
             let rect = Rect::new(area.x, y, width, visible as u16);
             let selected = self.selected == index;
             if visible < 3 {
-                let mut label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
-                if row.item.is_none() || selected {
-                    label = label.bold();
+                if let Some(item) = &row.item {
+                    draw_child(frame, rect, row, item, selected, s);
+                } else {
+                    let label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
+                    frame.render_widget(label.bold().fg(row.category.color()), rect);
                 }
-                frame.render_widget(label, rect);
             } else {
                 self.cards.push((rect, index));
                 let data = self
@@ -156,6 +158,10 @@ impl PerformancePage {
                         .set_symbol("▎")
                         .set_fg(row.category.color());
                 }
+            } else if row.item.is_some() {
+                frame
+                    .buffer_mut()
+                    .set_style(rect, Style::new().bg(theme::palette().panel));
             }
         }
         // Without a scrollbar the divider is outside the interactive list.
@@ -166,6 +172,76 @@ impl PerformancePage {
         };
         self.scroll.draw(frame, scroll_area, len, self.offset);
     }
+}
+
+fn draw_child(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    row: &Row,
+    item: &Item,
+    selected: bool,
+    s: &Snapshot,
+) {
+    let color = row.category.color();
+    let mut label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
+    let width = label.width();
+    if selected {
+        label = label.bold().fg(color);
+    }
+    frame.render_widget(label, rect);
+    // Read only the latest sample. Building chart history for every core is costly.
+    let system = s.system.data.as_deref();
+    let usage = match item {
+        Item::Core(i) => system.and_then(|v| v.cores.get(*i).copied().flatten()),
+        Item::Ram => system.and_then(|v| v.memory_percent()),
+        Item::Swap => system.and_then(|v| usage_percent(v.swap_used, v.swap_total)),
+        Item::Device(id) if row.category == Category::Gpu => s
+            .gpus
+            .data
+            .as_ref()
+            .and_then(|rows| rows.iter().find(|v| v.id == *id))
+            .and_then(|v| v.usage),
+        Item::Device(_) => match row.disk_reading {
+            Some(DiskReading::Capacity(total)) => {
+                let capacity = crate::common::bytes(total).replace(".0 ", " ");
+                draw_reading(frame, rect, width, capacity);
+                return;
+            }
+            Some(DiskReading::Usage(usage)) => usage,
+            None => return,
+        },
+    }
+    .filter(|v| v.is_finite());
+    let Some(end) = draw_reading(frame, rect, width, pct(usage)) else {
+        return;
+    };
+    let Some(usage) = usage else { return };
+    // Reserve room for three-digit core indices and a full 100.0% reading.
+    let cells = end.saturating_sub(8 + (width as u16).max(10)).min(10);
+    if cells >= 3 {
+        let filled = (usage.clamp(0., 100.) * f32::from(cells) / 100.).round() as u16;
+        let bar = Line::from(vec![
+            "━".repeat(filled.into()).fg(color),
+            "─".repeat((cells - filled).into()).fg(theme::RULE),
+        ]);
+        frame.render_widget(bar, Rect::new(rect.x + end - 7 - cells, rect.y, cells, 1));
+    }
+}
+
+fn draw_reading(frame: &mut Frame<'_>, rect: Rect, width: usize, mut text: String) -> Option<u16> {
+    let end = rect.width.saturating_sub(1);
+    let available = usize::from(end).saturating_sub(width + 1);
+    if text.len() > available {
+        text.retain(|c| c != ' ');
+    }
+    if text.len() > available {
+        return None;
+    }
+    frame.render_widget(
+        Line::from(text).fg(theme::TEXT).right_aligned(),
+        Rect { width: end, ..rect },
+    );
+    Some(end)
 }
 
 fn draw_card(

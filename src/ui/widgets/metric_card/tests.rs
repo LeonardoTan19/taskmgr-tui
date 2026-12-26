@@ -15,12 +15,12 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         Series {
             name: "读取",
             color: palette().accent,
-            values: vec![(t(3), 23.), (t(2), 100.), (t(1), 50.)],
+            values: vec![(t(1), 50.), (t(2), 100.), (t(3), 23.)],
         },
         Series {
             name: "写入",
             color: Color::LightMagenta,
-            values: vec![(t(3), 100.), (t(2), 23.), (t(1), 50.), (now, 50.)],
+            values: vec![(now, 50.), (t(1), 50.), (t(2), 23.), (t(3), 100.)],
         },
     ];
     let mut terminal = test_terminal(4, 10);
@@ -58,6 +58,10 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         })
         .unwrap();
     let buf = terminal.backend().buffer();
+    assert!((0..40).all(|x| buf[(x, 2)].symbol() == " "));
+    if !crossterm::style::Colored::ansi_color_disabled_memoized() {
+        assert_eq!(buf[(1, 3)].symbol(), "─");
+    }
     for (label, color) in [("读", palette().accent), ("写", Color::LightMagenta)] {
         assert_eq!(
             buf.content
@@ -71,7 +75,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
 }
 
 #[test]
-fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
+fn chart_clock_holds_last_sample_and_does_not_restart_on_input() {
     let origin = Instant::now();
     let at = |ms| origin + Duration::from_millis(ms);
     let series = [Series {
@@ -99,12 +103,45 @@ fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
         (heights, next)
     };
     let first = render_at(2000, 5);
-    assert_eq!(first, (vec![0, 0, 2, 0, 1], Some(at(3000))));
+    assert_eq!(first, (vec![0, 0, 2, 1, 1], Some(at(3000))));
     assert_eq!(render_at(2999, 5), first);
-    assert_eq!(render_at(3000, 5), (vec![0, 2, 0, 1, 0], Some(at(4000))));
+    assert_eq!(render_at(3000, 5), (vec![0, 2, 1, 1, 1], Some(at(4000))));
     assert_eq!(render_at(3000, 9).1, Some(at(3500)));
-    assert_eq!(render_at(4001, 5).0, vec![1, 0, 1, 0, 0]);
+    assert_eq!(render_at(4001, 5).0, vec![1; 5]);
     assert_eq!(render_at(6001, 5), (vec![0; 5], None));
+}
+
+#[test]
+fn gaps_interpolate_between_samples_and_hold_at_the_live_edge() {
+    let origin = Instant::now();
+    let at = |ms| origin + Duration::from_millis(ms);
+    let window = Window {
+        origin,
+        now: at(8000),
+        span: Duration::from_secs(8),
+    };
+    let series = [Series {
+        name: "CPU",
+        color: palette().accent,
+        values: vec![
+            (at(6000), 25.),
+            (at(3100), 75.),
+            (at(3000), 100.),
+            (origin, 25.),
+        ],
+    }];
+    let mut term = test_terminal(9, 12);
+    term.draw(|frame| {
+        draw_bars(frame, frame.area(), &series, window, 100.);
+    })
+    .unwrap();
+    let buf = term.backend().buffer();
+    let heights: Vec<_> = (0..9)
+        .map(|x| (0..12).filter(|&y| buf[(x, y)].symbol() != " ").count())
+        .collect();
+    // The middle column opens at 100% and closes at 75%.
+    assert_eq!(heights, [3, 6, 9, 12, 7, 5, 3, 3, 3]);
+    assert_eq!(buf[(3, 0)].symbol(), "⢸");
 }
 
 #[test]
@@ -131,6 +168,11 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
         })
         .unwrap();
         let buf = term.backend().buffer();
+        // The next column repeats the latest sample, not the peak or range.
+        for y in 0..4 {
+            let expected = if a == 100. || y == 3 { "⣿" } else { " " };
+            assert_eq!(buf[(4, y)].symbol(), expected);
+        }
         assert_eq!(buf[(3, 3)].symbol(), "⣿");
         for y in 0..3 {
             assert_eq!(buf[(3, y)].symbol(), "⢸");
@@ -164,6 +206,7 @@ fn network_chart_has_left_scale_and_solid_bars_without_grid() {
         })
         .unwrap();
     let buf = terminal.backend().buffer();
+    assert_eq!(buf[(0, 0)].fg, theme::TEXT);
     assert_eq!(buf[(0, 8)].symbol(), "0");
     for y in 3..=8 {
         assert_eq!(buf[(24, y)].symbol(), " ");

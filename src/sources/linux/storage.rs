@@ -156,6 +156,7 @@ impl Layout {
                 id: b.id.clone(),
                 name: format!("{} {}", b.name, b.model).trim_end().to_owned(),
                 layout: DiskLayout {
+                    short_name: Some(b.name.clone()),
                     kind: b.kind,
                     parent: b.parent.as_ref().and_then(|p| ids.get(p).copied()).cloned(),
                     backing: b.backing.clone(),
@@ -193,7 +194,10 @@ mod tests {
         };
         let layout = Layout {
             blocks: vec![
-                block("sda", "8:0"),
+                Block {
+                    model: "Example SSD".into(),
+                    ..block("sda", "8:0")
+                },
                 Block {
                     parent: Some("sda".into()),
                     kind: DiskKind::Partition,
@@ -229,6 +233,8 @@ mod tests {
                 },
             )]),
         );
+        assert_eq!(rows[0].layout.short_name.as_deref(), Some("sda"));
+        assert_eq!(rows[0].name, "sda Example SSD");
         assert_eq!(rows[0].layout.unallocated, Some(10));
         assert_eq!(rows[0].read_bytes, Some(123));
         assert_eq!(rows[0].time, Some(DiskTime::BusyMs(30)));

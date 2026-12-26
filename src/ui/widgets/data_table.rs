@@ -203,6 +203,9 @@ impl<K: Copy + Eq> DataTable<K> {
             &mut TableState::default().with_selected(selected),
         );
         self.draw_separators(frame, area, line_count);
+        if let Some(header) = area.rows().next() {
+            frame.buffer_mut().set_style(header, theme::RULE_UNDERLINE);
+        }
         if let Some(i) = selected {
             highlight_row(
                 frame,

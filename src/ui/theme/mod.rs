@@ -1,7 +1,7 @@
 mod palette;
 pub use palette::{Palette, configure, palette};
 
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 
 pub(super) const MUTED: Color = Color::Indexed(250);
 const BASE: u8 = 41;
@@ -23,6 +23,9 @@ pub(super) const fn highlight_background(bg: Color) -> Color {
 
 pub(super) const TEXT: Color = Color::Rgb(244, 244, 244);
 pub(super) const RULE: Color = Color::Rgb(76, 76, 76);
+pub(super) const RULE_UNDERLINE: Style = Style::new()
+    .add_modifier(Modifier::UNDERLINED)
+    .underline_color(RULE);
 pub(super) const SELECTION_MARKER: &str = "› ";
 
 impl Palette {

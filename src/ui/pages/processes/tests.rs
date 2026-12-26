@@ -676,13 +676,15 @@ fn multirow_headers_highlight_the_whole_column_in_each_theme() {
         for x in table.left()..table.right() {
             let spacer = &buf[(x, table.y - 2)];
             assert_eq!(spacer.symbol(), " ");
-            assert!(!spacer.modifier.contains(Modifier::UNDERLINED));
+            assert!(spacer.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(spacer.underline_color, crate::ui::theme::RULE);
             let summary = &buf[(x, table.y - 1)];
             let title = &buf[(x, table.y)];
             assert_eq!(summary.bg, theme::CONTENT);
             assert_eq!(title.bg, theme::CONTENT);
             assert!(!summary.modifier.contains(Modifier::UNDERLINED));
-            assert!(!title.modifier.contains(Modifier::UNDERLINED));
+            assert!(title.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(title.underline_color, crate::ui::theme::RULE);
         }
         for pair in columns.windows(2) {
             let x = pair[0].0.right();

@@ -92,6 +92,7 @@ impl DiskSource for Disks {
                 volume(
                     d,
                     DiskLayout {
+                        short_name: Some(d.mount_point().to_string_lossy().into_owned()),
                         parent,
                         ..Default::default()
                     },

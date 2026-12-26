@@ -31,6 +31,7 @@ pub enum Unit {
 pub struct Series {
     pub color: Color,
     pub name: &'static str,
+    /// Newest first, so the first sample in each column is its closing value.
     pub values: Vec<(Instant, f64)>,
 }
 
@@ -137,14 +138,7 @@ pub fn draw_metric(
     ])
     .areas(area);
     let detail = Paragraph::new(metric.detail.as_str());
-    frame.render_widget(
-        if network {
-            detail.fg(theme::palette().accent)
-        } else {
-            detail.bold()
-        },
-        summary,
-    );
+    frame.render_widget(detail.bold().fg(theme::TEXT), summary);
     if metric.series.is_empty() || chart.height < 4 || chart.width < 18 {
         return None;
     }
@@ -239,8 +233,9 @@ fn draw_bars(
     );
     let boundary = window.now - phase;
     let mut populated = false;
-    let mut columns = vec![None::<(f64, f64)>; width * series.len()];
+    let mut columns = vec![None::<(f64, f64, bool)>; width * series.len()];
     for (i, curve) in series.iter().enumerate() {
+        let mut newer = None;
         for &(t, value) in &curve.values {
             if t > window.now || window.now.duration_since(t) > window.span {
                 continue;
@@ -249,7 +244,16 @@ fn draw_bars(
             let offset = age.as_nanos().div_ceil(step.as_nanos());
             let x = (width - 1).saturating_sub(offset as usize);
             populated = true;
-            let (low, high) = columns[x * series.len() + i].get_or_insert((value, value));
+            // Walk backwards from the live edge. Between occupied columns,
+            // connect the older column's last sample to the newer one's first.
+            let (right, target) = newer.unwrap_or((width, value));
+            for col in x + 1..right {
+                let fraction = (col - x) as f64 / (right - x) as f64;
+                let estimate = value + (target - value) * fraction;
+                columns[col * series.len() + i] = Some((estimate, estimate, true));
+            }
+            newer = Some((x, value));
+            let (low, high, _) = columns[x * series.len() + i].get_or_insert((value, value, false));
             *low = low.min(value);
             *high = high.max(value);
         }
@@ -263,20 +267,20 @@ fn draw_bars(
     let dots_for = |value: f64| (value / max * dots).round().clamp(1., dots) as u32;
     for (x, column) in columns.chunks_exact(series.len()).enumerate() {
         bars.clear();
-        bars.extend(
-            column
-                .iter()
-                .enumerate()
-                .filter_map(|(i, v)| v.map(|(low, high)| (high, low, i))),
-        );
-        bars.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let Some(&(peak, _, _)) = bars.last() else {
+        for (i, sample) in column.iter().enumerate() {
+            if let Some((low, high, estimated)) = *sample {
+                bars.push((high, low, i, estimated));
+            }
+        }
+        // At equal heights a real sample takes precedence over an estimate.
+        bars.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
+        let Some(&(peak, _, _, _)) = bars.last() else {
             continue;
         };
         // Keep the full height even if two boundaries fall in the same cell.
         let peak_dots = dots_for(peak);
         let mut filled = 0;
-        for &(high, low, i) in &bars {
+        for &(high, low, i, _) in &bars {
             let height = dots_for(high).div_ceil(4);
             let low_dots = if low == high {
                 peak_dots

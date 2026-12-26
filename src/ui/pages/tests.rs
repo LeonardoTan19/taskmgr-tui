@@ -756,7 +756,8 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert_eq!(title.bg, ratatui::style::Color::Reset);
         assert_ne!(title.bg, palette().panel);
         assert!(title.modifier.contains(Modifier::BOLD));
-        assert!(!title.modifier.contains(Modifier::UNDERLINED));
+        assert!(title.modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(title.underline_color, crate::ui::theme::RULE);
         assert!(!pages.mouse(mouse(Down(Left), 1, header)));
         assert!(pages.mouse(mouse(Moved, 2, header)));
         pages.show(&mut terminal, &ctx);
@@ -787,6 +788,24 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             assert_eq!(buf[(2, 2)].symbol(), "b");
             assert_eq!(buf[(0, 2)].symbol(), "▎");
+        }
+    }
+}
+
+#[test]
+fn performance_and_tables_share_a_blank_underlined_spacer() {
+    let snapshot = crate::collect::Snapshot::default();
+    let ctx = PageCtx::test(&snapshot);
+    let mut pages = Pages::default();
+    let mut terminal = test_terminal(100, 24);
+    for tab in [Tab::Performance, Tab::Services] {
+        pages.switch_to(tab);
+        pages.show(&mut terminal, &ctx);
+        for x in 15..100 {
+            let cell = &terminal.backend().buffer()[(x, 3)];
+            assert_eq!(cell.symbol(), " ");
+            assert!(cell.modifier.contains(ratatui::style::Modifier::UNDERLINED));
+            assert_eq!(cell.underline_color, crate::ui::theme::RULE);
         }
     }
 }
