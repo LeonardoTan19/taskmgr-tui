@@ -26,7 +26,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
     let mut terminal = test_terminal(4, 10);
     terminal
         .draw(|frame| {
-            draw_bars(frame, frame.area(), &series, window, 100.);
+            draw_bars(frame, frame.area(), &series, window, 100., true);
         })
         .unwrap();
     let buf = terminal.backend().buffer();
@@ -90,7 +90,7 @@ fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
         let mut next = None;
         terminal
             .draw(|frame| {
-                next = draw_bars(frame, frame.area(), &series, window, 100.);
+                next = draw_bars(frame, frame.area(), &series, window, 100., true);
             })
             .unwrap();
         let buf = terminal.backend().buffer();
@@ -128,7 +128,7 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
         }];
         let mut term = test_terminal(5, 4);
         term.draw(|f| {
-            draw_bars(f, f.area(), &series, window, 100.);
+            draw_bars(f, f.area(), &series, window, 100., true);
         })
         .unwrap();
         let buf = term.backend().buffer();
@@ -136,5 +136,40 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
         for y in 0..3 {
             assert_eq!(buf[(3, y)].symbol(), "⢸");
         }
+    }
+}
+
+#[test]
+fn network_chart_has_left_scale_and_solid_bars_without_grid() {
+    let now = Instant::now();
+    let window = Window {
+        origin: now,
+        now,
+        span: Duration::from_secs(60),
+    };
+    let metric = Metric {
+        detail: "Network".into(),
+        readings: Default::default(),
+        status: None,
+        unit: Unit::NetworkRate,
+        series: vec![Series {
+            name: "Rx",
+            color: palette().accent,
+            values: vec![(now, 100.)],
+        }],
+    };
+    let mut terminal = test_terminal(48, 10);
+    terminal
+        .draw(|f| {
+            draw_metric(f, f.area(), &metric, window);
+        })
+        .unwrap();
+    let buf = terminal.backend().buffer();
+    assert_eq!(buf[(0, 8)].symbol(), "0");
+    for y in 3..=8 {
+        assert_eq!(buf[(24, y)].symbol(), " ");
+        assert_eq!(buf[(47, y)].symbol(), "⣿");
+        assert_eq!(buf[(47, y)].fg, palette().accent);
+        assert_eq!(buf[(47, y)].bg, Color::Reset);
     }
 }

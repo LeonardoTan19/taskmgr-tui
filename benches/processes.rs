@@ -75,6 +75,7 @@ fn processes(c: &mut Criterion) {
         message: None,
         confirm: None,
         recording: None,
+        sidebar_collapsed: false,
         termination: "",
     };
     let mut pages = Pages::default();

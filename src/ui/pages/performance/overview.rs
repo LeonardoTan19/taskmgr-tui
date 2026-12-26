@@ -131,19 +131,13 @@ impl PerformancePage {
             let y = area.y + (top - self.offset) as u16;
             let visible = lines.end.min(bottom) - top;
             let rect = Rect::new(area.x, y, width, visible as u16);
-            let active = self.selected == index;
-            if active {
+            if self.selected == index {
                 frame
                     .buffer_mut()
                     .set_style(rect, theme::palette().selected_row());
             }
             if visible < 3 {
-                let marker = if active {
-                    theme::SELECTION_MARKER
-                } else {
-                    "  "
-                };
-                let mut label = Line::from(vec![marker.into(), row.label.as_str().into()]);
+                let mut label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
                 if row.item.is_none() {
                     label = label.bold();
                 }
@@ -155,7 +149,7 @@ impl PerformancePage {
                 .metrics
                 .entry(index)
                 .or_insert_with(|| metric(s, row, window));
-            let next = draw_card(frame, rect, row, data, window, active);
+            let next = draw_card(frame, rect, row, data, window);
             self.next_column = self.next_column.into_iter().chain(next).min();
         }
         self.scroll.draw(frame, area, len, self.offset);
@@ -168,15 +162,11 @@ fn draw_card(
     row: &Row,
     data: &Metric,
     window: Window,
-    active: bool,
 ) -> Option<Instant> {
     // Leave 13 columns for either a category label or a directional rate.
     let plot = Rect::new(rect.x + 1, rect.y, rect.width - 15, 3);
     let text = Rect::new(plot.right() + 1, rect.y, 13, 3);
     let color = row.category.color();
-    if active {
-        frame.render_widget("›".fg(color), rect);
-    }
     let warning = matches!(data.status, Some(Status::Warning(_) | Status::Error(_)));
     let mut label = Line::from(row.label.as_str());
     if label.width() > usize::from(text.width) {

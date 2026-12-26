@@ -1,12 +1,13 @@
 //! Resolve controls in display order. Hover and left-click share the same target.
 use super::{InputLayer, Pages, Tab, page::PageAction};
-use crate::ui::{Control, widgets::tabs};
+use crate::ui::{Control, theme, widgets::tabs};
 use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
 use ratatui::layout::Rect;
 
 enum Target {
     Control(Control),
     Tab(Tab),
+    ToggleSidebar,
     Body,
 }
 
@@ -23,6 +24,12 @@ impl Pages {
         let input = self.current().input();
         if self.entered != Some(self.active) {
             return None;
+        }
+        if layer == InputLayer::Page && self.tab_bar.height > 1 {
+            let toggle = tabs::toggle_button(self.tab_bar);
+            if toggle.contains((x, y).into()) {
+                return Some((toggle, Target::ToggleSidebar));
+            }
         }
         if layer == InputLayer::Page && self.tab_bar.contains((x, y).into()) {
             if self.tab_bar.height > 1 {
@@ -67,10 +74,9 @@ impl Pages {
         None
     }
 
-    fn hover_target(&self) -> Option<Rect> {
+    fn hover_target(&self) -> Option<(Rect, Target)> {
         let (x, y) = self.pointer?;
-        let (area, _) = self.target(x, y)?;
-        (!area.is_empty()).then_some(area)
+        self.target(x, y).filter(|(area, _)| !area.is_empty())
     }
 
     pub(crate) fn clear_hover(&mut self) {
@@ -80,11 +86,23 @@ impl Pages {
     pub(super) fn paint_hover(&mut self, frame: &mut ratatui::Frame<'_>) {
         use ratatui::style::{Color, Modifier};
         // Resolve again after layout or live data changes under a stationary pointer.
-        self.hovered = self.hover_target();
-        let Some(area) = self.hovered else {
+        let target = self.hover_target();
+        self.hovered = target.as_ref().map(|(area, _)| *area);
+        let Some((area, target)) = target else {
             return;
         };
-        let colors = crate::ui::theme::palette();
+        let performance_item = self.active == Tab::Performance
+            && self.settings.is_none()
+            && matches!(target, Target::Body);
+        let table_row = area.width > 1
+            && matches!(target, Target::Body)
+            && self.settings.is_none()
+            && self
+                .current()
+                .input()
+                .header_row
+                .is_some_and(|y| area.y > y);
+        let colors = theme::palette();
         let area = area.intersection(frame.area());
         let buffer = frame.buffer_mut();
         let monochrome = crossterm::style::Colored::ansi_color_disabled_memoized();
@@ -95,12 +113,16 @@ impl Pages {
                 cell.fg = Color::Reset;
                 cell.bg = Color::Reset;
                 cell.modifier.insert(Modifier::REVERSED);
+            } else if table_row {
+                if cell.bg == Color::Reset || cell.bg == theme::CONTENT {
+                    cell.bg = theme::ROW_HOVER;
+                }
             } else if cell.bg == Color::Reset
                 || cell.bg == colors.panel
                 || cell.bg == crate::ui::theme::CONTENT
             {
                 cell.bg = colors.hover;
-            } else {
+            } else if !performance_item {
                 cell.modifier.insert(Modifier::UNDERLINED);
             }
         }
@@ -109,7 +131,7 @@ impl Pages {
     pub(crate) fn mouse(&mut self, event: MouseEvent) -> bool {
         if event.kind == Moved {
             self.pointer = Some((event.column, event.row));
-            return self.hover_target() != self.hovered;
+            return self.hover_target().map(|(area, _)| area) != self.hovered;
         }
         if !matches!(
             event.kind,
@@ -119,6 +141,10 @@ impl Pages {
         }
         if event.kind == Down(Left) {
             match self.target(event.column, event.row) {
+                Some((_, Target::ToggleSidebar)) => {
+                    self.sidebar_collapsed = !self.sidebar_collapsed;
+                    return true;
+                }
                 Some((_, Target::Tab(tab))) => {
                     return self.switch_to(tab);
                 }

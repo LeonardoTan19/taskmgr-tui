@@ -11,7 +11,7 @@ use ratatui::{
     },
     style::{Color, Stylize},
     text::{Line, Span},
-    widgets::Paragraph,
+    widgets::{Block, Paragraph},
 };
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,7 @@ pub enum Unit {
     Percent,
     Bytes(f64),
     Rate,
+    NetworkRate,
 }
 pub struct Series {
     pub color: Color,
@@ -78,7 +79,47 @@ pub fn draw_trend(
     metric: &Metric,
     window: Window,
 ) -> Option<Instant> {
-    draw_bars(frame, plot, &metric.series, window, metric.max())
+    draw_bars(frame, plot, &metric.series, window, metric.max(), false)
+}
+
+fn network_plot(
+    frame: &mut Frame<'_>,
+    chart: Rect,
+    mut legend: Line<'_>,
+    top: String,
+    window: Window,
+) -> Rect {
+    if legend.width() + 10 <= chart.width as usize {
+        legend.spans.insert(0, Span::raw(tr("performance.history")));
+    }
+    let block = Block::new()
+        .borders(ratatui::widgets::Borders::TOP)
+        .title(legend);
+    let inner = block.inner(chart);
+    frame.render_widget(block, chart);
+    let [body, time] = Layout::vertical([Fill(1), Length(1)]).areas(inner);
+    let label_width = if top.len() + 9 <= body.width as usize {
+        top.len() as u16 + 1
+    } else {
+        0
+    };
+    let [labels, plot] = Layout::horizontal([Length(label_width), Fill(1)]).areas(body);
+    if label_width > 0 {
+        frame.render_widget(Line::from(top).dark_gray(), labels);
+        if labels.height > 1 {
+            frame.render_widget(
+                Line::from("0").dark_gray(),
+                Rect::new(labels.x, labels.bottom() - 1, labels.width, 1),
+            );
+        }
+    }
+    let [left, right] = Layout::horizontal([Fill(1), Length(4)]).areas(time);
+    frame.render_widget(
+        Line::from(format!("-{}s", window.span.as_secs_f64())).dark_gray(),
+        left,
+    );
+    frame.render_widget(Line::from(tr("performance.now")).dark_gray(), right);
+    plot
 }
 
 pub fn draw_metric(
@@ -87,28 +128,46 @@ pub fn draw_metric(
     metric: &Metric,
     window: Window,
 ) -> Option<Instant> {
-    let inset = u16::from(area.width >= 44);
+    let network = matches!(metric.unit, Unit::NetworkRate);
+    let inset = u16::from(!network && area.width >= 44);
     let area = Rect::new(area.x + inset, area.y, area.width - 2 * inset, area.height);
     let [summary, chart] = Layout::vertical([
         Length((metric.detail.lines().count() as u16).min(area.height)),
         Fill(1),
     ])
     .areas(area);
-    frame.render_widget(Paragraph::new(metric.detail.as_str()).bold(), summary);
+    let detail = Paragraph::new(metric.detail.as_str());
+    frame.render_widget(
+        if network {
+            detail.fg(theme::palette().accent)
+        } else {
+            detail.bold()
+        },
+        summary,
+    );
     if metric.series.is_empty() || chart.height < 4 || chart.width < 18 {
         return None;
     }
     // Keep the key outside the plot, including when the graph is short.
     let mut legend = Line::default();
     for series in &metric.series {
-        legend.push_span(Span::raw(format!("● {}  ", series.name)).fg(series.color));
+        let label = if network {
+            format!("●{} ", series.name)
+        } else {
+            format!("● {}  ", series.name)
+        };
+        legend.push_span(Span::raw(label).fg(series.color));
     }
     let max = metric.max();
     let top = match metric.unit {
         Unit::Percent => "100%".into(),
         Unit::Bytes(_) => bytes(max as u64),
-        Unit::Rate => rate(Some(max as u64)),
+        Unit::Rate | Unit::NetworkRate => rate(Some(max as u64)),
     };
+    if network {
+        let plot = network_plot(frame, chart, legend, top, window);
+        return draw_bars(frame, plot, &metric.series, window, max, false);
+    }
     let [mut key, plot, time] = Layout::vertical([Length(1), Fill(1), Length(1)]).areas(chart);
     let duration = format!("-{}s", window.span.as_secs_f64());
     // Move the scale between the time labels when the legend needs the whole key.
@@ -134,7 +193,7 @@ pub fn draw_metric(
     let [left, right] = Layout::horizontal([Fill(1), Length(4)]).areas(time);
     frame.render_widget(Line::from(duration).fg(theme::MUTED), left);
     frame.render_widget(Line::from(tr("performance.now")).fg(theme::MUTED), right);
-    draw_bars(frame, plot, &metric.series, window, max)
+    draw_bars(frame, plot, &metric.series, window, max, true)
 }
 
 fn draw_grid(frame: &mut Frame<'_>, plot: Rect) {
@@ -164,6 +223,7 @@ fn draw_bars(
     series: &[Series],
     window: Window,
     max: f64,
+    shade: bool,
 ) -> Option<Instant> {
     if plot.is_empty() || series.is_empty() || window.span.is_zero() {
         return None;
@@ -202,7 +262,8 @@ fn draw_bars(
     let mut bars = Vec::with_capacity(series.len());
     let dots = f64::from(plot.height) * 4.;
     let dots_for = |value: f64| (value / max * dots).round().clamp(1., dots) as u32;
-    let shaded = plot.height > 3 && !crossterm::style::Colored::ansi_color_disabled_memoized();
+    let shaded =
+        shade && plot.height > 3 && !crossterm::style::Colored::ansi_color_disabled_memoized();
     for (x, column) in columns.chunks_exact(series.len()).enumerate() {
         bars.clear();
         bars.extend(

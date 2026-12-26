@@ -31,17 +31,17 @@ pub(super) fn metric(
                 window,
                 d,
                 tr("performance.network.receive"),
-                Category::Network.color(),
+                palette().accent,
                 |r| peak(r.selected(id).map(|pair| pair[0])).map(|v| v as f64),
             ),
             series(
                 window,
                 d,
                 tr("performance.network.send"),
-                palette().accent,
+                palette().secondary,
                 |r| peak(r.selected(id).map(|pair| pair[1])).map(|v| v as f64),
             ),
         ],
-        unit: Unit::Rate,
+        unit: Unit::NetworkRate,
     }
 }

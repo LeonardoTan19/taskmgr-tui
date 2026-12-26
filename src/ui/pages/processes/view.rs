@@ -57,13 +57,16 @@ impl ProcessPage {
         });
         let current = self.selected(ctx.snapshot);
         let filtered = !self.view.filter.is_empty();
-        let desktop = layout::navigation(area).is_some();
+        let desktop = layout::desktop(area);
         let show_status = warning.is_some()
             || ctx.message.is_some()
             || self.table_input.focused.is_some()
             || self.on_group()
             || (current.is_none() && !self.visible.is_empty());
-        let [title, body, status, keys] = self.view.filter.regions(area, show_status);
+        let [title, body, status, keys] =
+            self.view
+                .filter
+                .regions(area, show_status, ctx.sidebar_collapsed);
         let [outer, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
@@ -101,7 +104,7 @@ impl ProcessPage {
             ""
         };
         let count = self.visible.len();
-        tabs::draw(
+        tabs::draw_table_title(
             frame,
             title,
             Tab::Processes,

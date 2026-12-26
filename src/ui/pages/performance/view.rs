@@ -44,8 +44,11 @@ impl PerformancePage {
             .metrics
             .entry(self.selected)
             .or_insert_with(|| metric(ctx.snapshot, selected, window));
-        let [title, body, status, keys] =
-            layout::page_regions(area, ctx.message.is_some() || metric.status.is_some());
+        let [title, body, status, keys] = layout::page_regions(
+            area,
+            ctx.message.is_some() || metric.status.is_some(),
+            ctx.sidebar_collapsed,
+        );
         tabs::draw(frame, title, Tab::Performance, ctx, String::new());
         let columns = layout::sidebar(body);
         let [list, detail] = columns.unwrap_or_else(|| {
@@ -68,7 +71,7 @@ impl PerformancePage {
             status,
             keys,
             warning,
-            toolbar: layout::navigation(area).map(|_| title),
+            toolbar: layout::desktop(area).then_some(title),
         }
         .draw(
             frame,

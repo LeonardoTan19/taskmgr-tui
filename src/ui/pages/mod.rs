@@ -42,6 +42,7 @@ macro_rules! register_pages {
             body_visible: bool,
             readonly: bool,
             confirming: bool,
+            sidebar_collapsed: bool,
             tab_bar: ratatui::layout::Rect,
             pub(crate) help: Option<help::Help>,
         }
@@ -144,8 +145,12 @@ impl Pages {
             self.paint_hover(frame);
             return;
         }
+        let ctx = &PageCtx {
+            sidebar_collapsed: self.sidebar_collapsed,
+            ..*ctx
+        };
         let area = frame.area();
-        if super::layout::navigation(area).is_some() {
+        if super::layout::desktop(area) {
             frame.buffer_mut().set_style(
                 area,
                 ratatui::style::Style::new()

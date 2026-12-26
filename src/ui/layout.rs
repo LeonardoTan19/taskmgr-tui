@@ -13,16 +13,26 @@ fn split(area: Rect, title: u16, status: bool) -> [Rect; 4] {
 }
 
 /// The navigation and the content share one breakpoint for drawing and hit testing.
-pub(super) fn navigation(screen: Rect) -> Option<Rect> {
-    if screen.width < 80 || screen.height < 18 {
+pub(super) fn desktop(screen: Rect) -> bool {
+    screen.width >= 80 && screen.height >= 18
+}
+
+pub(super) fn navigation(screen: Rect, collapsed: bool) -> Option<Rect> {
+    if !desktop(screen) {
         return None;
     }
-    let width = if screen.width >= 108 { 20 } else { 15 };
+    let width = if collapsed {
+        5
+    } else if screen.width >= 108 {
+        20
+    } else {
+        15
+    };
     Some(Rect::new(screen.x, screen.y + 2, width, screen.height - 2))
 }
 
-pub(super) fn page_regions(screen: Rect, status: bool) -> [Rect; 4] {
-    let Some(nav) = navigation(screen) else {
+pub(super) fn page_regions(screen: Rect, status: bool, collapsed: bool) -> [Rect; 4] {
+    let Some(nav) = navigation(screen, collapsed) else {
         return regions(screen, status);
     };
     let content = Rect::new(nav.right(), nav.y, screen.width - nav.width, nav.height);

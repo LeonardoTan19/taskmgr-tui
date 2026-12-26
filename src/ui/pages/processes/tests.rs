@@ -657,6 +657,75 @@ fn drag_scrollbar_then_click_and_fold_a_tree() {
 }
 
 #[test]
+fn multirow_headers_highlight_the_whole_column_in_each_theme() {
+    use crate::ui::{Pages, testing::mouse, theme};
+    use crossterm::event::MouseEventKind::Moved;
+    use ratatui::style::Modifier;
+
+    let data = snapshot(vec![row(1, 1)]);
+    let ctx = PageCtx::test(&data);
+    let mut term = test_terminal(120, 24);
+    for name in ["default", "amber", "violet"] {
+        theme::configure(name, true);
+        let colors = theme::palette();
+        let mut pages = Pages::default();
+        pages.show(&mut term, &ctx);
+        let columns = pages.processes.table_input.columns.clone();
+        let buf = term.backend().buffer();
+        let table = pages.processes.table;
+        for x in table.left()..table.right() {
+            let spacer = &buf[(x, table.y - 2)];
+            assert_eq!(spacer.symbol(), " ");
+            assert!(spacer.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(spacer.underline_color, theme::RULE);
+            let summary = &buf[(x, table.y - 1)];
+            let title = &buf[(x, table.y)];
+            assert_eq!(summary.bg, theme::CONTENT);
+            assert_eq!(title.bg, theme::CONTENT);
+            assert!(!summary.modifier.contains(Modifier::UNDERLINED));
+            assert!(title.modifier.contains(Modifier::UNDERLINED));
+            assert_eq!(title.underline_color, theme::RULE);
+        }
+        for pair in columns.windows(2) {
+            let x = pair[0].0.right();
+            assert_eq!(x + 1, pair[1].0.x);
+            for y in table.y - 1..=table.y + 1 {
+                assert_eq!(buf[(x, y)].symbol(), "│");
+                assert_eq!(buf[(x, y)].fg, theme::RULE);
+            }
+            assert_eq!(buf[(x, table.y + 2)].symbol(), " ");
+        }
+        let second = columns[1].0.x;
+        for (i, &(mut rect, _)) in columns.iter().enumerate() {
+            let label_x = rect.x;
+            let end = columns.get(i + 1).map_or(rect.right(), |(next, _)| next.x);
+            rect.x = if i == 0 { table.left() } else { rect.x - 1 };
+            rect.width = end - rect.x;
+            assert_eq!(rect.height, 2);
+            assert!(pages.mouse(mouse(Moved, label_x, rect.y)));
+            pages.show(&mut term, &ctx);
+            assert!(!pages.mouse(mouse(Moved, rect.right() - 1, rect.y + 1)));
+            let buf = term.backend().buffer();
+            if i == 0 {
+                assert_eq!(buf[(second, rect.y)].bg, theme::CONTENT);
+                assert_eq!(buf[(rect.x - 1, rect.y)].bg, colors.panel);
+            }
+            for x in rect.left()..rect.right() {
+                assert_eq!(buf[(x, table.y)].underline_color, theme::RULE);
+            }
+            for pos in rect.positions() {
+                let cell = &buf[pos];
+                if !cell.modifier.contains(Modifier::REVERSED) {
+                    assert_eq!(cell.bg, colors.hover);
+                    assert_ne!(cell.bg, buf[(0, rect.y)].bg);
+                }
+            }
+        }
+    }
+    theme::configure("default", true);
+}
+
+#[test]
 fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes() {
     use crate::ui::{Dialog, Pages, testing::mouse};
     use crossterm::event::{
@@ -1078,6 +1147,40 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
 }
 
 #[test]
+fn selected_row_keeps_border_while_filter_or_help_is_open() {
+    use crate::ui::{FilterAction, Pages, theme};
+    use ratatui::style::Modifier;
+    let data = snapshot(vec![row(1, 1), row(2, 2)]);
+    let ctx = PageCtx::test(&data);
+    let mut pages = Pages::default();
+    let mut term = test_terminal(120, 24);
+    pages.show(&mut term, &ctx);
+    pages.handle(PageAction::Down, &ctx);
+    let mut check = |pages: &mut Pages| {
+        pages.show(&mut term, &ctx);
+        let table = pages.processes.table;
+        let y = table.y + 2;
+        let buf = term.backend().buffer();
+        assert_eq!(buf[(table.x + 2, y)].bg, theme::ROW_SELECTED);
+        for x in [table.x, table.right() - 1] {
+            assert_eq!(buf[(x, y)].symbol(), "│");
+        }
+        for line in [y - 1, y] {
+            assert!(buf[(table.x, line)].modifier.contains(Modifier::UNDERLINED));
+        }
+    };
+    check(&mut pages);
+    pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
+    check(&mut pages);
+    pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
+    check(&mut pages);
+    pages.toggle_help();
+    check(&mut pages);
+    pages.toggle_help();
+    check(&mut pages);
+}
+
+#[test]
 fn resource_shading_preserves_selection_and_missing_values() {
     use crate::{
         core::SystemInfo,
@@ -1112,15 +1215,22 @@ fn resource_shading_preserves_selection_and_missing_values() {
     let mem = x(super::tree::Sort::Memory);
     let buf = term.backend().buffer();
     assert_eq!(buf[(cpu, 8)].bg, theme::CONTENT);
-    assert_eq!(buf[(20, 6)].symbol(), "›");
+    for y in [6, 7] {
+        assert_eq!(buf[(cpu - 1, y)].symbol(), "│");
+        assert_eq!(buf[(mem - 1, y)].symbol(), "│");
+        for x in cpu - 1..mem {
+            assert_eq!(buf[(x, y)].bg, buf[(cpu, y)].bg);
+        }
+    }
+    assert_eq!(buf[(20, 6)].symbol(), "│");
     for col in [cpu, mem] {
-        assert_ne!(buf[(col, 6)].bg, theme::palette().selection);
+        assert_ne!(buf[(col, 6)].bg, theme::ROW_SELECTED);
         assert_ne!(buf[(col, 6)].bg, buf[(col, 7)].bg);
     }
     pages.handle(PageAction::End, &ctx);
     pages.show(&mut term, &ctx);
     let buf = term.backend().buffer();
-    assert_eq!(buf[(cpu, 8)].bg, theme::palette().selection);
+    assert_eq!(buf[(cpu, 8)].bg, theme::ROW_SELECTED);
     for col in [cpu, mem] {
         assert_ne!(buf[(col, 6)].bg, buf[(col, 7)].bg);
     }
@@ -1130,6 +1240,6 @@ fn resource_shading_preserves_selection_and_missing_values() {
     let buf = term.backend().buffer();
     for col in [cpu, mem] {
         assert_eq!(buf[(col, 6)].bg, theme::CONTENT);
-        assert_eq!(buf[(col, 8)].bg, theme::palette().selection);
+        assert_eq!(buf[(col, 8)].bg, theme::ROW_SELECTED);
     }
 }

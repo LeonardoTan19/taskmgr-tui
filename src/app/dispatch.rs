@@ -79,6 +79,7 @@ impl State {
                     confirm: None,
                     message: None,
                     recording: None,
+                    sidebar_collapsed: false,
                     termination: "",
                 };
                 let Some(intent) = self.pages.handle(action, &ctx) else {

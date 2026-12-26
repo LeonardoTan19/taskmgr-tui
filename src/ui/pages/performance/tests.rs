@@ -527,6 +527,37 @@ fn overview_keeps_real_rates_gaps_and_stale_warnings() {
 }
 
 #[test]
+fn selected_performance_items_keep_their_highlight_without_arrows_or_underlines() {
+    use crate::ui::{Pages, Tab, testing::mouse, theme};
+    use crossterm::event::MouseEventKind::Moved;
+    use ratatui::style::Modifier;
+
+    let snapshot = Snapshot::default();
+    let ctx = PageCtx::test(&snapshot);
+    for (width, height, x, y) in [(100, 24, 15, 4), (76, 12, 0, 1)] {
+        let mut pages = Pages {
+            active: Tab::Performance,
+            ..Default::default()
+        };
+        let mut term = test_terminal(width, height);
+        pages.show(&mut term, &ctx);
+        let cell = &term.backend().buffer()[(x, y)];
+        assert_eq!(cell.bg, theme::palette().selection);
+        assert_ne!(cell.symbol(), "›");
+        assert!(pages.mouse(mouse(Moved, x, y)));
+        pages.show(&mut term, &ctx);
+        let area = pages.hovered.unwrap();
+        for pos in area.positions() {
+            assert!(
+                !term.backend().buffer()[pos]
+                    .modifier
+                    .contains(Modifier::UNDERLINED)
+            );
+        }
+    }
+}
+
+#[test]
 fn overview_maps_whole_cards_and_scroll_track_across_resizes() {
     use crate::ui::{Page, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};

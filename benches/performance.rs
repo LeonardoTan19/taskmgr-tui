@@ -48,6 +48,7 @@ fn performance(c: &mut Criterion) {
             message: None,
             confirm: None,
             recording: None,
+            sidebar_collapsed: false,
             termination: "",
         };
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

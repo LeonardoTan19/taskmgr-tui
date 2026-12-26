@@ -69,6 +69,10 @@ fn rail_items(area: Rect) -> impl Iterator<Item = (Tab, Rect)> {
     })
 }
 
+pub fn toggle_button(rail: Rect) -> Rect {
+    Rect::new(rail.x + 1, rail.y - 2, 3, 1)
+}
+
 pub fn settings_button(rail: Rect) -> Rect {
     Rect::new(rail.x + 1, rail.bottom() - 2, rail.width - 2, 1)
 }
@@ -133,7 +137,7 @@ pub fn tab_at(
 }
 
 pub fn area(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
-    if let Some(rail) = layout::navigation(screen) {
+    if let Some(rail) = layout::navigation(screen, ctx.sidebar_collapsed) {
         return rail;
     }
     if !layout::fits(screen, Tab::Processes) {
@@ -152,8 +156,28 @@ fn split_recording<'a>(width: u16, ctx: &PageCtx<'a>) -> (u16, &'a str) {
     (width.saturating_sub(Span::raw(badge).width() as u16), badge)
 }
 
+pub fn draw_table_title(
+    frame: &mut Frame<'_>,
+    title: Rect,
+    active: Tab,
+    ctx: &PageCtx<'_>,
+    info: String,
+) {
+    let mut rows = title.rows();
+    if let Some(heading) = rows.next() {
+        draw(frame, heading, active, ctx, info);
+    }
+    // The bottom edge of the blank spacer sits flush against the table header.
+    if let Some(spacer) = rows.next() {
+        frame.buffer_mut().set_style(
+            spacer,
+            Style::new().underlined().underline_color(theme::RULE),
+        );
+    }
+}
+
 pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, info: String) {
-    if let Some(rail) = layout::navigation(frame.area()) {
+    if let Some(rail) = layout::navigation(frame.area(), ctx.sidebar_collapsed) {
         draw_rail(frame, rail, active, ctx, area, info);
         return;
     }
@@ -207,8 +231,17 @@ fn draw_rail(
     buf.set_style(top, chrome);
     buf.set_style(title, Style::new().bg(theme::CONTENT).fg(theme::TEXT));
     frame.render_widget(
-        Line::from(vec!["  ▂▅▇ ".fg(p.accent), tr("app.name").bold()]),
+        Line::from(vec!["      ".into(), tr("app.name").bold()]),
         top,
+    );
+    let toggle = if ctx.sidebar_collapsed {
+        " » "
+    } else {
+        " « "
+    };
+    frame.render_widget(
+        toggle.fg(p.accent).bg(p.selection).bold(),
+        toggle_button(rail),
     );
     let mut badges = Line::default();
     if let Some(rec) = ctx.recording {
@@ -229,7 +262,9 @@ fn draw_rail(
             Tab::Sessions => "♙",
             Tab::Network => "⇄",
         };
-        let text = if rect.width >= 18 {
+        let text = if ctx.sidebar_collapsed {
+            format!("{icon} ")
+        } else if rect.width >= 18 {
             format!(" {icon}  {label}")
         } else {
             format!(" {label}")
@@ -242,11 +277,13 @@ fn draw_rail(
         line.push_span(text);
         frame.render_widget(line, rect);
     }
-    let prefix = if rail.width >= 20 { "  ⚙  " } else { "  " };
-    frame.render_widget(
-        Line::from(format!("{prefix}{}", tr("settings.title"))),
-        settings_button(rail),
-    );
+    let settings = if ctx.sidebar_collapsed {
+        Line::from(" ⚙ ")
+    } else {
+        let prefix = if rail.width >= 20 { "  ⚙  " } else { "  " };
+        Line::from(format!("{prefix}{}", tr("settings.title")))
+    };
+    frame.render_widget(settings, settings_button(rail));
     let heading = Line::from(vec![
         "  ".into(),
         active.labels().0.bold(),

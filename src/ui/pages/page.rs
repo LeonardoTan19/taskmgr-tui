@@ -44,12 +44,14 @@ impl PageIntent {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum Dialog<'a> {
     Process(&'a ProcessRow, Option<usize>),
     Change(&'a Change),
 }
 
 pub struct PageCtx<'a> {
+    pub sidebar_collapsed: bool,
     pub snapshot: &'a Snapshot,
     pub readonly: bool,
     pub message: Option<&'a str>,

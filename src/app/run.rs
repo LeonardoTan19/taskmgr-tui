@@ -175,6 +175,7 @@ fn run_loop(
                 recording: recording.as_deref(),
                 message: notice.as_ref().map(|(text, _)| text.as_str()),
                 confirm: state.pending.as_ref().map(|p| p.dialog()),
+                sidebar_collapsed: false,
                 termination: tr(if cfg!(windows) {
                     "processes.confirmation.force"
                 } else {

@@ -26,6 +26,7 @@ pub struct PageInput<'a> {
     pub editing: bool,
     pub confirming: bool,
     pub scroll: Option<&'a ScrollArea>,
+    pub header_row: Option<u16>,
     pub regions: Option<&'a dyn Regions>,
 }
 impl<'a> PageInput<'a> {
@@ -36,6 +37,7 @@ impl<'a> PageInput<'a> {
             editing: false,
             confirming: false,
             scroll: None,
+            header_row: None,
             regions: None,
         }
     }
@@ -56,7 +58,8 @@ impl<'a> PageInput<'a> {
             editing,
             confirming,
             scroll: Some(&table.scroll),
-            regions: Some(&table.columns),
+            header_row: table.columns.first().map(|(r, _)| r.bottom() - 1),
+            regions: Some(table),
         }
     }
     pub fn body(&self, x: u16, y: u16) -> Option<Rect> {

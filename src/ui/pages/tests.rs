@@ -216,7 +216,7 @@ fn list_pages_keep_independent_filters_and_selections() {
         let y = if tab == Tab::Startup {
             10
         } else {
-            (2..11).find(|&y| buf[(0, y)].symbol() == "›").unwrap()
+            (2..11).find(|&y| buf[(0, y)].symbol() == "│").unwrap()
         };
         (if tab == Tab::Startup { 0 } else { 2 }..80)
             .map(|x| buf[(x, y)].symbol())
@@ -256,6 +256,45 @@ fn hover_respects_help_and_clears_on_keyboard_navigation() {
     assert!(!pages.mouse(mouse(MouseEventKind::Moved, 16, 23)));
     assert!(!pages.mouse(mouse(MouseEventKind::Moved, 1, 0)));
     assert!(pages.mouse(mouse(MouseEventKind::Moved, 20, 11)));
+}
+
+#[test]
+fn sidebar_toggle_preserves_navigation_across_resizes() {
+    use crate::{collect::Snapshot, config::keys::Binding, ui::Control};
+    let snapshot = Snapshot::default();
+    let ctx = PageCtx::test(&snapshot);
+    let mut pages = Pages::default();
+    let mut wide = test_terminal(120, 24);
+    let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
+    pages.show(&mut wide, &ctx);
+    assert_eq!(wide.backend().buffer()[(2, 0)].symbol(), "«");
+    assert!(pages.mouse(click(2, 0)));
+    pages.show(&mut wide, &ctx);
+    let buf = wide.backend().buffer();
+    assert_eq!(buf[(2, 0)].symbol(), "»");
+    assert_eq!(buf[(2, 4)].symbol(), "∿");
+    assert_eq!(buf[(5, 3)].symbol(), " ");
+    assert!(
+        buf[(5, 3)]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED)
+    );
+    assert_eq!(buf[(5, 3)].underline_color, crate::ui::theme::RULE);
+    assert_eq!(
+        pages.shortcut(click(2, 22)),
+        Some(Control::Key(Binding::Settings))
+    );
+    assert!(pages.mouse(click(2, 4)));
+    assert_eq!(pages.active, Tab::Performance);
+
+    pages.show(&mut test_terminal(79, 24), &ctx);
+    assert_eq!(pages.tab_bar.height, 1);
+    pages.show(&mut wide, &ctx);
+    assert_eq!(pages.tab_bar.width, 5);
+    assert!(pages.mouse(click(2, 0)));
+    pages.show(&mut wide, &ctx);
+    assert_eq!(pages.tab_bar.width, 20);
+    assert_eq!(pages.active, Tab::Performance);
 }
 
 #[test]
@@ -385,6 +424,13 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         let buf = term.backend().buffer();
         assert_ne!(buf[(0, 3)].style(), original[(0, 3)].style());
         assert_ne!(buf[(78, 3)].style(), original[(78, 3)].style());
+        if !buf[(0, 3)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+        {
+            assert_eq!(buf[(0, 3)].bg, crate::ui::theme::ROW_HOVER);
+            assert_eq!(buf[(78, 3)].bg, crate::ui::theme::ROW_HOVER);
+        }
         assert_eq!(buf[(79, 3)], original[(79, 3)]);
         assert_eq!(buf[(0, 2)], original[(0, 2)]);
         assert!(!pages.mouse(mouse(Moved, 70, 3)));
@@ -396,13 +442,33 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
         );
         assert!(pages.mouse(mouse(Moved, 1, 1)));
         pages.show(&mut term, &ctx);
+        let buf = term.backend().buffer();
+        for x in 0..=2 {
+            assert_ne!(buf[(x, 1)].style(), original[(x, 1)].style());
+        }
+        assert!(!pages.mouse(mouse(Moved, 2, 1)));
+        assert!(pages.mouse(mouse(Moved, 79, 1)));
+        pages.show(&mut term, &ctx);
         assert_eq!(term.backend().buffer(), &original);
         assert!(pages.mouse(mouse(ScrollDown, 5, 3)));
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Down(Left), 10, 4)));
         pages.show(&mut term, &ctx);
         let buf = term.backend().buffer();
-        assert_eq!(buf[(0, 4)].symbol(), "›");
+        let accent = crate::ui::theme::palette().accent;
+        for x in [0, 78] {
+            assert_eq!(buf[(x, 4)].symbol(), "│");
+            assert_eq!(buf[(x, 4)].fg, accent);
+        }
+        for y in [3, 4] {
+            for x in 0..79 {
+                let cell = &buf[(x, y)];
+                assert!(cell.modifier.contains(ratatui::style::Modifier::UNDERLINED));
+                assert_eq!(cell.underline_color, accent);
+            }
+            assert_ne!(buf[(79, y)].underline_color, accent);
+        }
+        assert_eq!(buf[(2, 4)].bg, crate::ui::theme::ROW_SELECTED);
         let name = (2..9).map(|x| buf[(x, 4)].symbol()).collect::<String>();
         assert_eq!(name, "item-05");
         assert!(pages.mouse(mouse(Down(Left), 79, 8)));
@@ -624,8 +690,9 @@ fn recording_and_notices_keep_the_last_row_visible() {
                         .contains(crate::i18n::tr("app.readonly_badge").trim())
                 );
                 let y = h - 2 - u16::from(message.is_some() || w < 54);
-                let left = crate::ui::layout::navigation(buf.area).map_or(0, |nav| nav.right());
-                assert_eq!(buf[(left, y)].symbol(), "›");
+                let left =
+                    crate::ui::layout::navigation(buf.area, false).map_or(0, |nav| nav.right());
+                assert_eq!(buf[(left, y)].symbol(), "│");
                 assert_eq!(
                     (left + 2..left + 9)
                         .map(|x| buf[(x, y)].symbol())
@@ -692,8 +759,13 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         pages.show(&mut terminal, &ctx);
         let header = if tab == Tab::Processes { 2 } else { 1 };
         let title = &terminal.backend().buffer()[(2, header)];
-        assert_eq!(title.bg, palette().panel);
-        assert!(title.modifier.contains(Modifier::BOLD));
+        assert_eq!(title.bg, ratatui::style::Color::Reset);
+        assert_ne!(title.bg, palette().panel);
+        assert!(
+            title
+                .modifier
+                .contains(Modifier::BOLD | Modifier::UNDERLINED)
+        );
         assert!(!pages.mouse(mouse(Down(Left), 1, header)));
         assert!(pages.mouse(mouse(Moved, 2, header)));
         pages.show(&mut terminal, &ctx);
@@ -703,7 +775,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             let buf = terminal.backend().buffer();
             assert_eq!(buf[(2, 2)].symbol(), "a");
-            assert_eq!(buf[(0, 3)].symbol(), "›");
+            assert_eq!(buf[(0, 3)].symbol(), "│");
         }
         pages.handle(PageAction::Header, &ctx);
         pages.show(&mut terminal, &ctx);
@@ -723,7 +795,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert!((2..40).any(|x| buf[(x, header)].symbol() == "↓"), "{tab:?}");
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
             assert_eq!(buf[(2, 2)].symbol(), "b");
-            assert_eq!(buf[(0, 2)].symbol(), "›");
+            assert_eq!(buf[(0, 2)].symbol(), "│");
         }
     }
 }

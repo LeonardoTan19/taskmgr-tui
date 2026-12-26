@@ -11,7 +11,7 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Flex, Layout, Rect},
-    style::Stylize,
+    style::{Style, Stylize},
     text::Line,
     widgets::{Cell, HighlightSpacing, Row, Table, TableState},
 };
@@ -67,6 +67,31 @@ impl<K> Default for DataTable<K> {
     }
 }
 
+const MARKER_WIDTH: u16 = 2;
+
+impl<K> super::input::Regions for DataTable<K> {
+    fn at(&self, x: u16, y: u16) -> Option<Rect> {
+        // A separator occupies a full terminal cell. Include both bordering
+        // cells in the highlight, but keep sorting tied to the label bounds.
+        for (i, (rect, _)) in self.columns.iter().enumerate() {
+            let left = if i == 0 {
+                rect.x.saturating_sub(MARKER_WIDTH)
+            } else {
+                self.columns[i - 1].0.right()
+            };
+            let right = self
+                .columns
+                .get(i + 1)
+                .map_or(rect.right(), |(next, _)| next.x);
+            let area = Rect::new(left, rect.y, right - left, rect.height);
+            if !rect.is_empty() && area.contains((x, y).into()) {
+                return Some(area);
+            }
+        }
+        None
+    }
+}
+
 impl<K: Copy + Eq> DataTable<K> {
     pub fn viewport(
         &mut self,
@@ -94,12 +119,18 @@ impl<K: Copy + Eq> DataTable<K> {
         frame: &mut Frame<'_>,
         area: Rect,
         headings: impl Iterator<Item = Heading<K>> + Clone,
-        rows: impl Iterator<Item = Row<'a>>,
+        rows: impl ExactSizeIterator<Item = Row<'a>>,
         selected: Option<usize>,
     ) {
+        // Keep the right border clear of cell text and the scrollbar.
+        let bounds = area;
+        let area = Rect {
+            width: bounds.width.saturating_sub(1),
+            ..bounds
+        };
         // Match ratatui's fixed selection marker and column spacing.
         let [_, body] =
-            Layout::horizontal([Constraint::Length(2), Constraint::Fill(1)]).areas(area);
+            Layout::horizontal([Constraint::Length(MARKER_WIDTH), Constraint::Fill(1)]).areas(area);
         let cells = Layout::horizontal(headings.clone().map(|c| c.width))
             .flex(Flex::Start)
             .spacing(1)
@@ -144,12 +175,17 @@ impl<K: Copy + Eq> DataTable<K> {
                 cell.fg(theme::MUTED)
             }
         }))
-        .bold()
-        .bg(palette().panel);
+        .style(
+            Style::new()
+                .bold()
+                .underlined()
+                .underline_color(theme::RULE),
+        );
         // Apply selection before rendering cells so colored resource cells survive it.
+        let line_count = 1 + rows.len();
         let rows = rows.enumerate().map(|(i, row)| {
             if selected == Some(i) {
-                row.bg(palette().selection).fg(theme::TEXT).bold()
+                row.bg(theme::ROW_SELECTED).fg(theme::TEXT)
             } else {
                 row
             }
@@ -157,12 +193,55 @@ impl<K: Copy + Eq> DataTable<K> {
         let table = Table::new(rows, self.columns.iter().map(|(_, c)| c.width))
             .header(header)
             .highlight_spacing(HighlightSpacing::Always)
-            .highlight_symbol(theme::SELECTION_MARKER.fg(palette().accent));
+            .highlight_symbol("│ ".fg(palette().accent));
         frame.render_stateful_widget(
             table,
             area,
             &mut TableState::default().with_selected(selected),
         );
+        self.draw_separators(frame, area, line_count);
+        let buffer = frame.buffer_mut();
+        let right = bounds.right() - 1;
+        buffer[(right, bounds.y)].set_style(Style::new().underlined().underline_color(theme::RULE));
+        if let Some(index) = selected {
+            let y = bounds.y + 1 + index as u16;
+            let accent = palette().accent;
+            let edge = Style::new().underlined().underline_color(accent);
+            // The first row already shares a rule with the table heading.
+            if index > 0 {
+                buffer.set_style(Rect::new(bounds.x, y - 1, bounds.width, 1), edge);
+            }
+            buffer.set_style(Rect::new(bounds.x, y, bounds.width, 1), edge);
+            buffer[(right, y)]
+                .set_symbol("│")
+                .set_fg(accent)
+                .set_bg(theme::ROW_SELECTED);
+        }
+    }
+
+    fn draw_separators(&self, frame: &mut Frame<'_>, area: Rect, line_count: usize) {
+        // Use the table's existing gaps, preserving row backgrounds and header underlines.
+        let buffer = frame.buffer_mut();
+        for pair in self.columns.windows(2) {
+            let left = pair[0].0;
+            let right = pair[1].0;
+            if left.is_empty() || right.is_empty() || left.right() >= right.x {
+                continue;
+            }
+            for y in (area.top()..area.bottom()).take(line_count) {
+                let x = left.right();
+                let base = buffer[(x, y)].bg;
+                let left_bg = buffer[(x - 1, y)].bg;
+                let right_bg = buffer[(right.x, y)].bg;
+                // Adjacent heatmap cells share the divider. Prefer the left
+                // cell when both have their own background.
+                let bg = if left_bg != base { left_bg } else { right_bg };
+                buffer[(x, y)]
+                    .set_symbol("│")
+                    .set_fg(theme::RULE)
+                    .set_bg(bg);
+            }
+        }
     }
 
     /// Draw above the regular header, using its final widths after scrollbar layout.
@@ -172,27 +251,24 @@ impl<K: Copy + Eq> DataTable<K> {
         area: Rect,
         value: impl Fn(K) -> Option<Line<'static>>,
     ) {
-        frame
-            .buffer_mut()
-            .set_style(area, ratatui::style::Style::new().bg(palette().panel));
-        for (rect, column) in &mut self.columns {
-            let Some(line) = value(column.key) else {
-                continue;
-            };
+        for (i, (rect, column)) in self.columns.iter_mut().enumerate() {
+            // The entire column heading is one target, even without a total.
             let cell = Rect::new(rect.x, area.y, rect.width, 1);
-            if column.numeric {
-                // Clicking a total sorts the same column as clicking its title.
-                *rect = rect.union(cell);
-                let line = if self.order.is_some_and(|order| order.key == column.key) {
-                    line.fg(palette().accent)
-                } else {
-                    line
-                };
-                frame.render_widget(number(line, cell.width), cell);
-            } else {
+            *rect = rect.union(cell);
+            if let Some(mut line) = value(column.key) {
+                if column.numeric {
+                    if self.order.is_some_and(|order| order.key == column.key) {
+                        line = line.fg(palette().accent);
+                    }
+                    line = number(line, cell.width);
+                }
                 frame.render_widget(line, cell);
             }
+            if self.focused == Some(i) {
+                frame.buffer_mut().set_style(cell, palette().focused());
+            }
         }
+        self.draw_separators(frame, area, 1);
     }
 
     fn next(&self, i: usize) -> Order<K> {

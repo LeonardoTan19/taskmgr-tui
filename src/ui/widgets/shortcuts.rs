@@ -116,7 +116,7 @@ impl Shortcuts {
                 tail.push(item);
             }
         }
-        let desktop = crate::ui::layout::navigation(frame.area()).is_some();
+        let desktop = crate::ui::layout::desktop(frame.area());
         for &(key, label) in &self.menu[..local_count] {
             if (desktop && key == B::Filter)
                 || buttons

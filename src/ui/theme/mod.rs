@@ -5,6 +5,8 @@ use ratatui::style::{Color, Style};
 
 pub(super) const MUTED: Color = Color::Indexed(250);
 pub(super) const CONTENT: Color = Color::Rgb(41, 41, 41);
+pub(super) const ROW_HOVER: Color = Color::Rgb(50, 50, 50);
+pub(super) const ROW_SELECTED: Color = Color::Rgb(55, 55, 55);
 pub(super) const TEXT: Color = Color::Rgb(244, 244, 244);
 pub(super) const RULE: Color = Color::Rgb(76, 76, 76);
 pub(super) const SELECTION_MARKER: &str = "› ";

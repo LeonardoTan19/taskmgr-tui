@@ -220,11 +220,11 @@ mod tests {
         assert!(page.mouse(mouse(Down(Left), header[0].find("PID").unwrap() as u16, 1)));
         let [title, first, second, unknown] = render(&mut page, &snapshot, 50);
         assert!(title.contains("PID↑"));
-        assert!(first.contains("app2") && second.contains("app10") && second.starts_with('›'));
+        assert!(first.contains("app2") && second.contains("app10") && second.starts_with('│'));
         assert!(unknown.contains('?'));
         snapshot.endpoints.data = Some(vec![row(None), row(Some(10)), row(Some(2))].into());
         let [title, first, second, _] = render(&mut page, &snapshot, 120);
-        assert!(first.contains("app2") && second.starts_with('›'));
+        assert!(first.contains("app2") && second.starts_with('│'));
         assert!(page.mouse(mouse(Down(Left), title.find("PID").unwrap() as u16, 1)));
         let [title, first, _, unknown] = render(&mut page, &snapshot, 120);
         assert!(title.contains("PID↓") && first.contains("app10") && unknown.contains('?'));
@@ -275,6 +275,12 @@ mod tests {
         };
         for width in [120, 80] {
             let [header, first, second] = show(&mut page, width);
+            let column = |title: &str| {
+                let (prefix, _) = header
+                    .split_once(title)
+                    .unwrap_or_else(|| panic!("{header}"));
+                ratatui::text::Line::from(prefix).width()
+            };
             for (title, value) in [
                 ("Proto", "TCP"),
                 ("Local address", "192.168.123.123:45678"),
@@ -283,7 +289,7 @@ mod tests {
                 ("PID", "1234567"),
                 ("Process", "web app"),
             ] {
-                let start = header.find(title).unwrap_or_else(|| panic!("{header}"));
+                let start = column(title);
                 assert!(
                     first
                         .chars()
@@ -297,13 +303,13 @@ mod tests {
             assert!(
                 second
                     .chars()
-                    .skip(header.find("Remote address").unwrap())
+                    .skip(column("Remote address"))
                     .take(15)
                     .all(|c| c == ' ')
             );
         }
         page.handle(PageAction::Down, &ctx);
-        assert!(show(&mut page, 40)[2].contains('›'));
+        assert!(show(&mut page, 40)[2].starts_with('│'));
         for action in filter_actions(":12345") {
             page.handle(action, &ctx);
         }

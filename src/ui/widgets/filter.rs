@@ -23,17 +23,19 @@ impl<R> Default for FilterState<R> {
 }
 
 impl<R: Searchable> FilterState<R> {
-    pub fn regions(&self, area: Rect, status: bool) -> [Rect; 4] {
+    pub fn regions(&self, area: Rect, status: bool, collapsed: bool) -> [Rect; 4] {
         let show_status = if self.draft.is_some() {
-            layout::navigation(area).is_none()
+            !layout::desktop(area)
         } else {
             status || !self.is_empty()
         };
-        layout::page_regions(area, show_status)
+        layout::page_regions(area, show_status, collapsed)
     }
 
     pub fn draw_search(&self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) -> Option<Rect> {
-        layout::navigation(frame.area())?;
+        if !layout::desktop(frame.area()) {
+            return None;
+        }
         let area = super::tabs::search_box(frame.area(), ctx);
         let value = self.draft.as_deref().unwrap_or(self.text());
         super::tabs::search(frame, area, value, self.draft.is_some());

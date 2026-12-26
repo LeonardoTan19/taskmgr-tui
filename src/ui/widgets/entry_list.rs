@@ -237,11 +237,13 @@ impl<T: ListRow> EntryList<T> {
             || ctx.message.is_some()
             || self.visible.is_empty()
             || (tab != Tab::Startup && area.width < 54);
-        let [title, mut body, status, footer] = self.filter.regions(area, show_status);
+        let [title, mut body, status, footer] =
+            self.filter
+                .regions(area, show_status, ctx.sidebar_collapsed);
 
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);
         let (position, count) = self.position();
-        tabs::draw(frame, title, tab, ctx, format!("  {position}/{count}"));
+        tabs::draw_table_title(frame, title, tab, ctx, format!("  {position}/{count}"));
         if let Some(text) = banner {
             frame.render_widget(
                 ratatui::widgets::Paragraph::new(text).yellow(),
