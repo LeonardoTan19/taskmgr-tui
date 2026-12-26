@@ -61,8 +61,7 @@ impl ProcessPage {
         let show_status = warning.is_some()
             || ctx.message.is_some()
             || self.table_input.focused.is_some()
-            || self.on_group()
-            || (current.is_none() && !self.visible.is_empty());
+            || (current.is_none() && !self.on_group() && !self.visible.is_empty());
         let [title, body, status, keys] =
             self.view
                 .filter
@@ -185,7 +184,6 @@ impl ProcessPage {
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
-        let on_group = self.on_group();
         let footer = Footer {
             status,
             keys,
@@ -214,9 +212,6 @@ impl ProcessPage {
                         text.push_str(&msg!("processes.filter.descendants", state = state));
                     }
                     return text;
-                }
-                if on_group {
-                    return tr("processes.group_memory_hint").into();
                 }
                 msg!("processes.reselect_hint", keys = B::Up.hint_label())
             },
@@ -318,10 +313,13 @@ fn process_row(
             Value::Identifier(_) if group.is_some() => String::new(),
             Value::Identifier(id) => id.to_string(),
             Value::Percent(v) => format!("{v:.1}%"),
+            Value::Bytes(v) if matches!(column.field, Sort::Disk | Sort::Network) => {
+                crate::ui::widgets::metric_card::rate(Some(v))
+            }
             Value::Bytes(v) => bytes(v),
         });
         let mut text = value.unwrap_or_else(|| "—".into());
-        if column.field == Sort::Cpu && group.is_some_and(|g| g.partial) {
+        if text != "—" && group.is_some_and(|g| g.partial.contains(&column.field)) {
             text.insert(0, '~');
         }
         let style = match column.field {

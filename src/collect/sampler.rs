@@ -115,6 +115,10 @@ impl Sampler {
         };
         let mut sampler = Self::performance(plan, points.max(1))?;
         let store = &sampler.store;
+        store
+            .subscriptions
+            .process_rates
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         sampler.workers.extend([
             plan.worker(Sampling::Processes, |interval| {
                 Self::processes(
@@ -256,7 +260,8 @@ impl Sampler {
             move || {
                 let mut source = factory();
                 let mut inspector = crate::sources::Inspector::default();
-                move |_| {
+                let mut rates = super::traffic::ListRates::default();
+                move |interval| {
                     let request = requests.lock().unwrap().upgrade();
                     let demand = request
                         .as_ref()
@@ -269,6 +274,17 @@ impl Sampler {
                     if let Ok(rows) = &mut result {
                         let target = subscriptions.inspection.lock().unwrap().target;
                         inspector.enrich(rows, target);
+                        if target.is_none()
+                            && subscriptions
+                                .process_rates
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            rates.enrich(rows, interval);
+                        } else {
+                            rates = Default::default();
+                        }
+                    } else {
+                        rates = Default::default();
                     }
                     if result.is_ok() {
                         initial = ProcessDemand::List;
@@ -387,6 +403,10 @@ impl Sampler {
             active,
             recording,
         };
+        self.store.subscriptions.process_rates.store(
+            active == Domain::Processes,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let (target, connections) = inspection;
         let mut request = self.store.subscriptions.inspection.lock().unwrap();
         let changed_target = request.target != target;

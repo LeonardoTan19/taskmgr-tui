@@ -79,6 +79,8 @@ fn processes() -> Vec<ProcessRow> {
                 cpu_percent: Some(cpu / count as f32),
                 memory_bytes: ((mib as u64) << 20) / u64::from(count),
                 metrics: Some(Box::new(ProcessMetrics {
+                    disk_bps: Some(u64::from(pid % 17) * 8192),
+                    network_bps: Some(u64::from(pid % 5) * 1024),
                     application: (count > 1).then(|| Application {
                         owner_sid: "demo".into(),
                         window: i == 0,

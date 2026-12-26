@@ -33,6 +33,7 @@ pub use performance::{
 };
 pub use platform::config_path;
 pub(crate) use platform::endpoints;
+pub(crate) use platform::process::disk_reader;
 pub(crate) use platform::traffic;
 use platform::{service, session, startup};
 

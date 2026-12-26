@@ -66,6 +66,8 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 
 [采样器](../src/collect/sampler.rs)为每个刷新组安排独立线程，慢速进程枚举不会阻塞 CPU 曲线。
 当前页按配置间隔采样，后台页间隔乘以 `intervals.background_multiplier`（默认 2）。进程页和性能页共用系统采样线程，两个页面都按系统配置间隔更新 CPU 和内存。进程页只读取最新系统快照与状态，跳过性能历史。网络端点仅在网络页或进程详情的连接栏采样。
+进程列表在前台时由进程线程批量读取磁盘和 TCP 计数，按实例独立差分。Linux 读取 `/proc/<pid>/io`，Windows 读取 `SystemFullProcessInformation` 的磁盘计数。每轮按地址族共享 TCP 连接表，采样后复核进程实例。列表速率与详情、录制分别维护基线。
+
 [完整进程详情](../src/ui/pages/processes/inspector.rs)按 PID 和原生实例标识订阅。进程线程独立维护交互查看与录制的 I/O 基线，只有交互查看读取工作目录与命令行，这两个字段不会写入录制。页面按采样时间去重，最多保留 `history.points` 个数值样本。
 [端点线程](../src/collect/endpoints.rs)在枚举前后核对实例，并在发布时复核订阅。网络页保留完整结果，详情只接收该实例的端点。
 [进程流量线程](../src/collect/traffic.rs)仅在完整详情持有已核验的进程标识时运行，沿用网络采样间隔。采样前后复核原生实例标识。Linux 按目标进程的文件描述符匹配 SOCK_DIAG，按套接字 cookie 跟踪 TCP_INFO 计数器。Windows 按本地地址、远端地址和连接创建时间匹配，仅读取已有的 TCP EStats。先逐连接计算收发增量，再按单调时钟的实际间隔换算速率。关闭详情、切换实例、采集失败、计数回退或采样间隔过长都会使旧基线失效。

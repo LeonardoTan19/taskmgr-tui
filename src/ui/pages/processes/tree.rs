@@ -19,7 +19,7 @@ pub(super) struct Column {
 }
 
 impl Column {
-    const fn wide(self, width: u16) -> Self {
+    const fn sized(self, width: u16) -> Self {
         Self {
             width: Length(width),
             ..self
@@ -47,15 +47,40 @@ const CPU: Column = Column::new(Sort::Cpu, || "CPU", Length(7), 32);
 pub(super) const MEMORY: Column =
     Column::new(Sort::Memory, || tr("table.columns.memory"), Length(11), 46);
 const USER: Column = Column::new(Sort::User, || tr("table.columns.user"), Length(16), 64);
-const COLUMNS: &[Column] = &[NAME, PID, CPU, MEMORY, USER];
+const DISK: Column = Column::new(Sort::Disk, || tr("table.columns.disk"), Length(13), 80);
+const NETWORK: Column = Column::new(
+    Sort::Network,
+    || tr("table.columns.network"),
+    Length(13),
+    80,
+);
+const COLUMNS: &[Column] = &[NAME, PID, CPU, MEMORY, USER, DISK, NETWORK];
 
-// Keep the heatmap columns together at the right edge in the wide layout.
+// Narrow the user column before dropping the two rates together.
 pub(super) fn columns(width: u16, desktop: bool) -> &'static [Column] {
+    if (DISK.min_width..90).contains(&width) {
+        const COMPACT: &[Column] = &[NAME, PID, CPU, MEMORY, USER.sized(8), DISK, NETWORK];
+        const DESKTOP: &[Column] = &[NAME, PID, USER.sized(8), CPU, MEMORY, DISK, NETWORK];
+        return if desktop { DESKTOP } else { COMPACT };
+    }
     if !desktop || width < USER.min_width {
         return &COLUMNS[..COLUMNS.partition_point(|c| c.min_width <= width)];
     }
-    if width >= 78 {
-        const WIDE: &[Column] = &[NAME, PID, USER, CPU.wide(12), MEMORY.wide(15)];
+    if width >= 102 {
+        const FULL: &[Column] = &[
+            NAME,
+            PID,
+            USER,
+            CPU.sized(12),
+            MEMORY.sized(15),
+            DISK,
+            NETWORK,
+        ];
+        FULL
+    } else if width >= 90 {
+        &[NAME, PID, USER, CPU, MEMORY, DISK, NETWORK]
+    } else if width >= 78 {
+        const WIDE: &[Column] = &[NAME, PID, USER, CPU.sized(12), MEMORY.sized(15)];
         WIDE
     } else {
         &[NAME, PID, USER, CPU, MEMORY]

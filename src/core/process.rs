@@ -38,6 +38,9 @@ pub enum Termination {
 
 #[derive(Clone, Debug, Default)]
 pub struct ProcessMetrics {
+    // List rates have a separate baseline from inspection and recording.
+    pub disk_bps: Option<u64>,
+    pub network_bps: Option<u64>,
     pub profile: Option<Box<Profile>>,
     pub application: Option<Application>,
     pub exe: Option<String>,
@@ -107,6 +110,8 @@ process_fields! {
     Memory => "memory", Accessor::Bytes(|r| Some(r.memory_bytes));
     User => "user", Accessor::Text(|r| r.user.as_deref().map(Into::into));
     @named
+    Disk => "disk", Accessor::Bytes(|r| r.metrics.as_ref()?.disk_bps);
+    Network => "network", Accessor::Bytes(|r| r.metrics.as_ref()?.network_bps);
     ParentPid => "ppid", Accessor::Identifier(|r| r.parent);
 }
 

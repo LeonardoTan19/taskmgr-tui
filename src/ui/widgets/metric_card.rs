@@ -79,7 +79,7 @@ pub fn draw_trend(
     metric: &Metric,
     window: Window,
 ) -> Option<Instant> {
-    draw_bars(frame, plot, &metric.series, window, metric.max(), false)
+    draw_bars(frame, plot, &metric.series, window, metric.max())
 }
 
 fn network_plot(
@@ -166,7 +166,7 @@ pub fn draw_metric(
     };
     if network {
         let plot = network_plot(frame, chart, legend, top, window);
-        return draw_bars(frame, plot, &metric.series, window, max, false);
+        return draw_bars(frame, plot, &metric.series, window, max);
     }
     let [mut key, plot, time] = Layout::vertical([Length(1), Fill(1), Length(1)]).areas(chart);
     let duration = format!("-{}s", window.span.as_secs_f64());
@@ -193,7 +193,7 @@ pub fn draw_metric(
     let [left, right] = Layout::horizontal([Fill(1), Length(4)]).areas(time);
     frame.render_widget(Line::from(duration).fg(theme::MUTED), left);
     frame.render_widget(Line::from(tr("performance.now")).fg(theme::MUTED), right);
-    draw_bars(frame, plot, &metric.series, window, max, true)
+    draw_bars(frame, plot, &metric.series, window, max)
 }
 
 fn draw_grid(frame: &mut Frame<'_>, plot: Rect) {
@@ -223,7 +223,6 @@ fn draw_bars(
     series: &[Series],
     window: Window,
     max: f64,
-    shade: bool,
 ) -> Option<Instant> {
     if plot.is_empty() || series.is_empty() || window.span.is_zero() {
         return None;
@@ -262,8 +261,6 @@ fn draw_bars(
     let mut bars = Vec::with_capacity(series.len());
     let dots = f64::from(plot.height) * 4.;
     let dots_for = |value: f64| (value / max * dots).round().clamp(1., dots) as u32;
-    let shaded =
-        shade && plot.height > 3 && !crossterm::style::Colored::ansi_color_disabled_memoized();
     for (x, column) in columns.chunks_exact(series.len()).enumerate() {
         bars.clear();
         bars.extend(
@@ -291,19 +288,6 @@ fn draw_bars(
                 let cell = &mut buf[(plot.x + x as u16, plot.bottom() - 1 - y as u16)];
                 let color = series[i].color;
                 cell.set_char(symbol).set_fg(color);
-                // Keep the upper edge bright against a subdued fill. Unfilled
-                // halves of a cell still expose the column's minimum.
-                if shaded
-                    && y + 1 < height
-                    && let Color::Rgb(r, g, b) = color
-                {
-                    let tint = |v: u8| 30 + v / 4;
-                    let fill = Color::Rgb(tint(r), tint(g), tint(b));
-                    cell.set_fg(fill);
-                    if symbol == '⣿' {
-                        cell.set_bg(fill);
-                    }
-                }
             }
             filled = height;
         }

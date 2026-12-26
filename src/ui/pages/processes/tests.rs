@@ -1263,3 +1263,68 @@ fn resource_shading_preserves_selection_and_missing_values() {
         assert_eq!(buf[(col, 8)].bg, theme::ROW_HIGHLIGHT);
     }
 }
+
+#[test]
+fn group_navigation_keeps_viewport_and_marks_partial_rates_independently() {
+    crate::i18n::select("zh-CN");
+    let mut parent = app_row(10, 10, None, true, None, "u");
+    let mut child = app_row(11, 11, Some(10), false, None, "u");
+    parent.metrics.as_mut().unwrap().disk_bps = Some(1024);
+    parent.metrics.as_mut().unwrap().network_bps = Some(2048);
+    child.metrics.as_mut().unwrap().network_bps = Some(1024);
+    let data = snapshot(vec![parent, child]);
+    let mut page = ProcessPage::default();
+    page.set_mode(crate::config::ProcessMode::Apps);
+    page.on_snapshot(&data);
+    page.handle(PageAction::Home);
+    let screen = draw(&mut page, &data, 130, 22, None);
+    assert!(
+        screen.contains("磁盘") && screen.contains("网络"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("~1.0 KiB/s") && screen.contains("3.0 KiB/s"),
+        "{screen}"
+    );
+    assert!(!screen.contains("~3.0 KiB/s"));
+    let table = page.table;
+    for action in [PageAction::Down, PageAction::Up, PageAction::Down] {
+        page.handle(action);
+        draw(&mut page, &data, 130, 22, None);
+        assert_eq!(page.table, table);
+    }
+    assert!(!page.on_group());
+    let narrow = draw(&mut page, &data, 55, 12, None);
+    assert!(!narrow.contains("KiB/s"));
+}
+
+#[test]
+fn rate_sort_keeps_missing_last_and_filter_uses_bytes_per_second() {
+    use super::tree::Sort;
+    let mut a = row(1, 1);
+    let mut b = row(2, 2);
+    a.metrics = Some(Box::new(crate::core::ProcessMetrics {
+        disk_bps: Some(0),
+        network_bps: Some(2048),
+        ..Default::default()
+    }));
+    b.metrics = Some(Box::new(crate::core::ProcessMetrics {
+        disk_bps: Some(4096),
+        network_bps: Some(0),
+        ..Default::default()
+    }));
+    let data = snapshot(vec![a, b, row(3, 3)]);
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&data);
+    let order = |page: &ProcessPage| page.visible.iter().map(|v| v.index).collect::<Vec<_>>();
+    page.set_sort(Sort::Disk, false);
+    assert_eq!(order(&page), [1, 0, 2]);
+    page.set_sort(Sort::Network, false);
+    assert_eq!(order(&page), [0, 1, 2]);
+    page.set_sort(Sort::Network, true);
+    assert_eq!(order(&page), [1, 0, 2]);
+    for action in filter_actions("disk>=1KiB") {
+        page.handle(action);
+    }
+    assert_eq!(order(&page), [1]);
+}

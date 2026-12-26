@@ -26,7 +26,7 @@ fn bars_follow_the_smaller_series_at_each_sample() {
     let mut terminal = test_terminal(4, 10);
     terminal
         .draw(|frame| {
-            draw_bars(frame, frame.area(), &series, window, 100., true);
+            draw_bars(frame, frame.area(), &series, window, 100.);
         })
         .unwrap();
     let buf = terminal.backend().buffer();
@@ -35,9 +35,8 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         (1, Color::LightMagenta, palette().accent),
     ] {
         for y in 0..10 {
-            if y == 7 || y == 0 {
-                assert_eq!(buf[(x, y)].fg, if y == 7 { low } else { high });
-            }
+            assert_eq!(buf[(x, y)].fg, if y >= 7 { low } else { high });
+            assert_eq!(buf[(x, y)].bg, Color::Reset);
             assert_eq!(buf[(x, y)].symbol(), "⣿");
         }
     }
@@ -90,7 +89,7 @@ fn chart_clock_preserves_gaps_and_does_not_restart_on_input() {
         let mut next = None;
         terminal
             .draw(|frame| {
-                next = draw_bars(frame, frame.area(), &series, window, 100., true);
+                next = draw_bars(frame, frame.area(), &series, window, 100.);
             })
             .unwrap();
         let buf = terminal.backend().buffer();
@@ -128,7 +127,7 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
         }];
         let mut term = test_terminal(5, 4);
         term.draw(|f| {
-            draw_bars(f, f.area(), &series, window, 100., true);
+            draw_bars(f, f.area(), &series, window, 100.);
         })
         .unwrap();
         let buf = term.backend().buffer();

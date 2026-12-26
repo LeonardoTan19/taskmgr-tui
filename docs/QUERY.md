@@ -8,7 +8,7 @@
 
 | 页面 | 可用字段 | 示例 |
 |---|---|---|
-| 进程 | `name`、`user`、`pid`、`ppid`、`cpu`、`memory` | `name:worker`、`ppid=42`、`cpu>=10%`、`memory>512MiB` |
+| 进程 | `name`、`user`、`pid`、`ppid`、`cpu`、`memory`、`disk`、`network` | `name:worker`、`ppid=42`、`cpu>=10%`、`memory>512MiB`、`disk>=1MiB`、`network>0`（速率按每秒字节数比较） |
 | [启动项](KEYBINDINGS.md#启动项页) | `name`、`status`、`detail`（路径）、`source`、`scope` | `source=systemd`、`scope=machine`、`status=disabled`、`status=static`、`status=generated` |
 | 服务、用户 | `name`、`status`、`detail` | `status=运行中`、`detail:system` |
 | 网络 | `protocol`、`local`、`remote`、`ip`、`port`、`state`、`pid`、`name` | `port:443`、`state=LISTEN`、`remote:192.168.` |

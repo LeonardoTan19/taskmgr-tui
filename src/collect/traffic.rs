@@ -55,6 +55,79 @@ fn rates<K: Eq + Hash>(
     Some([rate(total[0])?, rate(total[1])?])
 }
 
+#[derive(Default)]
+pub(super) struct ListRates {
+    sampled: Option<Instant>,
+    previous: HashMap<ProcessTarget, ListCounters>,
+}
+
+struct ListCounters {
+    disk: Option<[u64; 2]>,
+    tcp: Option<Counters>,
+}
+
+impl ListRates {
+    pub fn enrich(&mut self, rows: &mut [crate::core::ProcessRow], interval: Duration) {
+        let mut tcp = sources::traffic::sample_many(
+            rows.iter()
+                .filter(|r| !r.exited && r.instance.is_some())
+                .map(|r| r.key.pid),
+        )
+        .unwrap_or_default();
+        let now = Instant::now();
+        let elapsed = self
+            .sampled
+            .replace(now)
+            .map(|t| now.duration_since(t))
+            .filter(|dt| super::diff::continuous(*dt, interval));
+        let disk = sources::disk_reader();
+        let mut next = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let Some(instance) = row.instance.filter(|_| !row.exited) else {
+                continue;
+            };
+            let target = ProcessTarget {
+                key: row.key,
+                instance,
+            };
+            let pid = row.key.pid;
+            let current = ListCounters {
+                disk: disk(pid),
+                tcp: tcp.remove(&pid).and_then(Result::ok),
+            };
+            // The pid must still refer to the instance from the list scan.
+            if !sources::verified(target) {
+                continue;
+            }
+            if let (Some(old), Some(dt)) = (self.previous.get(&target), elapsed) {
+                let disk = old.disk.zip(current.disk).and_then(|(a, b)| {
+                    let delta =
+                        u128::from(b[0].checked_sub(a[0])?) + u128::from(b[1].checked_sub(a[1])?);
+                    (delta * 1_000_000_000)
+                        .checked_div(dt.as_nanos())?
+                        .try_into()
+                        .ok()
+                });
+                let net = old
+                    .tcp
+                    .as_ref()
+                    .zip(current.tcp.as_ref())
+                    .and_then(|(a, b)| {
+                        let [rx, tx] = rates(a, b, dt)?;
+                        rx.checked_add(tx)
+                    });
+                if disk.is_some() || net.is_some() {
+                    let m = row.metrics.get_or_insert_with(Default::default);
+                    m.disk_bps = disk;
+                    m.network_bps = net;
+                }
+            }
+            next.insert(target, current);
+        }
+        self.previous = next;
+    }
+}
+
 pub(super) fn sampler(
     request: Arc<Mutex<Inspection>>,
 ) -> impl FnMut(Duration) -> Result<Traffic, SourceError> {
@@ -95,6 +168,47 @@ pub(super) fn sampler(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn list_rates_follow_live_loopback_and_reject_changed_instances() {
+        use crate::sources::{ProcessDemand, ProcessSource};
+        use std::{
+            io::{Read, Write},
+            net::{TcpListener, TcpStream},
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let mut source = sources::process_source();
+        // Linux defers identity verification for processes born in this clock tick.
+        let mut rows = (0..10)
+            .find_map(|_| {
+                let mut rows = source.sample(ProcessDemand::List).unwrap();
+                rows.retain(|r| r.key.pid == std::process::id() && r.instance.is_some());
+                if rows.is_empty() {
+                    std::thread::sleep(Duration::from_millis(20));
+                    return None;
+                }
+                Some(rows)
+            })
+            .unwrap();
+        let mut list = ListRates::default();
+        let interval = Duration::from_secs(1);
+        list.enrich(&mut rows, interval);
+        assert!(rows[0].metrics.is_none());
+        client.write_all(&[1; 4096]).unwrap();
+        server.read_exact(&mut [0; 4096]).unwrap();
+        list.sampled = Some(Instant::now() - interval);
+        list.enrich(&mut rows, interval);
+        let metrics = rows[0].metrics.take().unwrap();
+        assert!(metrics.network_bps.unwrap() > 0);
+        assert!(metrics.disk_bps.is_some());
+        rows[0].instance = Some(rows[0].instance.unwrap() ^ 1);
+        list.sampled = Some(Instant::now() - interval);
+        list.enrich(&mut rows, interval);
+        assert!(rows[0].metrics.is_none() && list.previous.is_empty());
+    }
+
     #[test]
     fn only_surviving_sockets_contribute_and_resets_leave_gaps() {
         let old = HashMap::from([(1, [10, 90]), (2, [5000, 6000]), (3, [1, 1])]);

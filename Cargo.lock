@@ -2180,6 +2180,7 @@ dependencies = [
  "criterion",
  "crossterm",
  "libc",
+ "ntapi",
  "ratatui",
  "rust-i18n",
  "serde",

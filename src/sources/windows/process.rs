@@ -112,6 +112,83 @@ fn open(pid: u32, access: u32) -> Result<OwnedHandle, u32> {
     }
 }
 
+// Generic process I/O also includes sockets and devices. Only publish disk
+// counters from the full process snapshot when the OS grants access.
+pub(crate) fn disk_reader() -> impl Fn(u32) -> Option<[u64; 2]> {
+    let rows = disk_snapshot().unwrap_or_default();
+    move |pid| rows.get(&pid).copied()
+}
+
+fn disk_snapshot() -> Option<std::collections::HashMap<u32, [u64; 2]>> {
+    use ntapi::ntexapi::{NtQuerySystemInformation, SystemFullProcessInformation};
+    let mut buf = Vec::<u64>::new();
+    for _ in 0..5 {
+        let mut used = 0;
+        let bytes = u32::try_from(buf.len() * 8).ok()?;
+        let ptr = if bytes == 0 {
+            std::ptr::null_mut()
+        } else {
+            buf.as_mut_ptr().cast()
+        };
+        // SAFETY: null on the size query, then an aligned writable buffer of bytes length.
+        let status = unsafe {
+            NtQuerySystemInformation(SystemFullProcessInformation, ptr, bytes, &mut used)
+        };
+        if status as u32 == 0xc0000004 && used > bytes && used <= 128 * 1024 * 1024 {
+            buf.resize((used as usize).div_ceil(8) + 8192, 0);
+            continue;
+        }
+        if status != 0 || used > bytes {
+            return None;
+        }
+        // SAFETY: used is bounded by the initialized allocation. Only read bytes.
+        let data = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), used as usize) };
+        return parse_disks(data);
+    }
+    None
+}
+
+fn parse_disks(mut data: &[u8]) -> Option<std::collections::HashMap<u32, [u64; 2]>> {
+    use ntapi::ntexapi::{
+        PROCESS_DISK_COUNTERS as Disk, SYSTEM_EXTENDED_THREAD_INFORMATION as Thread,
+        SYSTEM_PROCESS_INFORMATION as Process, SYSTEM_PROCESS_INFORMATION_EXTENSION as Extension,
+    };
+    use std::mem::offset_of;
+    let mut rows = std::collections::HashMap::new();
+    loop {
+        let next = u32::from_ne_bytes(data.get(..4)?.try_into().ok()?) as usize;
+        let row = if next == 0 { data } else { data.get(..next)? };
+        let word = |at| {
+            Some(u32::from_ne_bytes(
+                row.get(at..)?.get(..4)?.try_into().ok()?,
+            ))
+        };
+        let pid = word(offset_of!(Process, UniqueProcessId))?;
+        let threads = word(offset_of!(Process, NumberOfThreads))? as usize;
+        let extension =
+            offset_of!(Process, Threads).checked_add(threads.checked_mul(size_of::<Thread>())?)?;
+        let counters = row
+            .get(extension..)?
+            .get(offset_of!(Extension, DiskCounters)..)?;
+        let value = |at| {
+            Some(u64::from_ne_bytes(
+                counters.get(at..)?.get(..8)?.try_into().ok()?,
+            ))
+        };
+        rows.insert(
+            pid,
+            [
+                value(offset_of!(Disk, BytesRead))?,
+                value(offset_of!(Disk, BytesWritten))?,
+            ],
+        );
+        if next == 0 {
+            return Some(rows);
+        }
+        data = data.get(next..)?;
+    }
+}
+
 fn creation_time(handle: &OwnedHandle) -> Result<u64, SourceError> {
     let mut created = FILETIME::default();
     let mut exit = FILETIME::default();
@@ -252,4 +329,24 @@ impl Desktop {
             window: self.windows.contains(&pid),
         })
     }
+}
+
+#[test]
+fn disk_counters_follow_extended_threads_and_stay_within_each_entry() {
+    use ntapi::ntexapi::{
+        SYSTEM_EXTENDED_THREAD_INFORMATION as Thread, SYSTEM_PROCESS_INFORMATION as Process,
+    };
+    use std::mem::offset_of;
+    let offset = offset_of!(Process, Threads) + size_of::<Thread>();
+    let mut row = vec![0u8; offset + 40];
+    let threads = offset_of!(Process, NumberOfThreads);
+    let pid = offset_of!(Process, UniqueProcessId);
+    row[threads] = 1;
+    row[pid] = 55;
+    row[offset] = 13;
+    row[offset + 8] = 17;
+    assert_eq!(parse_disks(&row).unwrap()[&55], [13, 17]);
+    assert!(parse_disks(&row[..offset + 15]).is_none());
+    row[..4].copy_from_slice(&(offset as u32).to_ne_bytes());
+    assert!(parse_disks(&row).is_none());
 }

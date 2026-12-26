@@ -1,6 +1,6 @@
 use super::{
     state::identity,
-    tree::{View, Visible},
+    tree::{Sort, View, Visible},
 };
 use crate::core::{Application, ProcessRow};
 use std::collections::HashMap;
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 pub struct Summary {
     pub row: ProcessRow,
     pub count: usize,
-    pub partial: bool,
+    pub partial: Vec<Sort>,
 }
 
 fn metadata(row: &ProcessRow) -> Option<&Application> {
@@ -83,21 +83,40 @@ impl View {
             }
             let count = children.len();
             let mut total = rows[i].clone();
-            total.metrics = None;
             total.can_terminate = false;
             total.instance = None;
             total.cpu_percent = None;
             total.memory_bytes = 0;
-            let mut partial = false;
+            let mut partial = Vec::new();
+            let mut metrics = crate::core::ProcessMetrics::default();
             for &child in children.iter() {
                 let row = &rows[child];
                 if let Some(cpu) = row.cpu_percent {
                     *total.cpu_percent.get_or_insert(0.) += cpu;
-                } else {
-                    partial = true;
+                } else if !partial.contains(&Sort::Cpu) {
+                    partial.push(Sort::Cpu);
+                }
+                for (field, sum, value) in [
+                    (
+                        Sort::Disk,
+                        &mut metrics.disk_bps,
+                        row.metrics.as_ref().and_then(|m| m.disk_bps),
+                    ),
+                    (
+                        Sort::Network,
+                        &mut metrics.network_bps,
+                        row.metrics.as_ref().and_then(|m| m.network_bps),
+                    ),
+                ] {
+                    if let Some(v) = value {
+                        *sum = Some(sum.unwrap_or(0).saturating_add(v));
+                    } else if !partial.contains(&field) {
+                        partial.push(field);
+                    }
                 }
                 total.memory_bytes = total.memory_bytes.saturating_add(row.memory_bytes);
             }
+            total.metrics = Some(Box::new(metrics));
             children.retain(|&j| filter.matches(&rows[j]));
             if children.is_empty() {
                 continue;

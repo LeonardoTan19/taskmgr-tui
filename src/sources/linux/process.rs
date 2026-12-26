@@ -87,6 +87,20 @@ fn boot_ticks() -> Option<u64> {
     Some(ts.tv_sec as u64 * hz as u64 + ts.tv_nsec as u64 * hz as u64 / 1_000_000_000)
 }
 
+pub(crate) fn disk_reader() -> impl Fn(u32) -> Option<[u64; 2]> {
+    |pid| {
+        let io = fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+        let counter = |key: &str| {
+            io.lines()
+                .find_map(|line| line.strip_prefix(key))?
+                .trim()
+                .parse::<u64>()
+                .ok()
+        };
+        Some([counter("read_bytes:")?, counter("write_bytes:")?])
+    }
+}
+
 fn read_ticks(pid: u32) -> io::Result<u64> {
     let bytes = fs::read(format!("/proc/{pid}/stat"))?;
     parse_ticks(&bytes).ok_or_else(|| io::ErrorKind::InvalidData.into())

@@ -47,8 +47,18 @@ fn table(family: u16) -> Result<Vec<u64>, SourceError> {
 }
 
 pub(crate) fn sample(pid: u32) -> Result<Counters, SourceError> {
+    let mut out = sample_many([pid])?;
+    out.remove(&pid).ok_or(SourceError::Unavailable)?
+}
+
+pub(crate) fn sample_many(
+    pids: impl IntoIterator<Item = u32>,
+) -> Result<HashMap<u32, Result<Counters, SourceError>>, SourceError> {
     use super::endpoints::{v4, v6};
-    let mut out = Counters::new();
+    let mut out: HashMap<_, _> = pids
+        .into_iter()
+        .map(|pid| (pid, Ok(Counters::new())))
+        .collect();
     macro_rules! collect {
         ($family:ident,$table:ty,$ty:ty,$get:ident,$r:ident,$convert:expr) => {{
             let words = table($family)?;
@@ -65,7 +75,11 @@ pub(crate) fn sample(pid: u32) -> Result<Counters, SourceError> {
                     count,
                 )
             };
-            for $r in rows.iter().filter(|r| r.dwOwningPid == pid) {
+            for $r in rows {
+                let Some(result) = out.get_mut(&$r.dwOwningPid) else {
+                    continue;
+                };
+                let Ok(counters) = result else { continue };
                 let (row, local, remote) = $convert;
                 let mut rw = TCP_ESTATS_DATA_RW_v0::default();
                 let mut rod = TCP_ESTATS_DATA_ROD_v0::default();
@@ -87,12 +101,14 @@ pub(crate) fn sample(pid: u32) -> Result<Counters, SourceError> {
                     )
                 };
                 if code != 0 {
-                    return Err(error(code));
+                    *result = Err(error(code));
+                    continue;
                 }
                 if !rw.EnableCollection || $r.liCreateTimestamp == 0 {
-                    return Err(SourceError::Unavailable);
+                    *result = Err(SourceError::Unavailable);
+                    continue;
                 }
-                out.insert(
+                counters.insert(
                     (local, remote, $r.liCreateTimestamp),
                     [rod.DataBytesIn, rod.DataBytesOut],
                 );

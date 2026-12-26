@@ -1,5 +1,5 @@
-//! TCP payload counters in the current network namespace. Read only the
-//! selected process's descriptors and join socket inodes to SOCK_DIAG.
+//! TCP payload counters in the current network namespace. Join socket
+//! inodes to one SOCK_DIAG dump for the requested processes.
 use crate::core::SourceError;
 use std::{
     collections::{HashMap, HashSet},
@@ -32,13 +32,35 @@ fn sockets(pid: u32) -> Result<HashSet<u64>, SourceError> {
 }
 
 pub(crate) fn sample(pid: u32) -> Result<Counters, SourceError> {
-    if fs::read_link("/proc/self/ns/net").map_err(crate::sources::io_error)?
-        != fs::read_link(format!("/proc/{pid}/ns/net")).map_err(crate::sources::io_error)?
-    {
-        return Err(SourceError::Unsupported);
+    let mut out = sample_many([pid])?;
+    out.remove(&pid).ok_or(SourceError::Unavailable)?
+}
+
+pub(crate) fn sample_many(
+    pids: impl IntoIterator<Item = u32>,
+) -> Result<HashMap<u32, Result<Counters, SourceError>>, SourceError> {
+    let ns = fs::read_link("/proc/self/ns/net").map_err(crate::sources::io_error)?;
+    let mut owned = HashMap::<u64, Vec<u32>>::new();
+    let mut out = HashMap::new();
+    for pid in pids {
+        let read = || {
+            if ns
+                != fs::read_link(format!("/proc/{pid}/ns/net")).map_err(crate::sources::io_error)?
+            {
+                return Err(SourceError::Unsupported);
+            }
+            sockets(pid)
+        };
+        out.insert(
+            pid,
+            read().map(|ids| {
+                for id in ids {
+                    owned.entry(id).or_default().push(pid);
+                }
+                Counters::new()
+            }),
+        );
     }
-    let owned = sockets(pid)?;
-    let mut out = Counters::new();
     if owned.is_empty() {
         return Ok(out);
     }
@@ -112,8 +134,8 @@ fn read<const N: usize>(data: &[u8], offset: usize) -> Result<[u8; N], SourceErr
 fn parse(
     mut data: &[u8],
     seq: i32,
-    owned: &HashSet<u64>,
-    out: &mut Counters,
+    owned: &HashMap<u64, Vec<u32>>,
+    out: &mut HashMap<u32, Result<Counters, SourceError>>,
 ) -> Result<bool, SourceError> {
     while !data.is_empty() {
         let len = u32::from_ne_bytes(read(data, 0)?) as usize;
@@ -142,9 +164,9 @@ fn parse(
         }
         // inet_diag_msg ends with idiag_inode, followed by aligned attributes.
         let inode = u32::from_ne_bytes(read(msg, 68)?) as u64;
-        if !owned.contains(&inode) {
+        let Some(owners) = owned.get(&inode) else {
             continue;
-        }
+        };
         let cookie = u64::from_ne_bytes(read(msg, 44)?);
         let mut attrs = &msg[72..];
         let mut counters = None;
@@ -168,7 +190,11 @@ fn parse(
                 .get(size.next_multiple_of(4)..)
                 .ok_or(SourceError::Io)?;
         }
-        out.insert(cookie, counters.ok_or(SourceError::Unsupported)?);
+        for pid in owners {
+            if let Some(Ok(rows)) = out.get_mut(pid) {
+                rows.insert(cookie, counters.ok_or(SourceError::Unsupported)?);
+            }
+        }
     }
     Ok(false)
 }
@@ -206,7 +232,7 @@ mod tests {
     #[test]
     fn invalid_dump_is_not_zero_traffic() {
         for frame in [vec![0; 15], vec![0; 72]] {
-            assert!(parse(&frame, 0, &HashSet::new(), &mut Counters::new()).is_err());
+            assert!(parse(&frame, 0, &HashMap::new(), &mut HashMap::new()).is_err());
         }
     }
 }
