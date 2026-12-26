@@ -69,6 +69,7 @@ pub struct PerformancePage {
     pub(super) menu_height: usize,
     pub(super) card_height: usize,
     pub(in crate::ui) reuse_metric: bool,
+    pub(in crate::ui::pages) frozen_at: Option<std::time::Instant>,
     pub(super) origin: Option<std::time::Instant>,
     pub(in crate::ui) next_column: Option<std::time::Instant>,
     pub(in crate::ui) window: Option<std::time::Duration>,

@@ -5,6 +5,7 @@ pub use pages::{
     Pages, Tab,
     page::{Dialog, FilterAction, Page, PageAction, PageCtx, PageIntent},
     performance::PerformanceAction,
+    preview,
     processes::ProcessAction,
 };
 #[cfg(feature = "bench")]

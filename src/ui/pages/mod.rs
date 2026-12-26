@@ -3,6 +3,7 @@ mod network;
 pub mod page;
 pub(super) mod performance;
 mod pointer;
+pub mod preview;
 mod router;
 pub(crate) use router::Route;
 pub(super) mod processes;
@@ -49,6 +50,10 @@ macro_rules! register_pages {
 
         impl Tab {
             pub const ORDER: [Self; [$(Self::$tab),+].len()] = [$(Self::$tab),+];
+
+            fn id(self) -> &'static str {
+                match self { $(Self::$tab => stringify!($field),)+ }
+            }
 
             pub(in crate::ui) fn labels(self) -> (&'static str, &'static str) {
                 use crate::i18n::tr;

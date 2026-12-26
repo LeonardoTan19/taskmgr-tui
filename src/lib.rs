@@ -29,6 +29,9 @@ mod sources;
 mod terminal;
 mod ui;
 
+#[doc(hidden)]
+pub use ui::preview;
+
 use color_eyre::eyre::{Result, eyre};
 
 /// Unstable adapters for this repository's Criterion targets.

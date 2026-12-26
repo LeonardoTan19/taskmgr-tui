@@ -190,7 +190,10 @@ fn read(path: &Path) -> Result<Option<String>, &'static str> {
 impl Editor {
     pub fn open(path: Option<&Path>) -> Result<Self, &'static str> {
         let path = path.ok_or("config.path")?;
-        let original = read(path)?;
+        Self::from_text(path, read(path)?)
+    }
+
+    pub(crate) fn from_text(path: &Path, original: Option<String>) -> Result<Self, &'static str> {
         let document: DocumentMut = original
             .as_deref()
             .unwrap_or_default()

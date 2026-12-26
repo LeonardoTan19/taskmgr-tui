@@ -25,7 +25,7 @@ impl PerformancePage {
             return;
         }
         self.update(ctx.snapshot);
-        let now = Instant::now();
+        let now = self.frozen_at.unwrap_or_else(Instant::now);
         let window = Window {
             origin: *self.origin.get_or_insert(now),
             now,

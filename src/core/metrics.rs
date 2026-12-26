@@ -13,8 +13,10 @@ pub struct SystemInfo {
 
 impl SystemInfo {
     pub fn memory_percent(&self) -> Option<f32> {
-        (self.memory_total > 0 && self.memory_used <= self.memory_total)
-            .then(|| (100.0 * self.memory_used as f64 / self.memory_total as f64) as f32)
+        if self.memory_total == 0 || self.memory_used > self.memory_total {
+            return None;
+        }
+        Some((100.0 * self.memory_used as f64 / self.memory_total as f64) as f32)
     }
 }
 

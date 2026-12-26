@@ -83,6 +83,14 @@ impl ProcessPage {
         self.view.mode == ProcessMode::Apps
     }
 
+    pub(in crate::ui::pages) fn set_sort(&mut self, field: super::tree::Sort, reversed: bool) {
+        self.view.sort = field;
+        self.view.reversed = reversed;
+        if let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) {
+            self.rebuild(&rows, false);
+        }
+    }
+
     pub fn set_mode(&mut self, mode: ProcessMode) {
         self.view.mode = mode;
         if let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) {
@@ -212,11 +220,7 @@ impl ProcessPage {
                 let Some(order) = self.table_input.order else {
                     return;
                 };
-                self.view.sort = order.key;
-                self.view.reversed = order.descending ^ order.key.descending(false);
-                if let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) {
-                    self.rebuild(&rows, false);
-                }
+                self.set_sort(order.key, order.descending ^ order.key.descending(false));
             }
             TableEvent::Select { index, column } => {
                 let Some(rows) = self.rows.as_ref().and_then(Weak::upgrade) else {

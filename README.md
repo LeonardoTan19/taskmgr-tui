@@ -24,8 +24,8 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-81B950?style=flat-square" alt="MIT 许可证"></a>
   </p>
 
-  <img src="docs/images/readme/processes.png" alt="进程页按 CPU 降序排列，整机占用与各进程的 CPU 和内存列对齐">
-  <p>Windows 应用分组视图 · Ratatui 渲染 · 示例数据</p>
+  <img src="docs/images/readme/processes.png" alt="进程页按 CPU 占用降序显示应用组和进程，右侧以蓝色深浅标示 CPU 和内存占用">
+  <p>Windows 应用分组视图 · 112×26 · Ratatui 渲染的示例数据</p>
 </div>
 
 ## ✨ 功能特性
