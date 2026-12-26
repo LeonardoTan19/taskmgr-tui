@@ -9,10 +9,10 @@ use crate::{
     i18n::tr,
     ui::{
         layout,
-        widgets::{status_bar, tabs},
+        widgets::{footer::Footer, status_bar, tabs},
     },
 };
-use ratatui::{Frame, layout::Rect, style::Style, text::Span, widgets::Paragraph};
+use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
 
 const COLUMNS: Columns = Columns {
     tab: Tab::Startup,
@@ -77,22 +77,28 @@ impl StartupPage {
             format!("  {position}/{count}"),
         );
         self.draw_details(frame, body, self.list.selected(view), ctx.readonly, &errors);
-        status_bar::draw(frame, status, ctx.message, status_bar::health(view), || {
-            format!(
-                "{}  {}/{}",
-                tr("startup.detail.context"),
-                self.offset + 1,
-                self.lines
-            )
-        });
-        self.list.shortcuts.draw(
+        Footer {
+            status,
+            keys: footer,
+            warning: status_bar::health(view),
+            toolbar: None,
+        }
+        .draw(
             frame,
-            footer,
+            ctx,
+            &mut self.list.shortcuts,
+            || {
+                format!(
+                    "{}  {}/{}",
+                    tr("startup.detail.context"),
+                    self.offset + 1,
+                    self.lines
+                )
+            },
             &[
                 (B::Clear, tr("actions.back")),
                 (B::PageUp, tr("actions.page")),
             ],
-            ctx,
         );
     }
 
@@ -107,18 +113,7 @@ impl StartupPage {
         let mut lines = Vec::new();
         let mut field = |label, value: &str| {
             let text = format!("{}  {}", tr(label), clean_name(value));
-            let mut part = String::new();
-            let mut used = 0;
-            for g in Span::raw(text).styled_graphemes(Style::default()) {
-                let width = Span::raw(g.symbol).width();
-                if used + width > body.width as usize {
-                    lines.push(std::mem::take(&mut part));
-                    used = 0;
-                }
-                part.push_str(g.symbol);
-                used += width;
-            }
-            lines.push(part);
+            crate::ui::text::wrap_field(&mut lines, Line::default(), &text, body.width.into());
         };
         if let Some(row) = row
             && let Some(info) = row.startup_info()
@@ -154,6 +149,15 @@ impl StartupPage {
         self.lines = lines.len();
         self.height = body.height.into();
         self.offset = self.offset.min(self.lines.saturating_sub(self.height));
-        frame.render_widget(Paragraph::new(lines[self.offset..].join("\n")), body);
+        frame.render_widget(
+            Paragraph::new(
+                lines
+                    .into_iter()
+                    .skip(self.offset)
+                    .take(self.height)
+                    .collect::<Vec<_>>(),
+            ),
+            body,
+        );
     }
 }

@@ -646,7 +646,7 @@ fn recording_and_notices_keep_the_last_row_visible() {
 fn table_headers_share_styles_and_preserve_selection_when_sorted() {
     use crate::{
         collect::{SampleState, Snapshot},
-        config::keys::Focus,
+        config::keys::{Binding as B, Focus},
         core::Entry,
         ui::theme::palette,
     };
@@ -676,6 +676,10 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
     snapshot.endpoints.data = Some(Vec::new().into());
     let ctx = PageCtx::test(&snapshot);
     let mut terminal = test_terminal(100, 12);
+    let footer_has = |pages: &Pages, key| {
+        (0..100)
+            .any(|x| pages.shortcut(mouse(Down(Left), x, 11)) == Some(crate::ui::Control::Key(key)))
+    };
     let mut pages = Pages::default();
     for tab in [
         Tab::Services,
@@ -704,6 +708,8 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         pages.handle(PageAction::Header, &ctx);
         pages.show(&mut terminal, &ctx);
         assert_eq!(pages.focus(), Focus::Header);
+        assert!(footer_has(&pages, B::Sort), "{tab:?}");
+        assert!(!footer_has(&pages, B::Filter), "{tab:?}");
         assert_eq!(
             terminal.backend().buffer()[(2, header)].bg,
             palette().accent
@@ -711,6 +717,8 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert!(pages.handle(PageAction::Sort, &ctx).is_none());
         pages.handle(PageAction::Header, &ctx);
         pages.show(&mut terminal, &ctx);
+        assert!(footer_has(&pages, B::Filter), "{tab:?}");
+        assert!(!footer_has(&pages, B::Sort), "{tab:?}");
         let buf = terminal.backend().buffer();
         assert!((2..40).any(|x| buf[(x, header)].symbol() == "↓"), "{tab:?}");
         if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {

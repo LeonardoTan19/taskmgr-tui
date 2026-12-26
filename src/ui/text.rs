@@ -3,6 +3,47 @@ use crate::{
     i18n::tr,
 };
 
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+};
+
+/// Keep a styled prefix on the first line and wrap the value at grapheme boundaries.
+pub(super) fn wrap_field(
+    lines: &mut Vec<Line<'static>>,
+    mut line: Line<'static>,
+    value: &str,
+    width: usize,
+) {
+    let mut used = line.width();
+    let mut part = String::new();
+    for g in Span::raw(value).styled_graphemes(Style::default()) {
+        let w = Span::raw(g.symbol).width();
+        if used > 0 && used + w > width {
+            line.push_span(std::mem::take(&mut part));
+            lines.push(line);
+            line = Line::default();
+            used = 0;
+        }
+        part.push_str(g.symbol);
+        used += w;
+    }
+    line.push_span(part);
+    lines.push(line);
+}
+
+#[test]
+fn wrapped_fields_preserve_prefix_and_graphemes() {
+    let mut lines = Vec::new();
+    wrap_field(&mut lines, Line::raw("ID "), "中e\u{301}文", 5);
+    wrap_field(&mut lines, Line::default(), "中文", 1);
+    wrap_field(&mut lines, Line::raw("ID "), "", 5);
+    assert_eq!(
+        lines.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["ID 中", "e\u{301}文", "中", "文", "ID "]
+    );
+}
+
 pub(super) fn pct(v: Option<f32>) -> String {
     v.filter(|x| x.is_finite())
         .map(|v| format!("{v:.1}%"))

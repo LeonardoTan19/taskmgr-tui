@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::ui::{
     PageCtx, Tab, layout,
-    widgets::{metric_card::draw_metric, status_bar, tabs},
+    widgets::{footer::Footer, metric_card::draw_metric, tabs},
 };
 use ratatui::{
     Frame,
@@ -62,17 +62,19 @@ impl PerformancePage {
             detail
         };
         self.next_column = draw_metric(frame, detail, metric, window);
-        status_bar::draw(
-            frame,
-            status,
-            ctx.message,
-            metric.status.clone(),
-            String::new,
-        );
+        let warning = metric.status.clone();
         self.draw_menu(frame, list, columns.is_some(), ctx.snapshot, window);
-        self.shortcuts.draw_with_toolbar(
-            frame,
+        Footer {
+            status,
             keys,
+            warning,
+            toolbar: layout::navigation(area).map(|_| title),
+        }
+        .draw(
+            frame,
+            ctx,
+            &mut self.shortcuts,
+            String::new,
             &[
                 (
                     B::Toggle,
@@ -85,8 +87,6 @@ impl PerformancePage {
                 (B::Left, tr("performance.actions.level")),
                 (B::PageUp, tr("performance.actions.category")),
             ],
-            ctx,
-            layout::navigation(area).map(|_| title),
         );
     }
 }

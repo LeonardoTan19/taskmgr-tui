@@ -4,7 +4,12 @@ use crate::i18n::tr;
 use crate::query::field::{Unit, Value};
 use crate::ui::{
     Tab, layout,
-    widgets::{modal, scroll::ScrollArea, status_bar, tabs},
+    widgets::{
+        footer::{Footer, ListControls},
+        modal,
+        scroll::ScrollArea,
+        status_bar, tabs,
+    },
 };
 
 use crate::ui::theme::{MUTED, palette};
@@ -184,91 +189,93 @@ impl ProcessPage {
             frame.render_widget(Line::from(text).centered().fg(MUTED), center);
         }
 
-        let search = self.view.filter.draw_search(frame, ctx);
-        if let Some(input) = &self.view.filter.draft {
-            self.shortcuts.editor(frame, status, keys, input);
-            return;
-        }
-        status_bar::draw(frame, status, ctx.message, warning, || {
-            if let Some(hint) = self.table_input.hint() {
-                return hint;
-            }
-            if filtered {
-                let mut text = status_bar::filter(self.view.filter.text(), self.matches);
-                if self.view.mode == ProcessMode::Tree {
-                    let state = tr(if self.view.descendants {
-                        "processes.filter.descendants_on"
-                    } else {
-                        "processes.filter.descendants_off"
-                    });
-                    text.push_str("  ");
-                    text.push_str(&msg!("processes.filter.descendants", state = state));
+        let on_group = self.on_group();
+        let footer = Footer {
+            status,
+            keys,
+            warning,
+            toolbar: desktop.then_some(title),
+        };
+        let available = footer.draw_list(
+            frame,
+            ctx,
+            &mut self.shortcuts,
+            ListControls {
+                filter: &self.view.filter,
+                table: &self.table_input,
+                returning: self.returning,
+            },
+            || {
+                if filtered {
+                    let mut text = status_bar::filter(self.view.filter.text(), self.matches);
+                    if self.view.mode == ProcessMode::Tree {
+                        let state = tr(if self.view.descendants {
+                            "processes.filter.descendants_on"
+                        } else {
+                            "processes.filter.descendants_off"
+                        });
+                        text.push_str("  ");
+                        text.push_str(&msg!("processes.filter.descendants", state = state));
+                    }
+                    return text;
                 }
-                return text;
-            }
-            if self.on_group() {
-                return tr("processes.group_memory_hint").into();
-            }
-            msg!("processes.reselect_hint", keys = B::Up.hint_label())
-        });
-        if let Some(crate::ui::Dialog::Process(target, count)) = ctx.confirm {
+                if on_group {
+                    return tr("processes.group_memory_hint").into();
+                }
+                msg!("processes.reselect_hint", keys = B::Up.hint_label())
+            },
+            |hints| {
+                if current.is_some() {
+                    hints.push((B::Inspect, tr("inspector.title")));
+                }
+                if filtered && self.view.mode == ProcessMode::Tree {
+                    hints.push((B::Descendants, tr("processes.actions.descendants")));
+                }
+                if !filtered
+                    && let Some(index) = selected
+                    && matches!(self.visible[start + index].marker, "▸ " | "▾ ")
+                {
+                    hints.push((B::Fold, tr("actions.toggle")));
+                }
+                hints.push((
+                    B::Tree,
+                    tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
+                        "processes.actions.apps"
+                    } else if self.view.mode != ProcessMode::List {
+                        "processes.actions.list"
+                    } else {
+                        "processes.actions.tree"
+                    }),
+                ));
+                hints.push((B::Header, tr("table.sort.header")));
+                if !filtered && self.view.mode != ProcessMode::List {
+                    hints.push((B::FoldAll, tr("actions.fold_all")));
+                }
+                if let Some(row) = current {
+                    hints.push((B::Detail, tr("processes.actions.quick_view")));
+                    if !row.exited {
+                        hints.push((B::ShowNetwork, tr("processes.actions.network")));
+                        hints.push((B::RecordProcess, tr("processes.actions.record_process")));
+                        if !ctx.readonly
+                            && row.target().is_some()
+                            && ctx.snapshot.processes.state == SampleState::Ready
+                        {
+                            hints.push((B::Kill, tr("processes.actions.kill")));
+                            hints.push((B::KillTree, tr("processes.actions.kill_tree")));
+                        }
+                    }
+                }
+            },
+        );
+        if let (Some(keys), Some(crate::ui::Dialog::Process(target, count))) =
+            (available, &ctx.confirm)
+        {
             if count.is_some() && area.width < 36 {
                 frame.render_widget(tr("confirmation.resize_or_cancel"), keys);
                 return;
             }
-            modal::confirm_process(frame, target, ctx.termination, count, &mut self.shortcuts);
+            modal::confirm_process(frame, target, ctx.termination, *count, &mut self.shortcuts);
             self.confirm_visible = true;
-            return;
-        }
-        if self.table_input.focused.is_some() {
-            crate::ui::widgets::data_table::header_actions(&mut self.shortcuts, frame, keys, ctx);
-        } else {
-            let mut hints = self.view.filter.hints(self.returning);
-            if current.is_some() {
-                hints.push((B::Inspect, tr("inspector.title")));
-            }
-            if filtered && self.view.mode == ProcessMode::Tree {
-                hints.push((B::Descendants, tr("processes.actions.descendants")));
-            }
-            if !filtered
-                && let Some(index) = selected
-                && matches!(self.visible[start + index].marker, "▸ " | "▾ ")
-            {
-                hints.push((B::Fold, tr("actions.toggle")));
-            }
-            hints.push((
-                B::Tree,
-                tr(if self.view.mode == ProcessMode::Tree && cfg!(windows) {
-                    "processes.actions.apps"
-                } else if self.view.mode != ProcessMode::List {
-                    "processes.actions.list"
-                } else {
-                    "processes.actions.tree"
-                }),
-            ));
-            hints.push((B::Header, tr("table.sort.header")));
-            if !filtered && self.view.mode != ProcessMode::List {
-                hints.push((B::FoldAll, tr("actions.fold_all")));
-            }
-            if let Some(row) = current {
-                hints.push((B::Detail, tr("processes.actions.quick_view")));
-                if !row.exited {
-                    hints.push((B::ShowNetwork, tr("processes.actions.network")));
-                    hints.push((B::RecordProcess, tr("processes.actions.record_process")));
-                    if !ctx.readonly
-                        && row.target().is_some()
-                        && ctx.snapshot.processes.state == SampleState::Ready
-                    {
-                        hints.push((B::Kill, tr("processes.actions.kill")));
-                        hints.push((B::KillTree, tr("processes.actions.kill_tree")));
-                    }
-                }
-            }
-            self.shortcuts
-                .draw_with_toolbar(frame, keys, &hints, ctx, desktop.then_some(title));
-        }
-        if let Some(rect) = search {
-            self.shortcuts.add(rect, B::Filter);
         }
     }
 }

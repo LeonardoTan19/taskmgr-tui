@@ -62,16 +62,6 @@ impl Shortcuts {
         area: Rect,
         actions: &[(B, &'static str)],
         ctx: &crate::ui::PageCtx<'_>,
-    ) {
-        self.draw_with_toolbar(frame, area, actions, ctx, None);
-    }
-
-    pub fn draw_with_toolbar(
-        &mut self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        actions: &[(B, &'static str)],
-        ctx: &crate::ui::PageCtx<'_>,
         toolbar: Option<Rect>,
     ) {
         self.menu.clear();

@@ -6,13 +6,13 @@ use crate::{
     ui::{
         PageCtx, Tab, layout,
         theme::palette,
-        widgets::{selection, shortcuts, status_bar, tabs},
+        widgets::{footer::Footer, selection, shortcuts, status_bar, tabs},
     },
 };
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Style, Stylize},
+    style::Stylize,
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -55,10 +55,17 @@ impl Inspector {
         ])
         .areas(area);
         let command_button = self.draw_fields(frame, area);
-        status_bar::draw(frame, status, ctx.message, warning, String::new);
-        shortcuts.draw(
+        Footer {
+            status,
+            keys: footer,
+            warning,
+            toolbar: None,
+        }
+        .draw(
             frame,
-            footer,
+            ctx,
+            shortcuts,
+            String::new,
             &[
                 (B::Clear, tr("actions.back")),
                 (B::SectionPrevious, tr("inspector.title")),
@@ -82,7 +89,6 @@ impl Inspector {
                     },
                 ),
             ],
-            ctx,
         );
         // Drawing the footer resets the shortcut map.
         if let Some(rect) = command_button {
@@ -179,23 +185,8 @@ impl Inspector {
                     },
                 ));
             }
-            let mut used = line.width();
-            let mut part = String::new();
-            for g in Span::raw(text).styled_graphemes(Style::default()) {
-                let w = Span::raw(g.symbol).width();
-                if used + w > width {
-                    line.push_span(std::mem::take(&mut part));
-                    lines.push(line);
-                    self.lines.push(index);
-                    line = Line::default();
-                    used = 0;
-                }
-                part.push_str(g.symbol);
-                used += w;
-            }
-            line.push_span(part);
-            lines.push(line);
-            self.lines.push(index);
+            crate::ui::text::wrap_field(&mut lines, line, &text, width);
+            self.lines.resize(lines.len(), index);
             self.fields.push(value);
         }
         self.height = area.height.into();

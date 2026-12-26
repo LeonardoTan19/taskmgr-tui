@@ -1,10 +1,9 @@
 //! Shared table navigation. Column identity is independent of its position on screen.
-use super::{scroll::ScrollArea, shortcuts::Shortcuts};
+use super::scroll::ScrollArea;
 use crate::{
-    config::keys::Binding as B,
     i18n::tr,
     ui::{
-        PageAction, PageCtx,
+        PageAction,
         theme::{self, palette},
     },
 };
@@ -298,24 +297,6 @@ impl<K: Copy + Eq> DataTable<K> {
     }
 }
 
-pub fn header_actions(
-    shortcuts: &mut Shortcuts,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    ctx: &PageCtx<'_>,
-) {
-    shortcuts.draw(
-        frame,
-        area,
-        &[
-            (B::Sort, tr("table.sort.toggle")),
-            (B::ColumnLeft, tr("table.sort.column")),
-            (B::Down, tr("table.sort.first_row")),
-            (B::Clear, tr("actions.back")),
-        ],
-        ctx,
-    );
-}
 impl<K> Order<K> {
     pub fn compare<T: PartialOrd>(&self, a: Option<T>, b: Option<T>) -> std::cmp::Ordering {
         crate::query::field::order(a, b, self.descending)

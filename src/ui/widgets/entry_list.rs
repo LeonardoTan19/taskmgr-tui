@@ -1,6 +1,10 @@
 mod entry;
 use super::data_table::{DataTable, Heading, Order, TableEvent};
-use super::{filter::FilterState, shortcuts, status_bar, tabs};
+use super::{
+    filter::FilterState,
+    footer::{Footer, ListControls},
+    shortcuts, status_bar, tabs,
+};
 use crate::{
     collect::DomainView,
     config::keys::Binding as B,
@@ -260,36 +264,33 @@ impl<T: ListRow> EntryList<T> {
             lines,
             selected,
         );
-        let search = self.filter.draw_search(frame, ctx);
-        if let Some(input) = &self.filter.draft {
-            self.shortcuts.editor(frame, status, footer, input);
-            return None;
-        }
-
         let selected = self.selected_row(rows);
-        status_bar::draw(frame, status, ctx.message, warning, || {
-            if let Some(hint) = self.table.hint() {
-                return hint;
-            }
-            if !self.filter.is_empty() {
-                return status_bar::filter(self.filter.text(), self.visible.len());
-            }
-            selected.map_or_else(|| tr("table.empty").into(), ListRow::summary)
-        });
-        if ctx.confirm.is_none() {
-            if self.table.focused.is_some() {
-                super::data_table::header_actions(&mut self.shortcuts, frame, footer, ctx);
-            } else {
-                let mut hints = self.filter.hints(self.returning);
+        Footer {
+            status,
+            keys: footer,
+            warning,
+            toolbar: None,
+        }
+        .draw_list(
+            frame,
+            ctx,
+            &mut self.shortcuts,
+            ListControls {
+                filter: &self.filter,
+                table: &self.table,
+                returning: self.returning,
+            },
+            || {
+                if !self.filter.is_empty() {
+                    return status_bar::filter(self.filter.text(), self.visible.len());
+                }
+                selected.map_or_else(|| tr("table.empty").into(), ListRow::summary)
+            },
+            |hints| {
                 hints.extend_from_slice(actions);
                 hints.push((B::Header, tr("table.sort.header")));
                 hints.push((B::PageUp, tr("actions.page")));
-                self.shortcuts.draw(frame, footer, &hints, ctx);
-            }
-            if let Some(rect) = search {
-                self.shortcuts.add(rect, B::Filter);
-            }
-        }
-        Some(footer)
+            },
+        )
     }
 }
