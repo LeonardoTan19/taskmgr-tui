@@ -43,6 +43,7 @@ pub struct Preview<'a> {
     pub heatmap: bool,
     pub readonly: bool,
     pub collapsed: bool,
+    pub cpu_grid: bool,
 }
 
 impl Preview<'_> {
@@ -71,7 +72,10 @@ impl Preview<'_> {
                     .expect("embedded default configuration");
                 pages.settings = Some(SettingsPage::new(editor));
             }
-            Some(Tab::Performance) => pages.performance.frozen_at = Some(now),
+            Some(Tab::Performance) => {
+                pages.performance.frozen_at = Some(now);
+                pages.performance.cpu_grid = self.cpu_grid;
+            }
             Some(Tab::Processes) => {
                 let p = &mut pages.processes;
                 p.set_mode(ProcessMode::Apps);
@@ -106,6 +110,7 @@ fn every_page_uses_its_fixture_and_is_independent_of_the_clock() {
         heatmap: true,
         readonly: false,
         collapsed: false,
+        cpu_grid: false,
     };
     let now = Instant::now() + Duration::from_secs(60);
     let later = now + Duration::from_secs(500);

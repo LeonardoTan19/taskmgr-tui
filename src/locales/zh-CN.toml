@@ -127,6 +127,8 @@ now = "现在"
 
 [performance.actions]
 category = "类别"
+chart = "单图"
+grid = "核心网格"
 level = "层级"
 
 [performance.cpu]
@@ -341,6 +343,7 @@ up = "上移"
 detail = "进程详情"
 
 [settings.fields.keybindings.performance]
+grid = "切换 CPU 核心网格"
 left = "左移"
 right = "右移"
 toggle = "展开或收起"
@@ -493,9 +496,9 @@ wait_for_refresh = "请等待列表刷新成功"
 
 [table.columns]
 disk = "磁盘"
-network = "网络"
 memory = "内存"
 name = "名称"
+network = "网络"
 status = "状态"
 user = "用户"
 

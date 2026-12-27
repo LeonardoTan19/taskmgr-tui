@@ -55,6 +55,31 @@ fn performance(c: &mut Criterion) {
         let mut pages = Pages::default();
         pages.active = Domain::Performance;
         terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+        for mode in ["overall", "grid"] {
+            if mode == "grid" {
+                pages.handle(PageAction::Performance(PerformanceAction::Grid), &ctx);
+            }
+            terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+            for reuse in [false, true] {
+                let pass = if reuse { "tick" } else { "refresh" };
+                c.bench_function(
+                    &format!("performance/cpu_256/{mode}/{pass}/{width}x{height}"),
+                    |b| {
+                        b.iter(|| {
+                            if reuse {
+                                assert!(
+                                    pages.prepare_chart_tick(
+                                        Instant::now() + Duration::from_secs(60)
+                                    )
+                                );
+                            }
+                            terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
+                        })
+                    },
+                );
+            }
+        }
+        pages.handle(PageAction::Performance(PerformanceAction::Grid), &ctx);
         pages.handle(PageAction::Performance(PerformanceAction::Toggle), &ctx);
         terminal.draw(|f| pages.draw(f, &ctx)).unwrap();
         pages.handle(PageAction::Down, &ctx);

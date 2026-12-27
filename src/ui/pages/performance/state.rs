@@ -10,6 +10,7 @@ use std::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PerformanceAction {
+    Grid,
     Toggle,
     Left,
     Right,
@@ -93,6 +94,8 @@ impl MenuSource {
 #[derive(Default)]
 pub struct PerformancePage {
     menu_source: Option<MenuSource>,
+    pub(in crate::ui::pages) cpu_grid: bool,
+    pub(super) grid_metrics: HashMap<usize, super::Metric>,
     pub(super) metrics: HashMap<usize, super::Metric>,
     pub(super) cards: Vec<(ratatui::layout::Rect, usize)>,
     pub(super) menu_height: usize,
@@ -312,8 +315,10 @@ impl PerformancePage {
                 .map_or(self.selected, |(i, _)| i),
             PageAction::Performance(a) => {
                 use PerformanceAction::*;
-                self.menu_source = None;
                 let category = row.category;
+                if a != Grid {
+                    self.menu_source = None;
+                }
                 if category == Category::Disk && row.item.is_some() {
                     let root = row.disk_parent.unwrap_or(self.selected);
                     let Some(Item::Device(id)) = &self.rows[root].item else {
@@ -342,6 +347,12 @@ impl PerformancePage {
                 }
                 let open = self.expanded.contains(&category);
                 match a {
+                    Grid => {
+                        if category == Category::Cpu {
+                            self.cpu_grid = !self.cpu_grid;
+                        }
+                        self.selected
+                    }
                     Left if row.item.is_some() => parent,
                     Right if row.count == 0 => self.selected,
                     Right => {

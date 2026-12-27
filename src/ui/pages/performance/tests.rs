@@ -694,3 +694,109 @@ fn child_readings_fit_beside_three_digit_core_names() {
         }
     }
 }
+
+#[test]
+fn compact_headers_keep_readings_and_trends_above_the_main_chart() {
+    let mut s = Snapshot::default();
+    let sample = SystemInfo {
+        cpu_percent: Some(51.4),
+        cores: vec![Some(51.4); 12],
+        memory_used: 64,
+        memory_total: 100,
+        ..Default::default()
+    };
+    s.system.state = SampleState::Ready;
+    s.system.history.push_back((
+        Instant::now(),
+        Arc::new(sample.project(&mut Arc::default())),
+    ));
+    s.system.data = Some(Arc::new(sample));
+    s.networks.state = SampleState::Ready;
+    s.networks.data = Some(Arc::new(vec![crate::core::NetworkInfo {
+        rx_bps: Some(2048),
+        tx_bps: Some(0),
+        ..Default::default()
+    }]));
+    for lang in ["en-US", "zh-CN"] {
+        crate::i18n::select(lang);
+        let mut page = PerformancePage::default();
+        let screen = render(&mut page, &s, 48, 12);
+        let cpu = screen.lines().nth(1).unwrap();
+        assert!(
+            cpu.contains("CPU (12)")
+                && cpu.contains("51.4%")
+                && cpu.chars().any(|c| ('⠁'..='⣿').contains(&c)),
+            "{screen}"
+        );
+        assert!(screen.contains("-60s"));
+        let short = render(&mut page, &s, 80, 18);
+        assert!(short.contains("64.0%"), "{short}");
+        page.handle(PageAction::End);
+        let screen = render(&mut page, &s, 48, 12);
+        assert!(screen.contains("↓2.0 KiB/s ↑0.0 B/s"), "{screen}");
+    }
+}
+
+#[test]
+fn cpu_grid_tracks_selection_resizes_and_core_removal() {
+    crate::i18n::select("en-US");
+    let mut s = Snapshot::default();
+    let mut sample = SystemInfo {
+        cores: vec![Some(33.); 256],
+        cpu_percent: Some(42.),
+        ..Default::default()
+    };
+    sample.cores[12] = None;
+    sample.cores[13] = Some(100.);
+    s.system.state = SampleState::Ready;
+    s.system.history.push_back((
+        Instant::now(),
+        Arc::new(sample.project(&mut Arc::default())),
+    ));
+    s.system.data = Some(Arc::new(sample));
+    let mut page = PerformancePage::default();
+    let grid = PageAction::Performance(PerformanceAction::Grid);
+    let single = render(&mut page, &s, 80, 24);
+    assert!(single.contains("CPU · Overall"));
+    page.handle(grid);
+    let text = render(&mut page, &s, 80, 24);
+    assert!(text.contains("#0–11 / 256"), "{text}");
+    assert_eq!(page.grid_metrics.len(), 12);
+    page.handle(PageAction::Performance(PerformanceAction::Right));
+    page.update(&s);
+    for _ in 0..12 {
+        page.handle(PageAction::Down);
+    }
+    // The wheel moves the viewport three lines and keeps focus until it scrolls out.
+    for _ in 0..5 {
+        render(&mut page, &s, 80, 24);
+        assert!(page.menu_mouse(crate::ui::testing::mouse(
+            crossterm::event::MouseEventKind::ScrollDown,
+            16,
+            5
+        )));
+    }
+    let text = render(&mut page, &s, 80, 24);
+    assert!(
+        text.contains("#12–23 / 256") && text.contains("▎#12"),
+        "{text}"
+    );
+    assert!(page.grid_metrics[&12].series[0].values.is_empty());
+    assert_eq!(page.grid_metrics[&13].readings[0], "100.0%");
+    let ptr = page.grid_metrics[&13].series[0].values.as_ptr();
+    page.reuse_metric = true;
+    render(&mut page, &s, 80, 24);
+    assert_eq!(ptr, page.grid_metrics[&13].series[0].values.as_ptr());
+    assert!(render(&mut page, &s, 48, 12).contains("Logical core 12"));
+    assert!(page.grid_metrics.is_empty());
+    assert!(render(&mut page, &s, 160, 50).contains("▎#12"));
+    assert_eq!(page.grid_metrics.len(), 56);
+    page.handle(grid);
+    assert!(render(&mut page, &s, 80, 24).contains("Logical core 12"));
+    page.handle(grid);
+    Arc::make_mut(s.system.data.as_mut().unwrap())
+        .cores
+        .truncate(1);
+    assert!(render(&mut page, &s, 80, 24).contains("CPU · Overall"));
+    assert!(page.grid_metrics.is_empty());
+}

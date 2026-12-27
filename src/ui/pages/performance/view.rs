@@ -33,11 +33,16 @@ impl PerformancePage {
         };
         // Only chart ticks reuse the same snapshot and menu rows.
         if reuse {
-            for metric in self.metrics.values_mut() {
+            for metric in self
+                .metrics
+                .values_mut()
+                .chain(self.grid_metrics.values_mut())
+            {
                 metric.expire(window);
             }
         } else {
             self.metrics.clear();
+            self.grid_metrics.clear();
         }
         let selected = &self.rows[self.selected];
         let metric = self
@@ -59,12 +64,32 @@ impl PerformancePage {
             let height = (body.height / 3).min(rows).clamp(1, 5);
             Layout::vertical([Length(height), Fill(1)]).areas(body)
         });
-        let detail = if selected.category == Category::Cpu && selected.item.is_none() {
-            cpu::draw_stats(frame, detail, ctx.snapshot.system.data.as_deref())
+        let can_grid = selected.category == Category::Cpu
+            && ctx
+                .snapshot
+                .system
+                .data
+                .as_ref()
+                .is_some_and(|s| s.cores.len() > 1)
+            && detail.width >= 36
+            && detail.height >= 9;
+        self.next_column = if self.cpu_grid && can_grid {
+            cpu::draw_grid(
+                frame,
+                detail,
+                &ctx.snapshot.system,
+                selected.item.as_ref(),
+                &mut self.grid_metrics,
+                window,
+            )
         } else {
-            detail
+            let detail = if selected.category == Category::Cpu && selected.item.is_none() {
+                cpu::draw_stats(frame, detail, ctx.snapshot.system.data.as_deref())
+            } else {
+                detail
+            };
+            draw_metric(frame, detail, metric, window)
         };
-        self.next_column = draw_metric(frame, detail, metric, window);
         let warning = metric.status.clone();
         self.draw_menu(frame, list, columns.is_some(), ctx.snapshot, window);
         Footer {
@@ -85,6 +110,16 @@ impl PerformancePage {
                         tr("actions.toggle")
                     } else {
                         ""
+                    },
+                ),
+                (
+                    B::CpuGrid,
+                    if !can_grid {
+                        ""
+                    } else if self.cpu_grid {
+                        tr("performance.actions.chart")
+                    } else {
+                        tr("performance.actions.grid")
                     },
                 ),
                 (B::Left, tr("performance.actions.level")),

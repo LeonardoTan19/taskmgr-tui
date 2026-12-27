@@ -127,6 +127,8 @@ now = "Now"
 
 [performance.actions]
 category = "Group"
+chart = "Chart"
+grid = "CPU grid"
 level = "Level"
 
 [performance.cpu]
@@ -341,6 +343,7 @@ up = "Move up"
 detail = "Process details"
 
 [settings.fields.keybindings.performance]
+grid = "Toggle logical CPU grid"
 left = "Move left"
 right = "Move right"
 toggle = "Toggle details"
@@ -493,9 +496,9 @@ wait_for_refresh = "Wait for a successful refresh"
 
 [table.columns]
 disk = "Disk"
-network = "Network"
 memory = "Memory"
 name = "Name"
+network = "Network"
 status = "Status"
 user = "User"
 

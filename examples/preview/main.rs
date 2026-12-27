@@ -64,6 +64,9 @@ struct Options {
     /// Show read-only controls and badge.
     #[arg(long)]
     readonly: bool,
+    /// Show logical CPU charts on the performance page.
+    #[arg(long)]
+    cpu_grid: bool,
     /// Disable resource shading on the process page.
     #[arg(long)]
     no_heatmap: bool,
@@ -111,6 +114,7 @@ fn run(options: &Options) -> io::Result<()> {
         .collect();
     let mut suffix = String::new();
     for (active, label) in [
+        (options.cpu_grid, ".cpu-grid"),
         (options.collapsed, ".collapsed"),
         (options.readonly, ".readonly"),
         (options.no_heatmap, ".no-heatmap"),
@@ -127,6 +131,7 @@ fn run(options: &Options) -> io::Result<()> {
                 heatmap: !options.no_heatmap,
                 readonly: options.readonly,
                 collapsed: options.collapsed,
+                cpu_grid: options.cpu_grid,
             };
             for &size in &options.size {
                 for &page in &pages {

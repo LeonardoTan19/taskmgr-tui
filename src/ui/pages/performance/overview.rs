@@ -133,20 +133,19 @@ impl PerformancePage {
             let visible = lines.end.min(bottom) - top;
             let rect = Rect::new(area.x, y, width, visible as u16);
             let selected = self.selected == index;
-            if visible < 3 {
-                if let Some(item) = &row.item {
-                    draw_child(frame, rect, row, item, selected, s);
-                } else {
-                    let label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
-                    frame.render_widget(label.bold().fg(row.category.color()), rect);
-                }
+            if let Some(item) = &row.item {
+                draw_child(frame, rect, row, item, selected, s);
             } else {
                 self.cards.push((rect, index));
                 let data = self
                     .metrics
                     .entry(index)
                     .or_insert_with(|| metric(s, row, window));
-                let next = draw_card(frame, rect, row, data, window);
+                let next = if visible < 3 {
+                    draw_compact(frame, rect, row, data, window)
+                } else {
+                    draw_card(frame, rect, row, data, window)
+                };
                 self.next_column = self.next_column.into_iter().chain(next).min();
             }
             if selected {
@@ -244,6 +243,65 @@ fn draw_reading(frame: &mut Frame<'_>, rect: Rect, width: usize, mut text: Strin
     Some(end)
 }
 
+fn category_label(row: &Row, width: usize) -> Line<'_> {
+    let mut label = Line::from(row.label.as_str());
+    if label.width() > width {
+        label = Line::from(format!(
+            "{} {}",
+            row.label.chars().next().unwrap_or(' '),
+            row.category.title()
+        ));
+    }
+    label
+}
+
+fn draw_compact(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    row: &Row,
+    data: &Metric,
+    window: Window,
+) -> Option<Instant> {
+    let warning = matches!(data.status, Some(Status::Warning(_) | Status::Error(_)));
+    let [first, second] = &data.readings;
+    let rates = matches!(row.category, Category::Disk | Category::Network);
+    let mut value = if rates && !second.is_empty() {
+        format!("↓{first} ↑{second}")
+    } else {
+        first.clone()
+    };
+    if warning {
+        value.insert_str(0, "! ");
+    }
+    let end = rect.width.saturating_sub(1);
+    // Reserve a fixed reading width so changing digits do not rescale the trend.
+    let reserve = if rates { 30 } else { 10 };
+    let mut label = category_label(row, usize::from(end).saturating_sub(reserve + 2));
+    label.spans.insert(0, "  ".into());
+    let start = label.width() + 1;
+    let available = usize::from(end).saturating_sub(start);
+    frame.render_widget(label.bold().fg(row.category.color()), rect);
+    if Line::from(value.as_str()).width() > available {
+        value.retain(|c| c != ' ');
+    }
+    let value = Line::from(value);
+    if value.width() > available {
+        return None;
+    }
+    let color = if warning { Color::Yellow } else { theme::TEXT };
+    let width = available.saturating_sub(reserve.max(value.width() + 1));
+    frame.render_widget(value.fg(color).right_aligned(), Rect { width: end, ..rect });
+    if width < 5 {
+        return None;
+    }
+    draw_trend(
+        frame,
+        Rect::new(rect.x + start as u16, rect.y, width as u16, 1),
+        data,
+        window,
+    )
+}
+
 fn draw_card(
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -256,14 +314,7 @@ fn draw_card(
     let text = Rect::new(plot.right() + 1, rect.y, 13, 3);
     let color = row.category.color();
     let warning = matches!(data.status, Some(Status::Warning(_) | Status::Error(_)));
-    let mut label = Line::from(row.label.as_str());
-    if label.width() > usize::from(text.width) {
-        label = Line::from(format!(
-            "{} {}",
-            row.label.chars().next().unwrap_or(' '),
-            row.category.title()
-        ));
-    }
+    let label = category_label(row, text.width.into());
     frame.render_widget(label.bold().fg(color), text);
     if warning {
         frame.render_widget(

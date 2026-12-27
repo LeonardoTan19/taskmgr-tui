@@ -173,6 +173,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Sort => Action::Navigate(PageAction::Sort),
         Left => Action::Navigate(Performance(PerformanceAction::Left)),
         Right => Action::Navigate(Performance(PerformanceAction::Right)),
+        CpuGrid => Action::Navigate(Performance(PerformanceAction::Grid)),
         Toggle => Action::Navigate(Performance(PerformanceAction::Toggle)),
         StartupDetail => Action::Navigate(PageAction::StartupDetail),
         Service | Startup => Action::Navigate(PageAction::Toggle),

@@ -74,7 +74,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 ShowNetwork | Inspect | Tree | Descendants | Kill | KillTree | Detail | Fold
                 | FoldAll => focus == Focus::Processes,
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
-                Left | Right | Toggle => focus == Focus::Performance,
+                Left | Right | Toggle | CpuGrid => focus == Focus::Performance,
                 Service => focus == Focus::Services,
                 StartupDetail | Startup => focus == Focus::Startup,
             };

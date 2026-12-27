@@ -74,3 +74,70 @@ pub(super) fn draw_stats(
         ..area
     }
 }
+
+pub(super) fn draw_grid(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    system: &DomainView<crate::core::SystemInfo, crate::collect::history::SystemPoint>,
+    selected: Option<&Item>,
+    cache: &mut std::collections::HashMap<usize, Metric>,
+    window: Window,
+) -> Option<Instant> {
+    use crate::ui::{theme, widgets::metric_card::draw_trend};
+    let count = system.data.as_ref()?.cores.len();
+    let focus = match selected {
+        Some(Item::Core(i)) => Some(*i),
+        _ => None,
+    };
+    // Leave a row for the visible range, then at least three plot rows per core.
+    let cols = (area.width as usize / 14).min(8).min(count);
+    let rows = ((area.height as usize - 1) / 4)
+        .min(8)
+        .min(count.div_ceil(cols));
+    let capacity = rows * cols;
+    let first = focus.unwrap_or(0) / capacity * capacity;
+    let end = (first + capacity).min(count);
+    let title = format!(
+        " {}  #{}–{} / {}   {}s",
+        tr("performance.cpu.logical"),
+        first,
+        end - 1,
+        count,
+        window.span.as_secs_f64()
+    );
+    frame.render_widget(Line::from(title).bold(), area);
+    let mut next = None;
+    for index in first..end {
+        let col = (index - first) % cols;
+        let row = (index - first) / cols;
+        let x = |i| area.x + (i * area.width as usize / cols) as u16;
+        let y = |i| area.y + 1 + (i * (area.height as usize - 1) / rows) as u16;
+        let cell = Rect::new(
+            x(col) + 1,
+            y(row),
+            x(col + 1) - x(col) - 1,
+            y(row + 1) - y(row),
+        );
+        let data = cache
+            .entry(index)
+            .or_insert_with(|| metric(system, Some(&Item::Core(index)), window));
+        let active = focus == Some(index);
+        let label = format!("{}#{index}", if active { "▎" } else { " " });
+        frame.render_widget(Line::from(label).bold(), cell);
+        frame.render_widget(Line::from(data.readings[0].as_str()).right_aligned(), cell);
+        let plot = Rect::new(cell.x, cell.y + 1, cell.width, cell.height - 1);
+        let bg = if active {
+            theme::palette().selection
+        } else {
+            theme::palette().panel
+        };
+        frame
+            .buffer_mut()
+            .set_style(cell, ratatui::style::Style::new().bg(bg));
+        next = next
+            .into_iter()
+            .chain(draw_trend(frame, plot, data, window))
+            .min();
+    }
+    next
+}

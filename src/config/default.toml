@@ -83,6 +83,7 @@ next = "Right"
 detail = "Enter"
 
 [keybindings.performance]
+grid = "v"
 left = "Left"
 right = "Right"
 toggle = ["Space", "Enter"]
