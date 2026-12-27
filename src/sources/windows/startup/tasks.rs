@@ -15,6 +15,9 @@ struct Task {
     context: String,
 }
 
+#[cfg(all(test, windows))]
+static LAUNCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[cfg(windows)]
 pub(super) fn collect(rows: &mut Vec<Entry>) -> Result<(), SourceError> {
     let root = std::env::var_os("SystemRoot").ok_or(SourceError::Unavailable)?;
@@ -33,6 +36,8 @@ pub(super) fn collect(rows: &mut Vec<Entry>) -> Result<(), SourceError> {
         .stdout(Stdio::piped())
         .spawn()
         .map_err(crate::sources::io_error)?;
+    #[cfg(test)]
+    LAUNCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let pipe = child.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -90,6 +95,53 @@ fn parse(output: &str, rows: &mut Vec<Entry>) -> Result<(), SourceError> {
         });
     }
     Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "run alone on Windows with real process sampling and PowerShell"]
+fn default_process_page_skips_startup_powershell() {
+    use crate::{
+        collect::{Sampler, SamplingConfig, Snapshot},
+        config::Settings,
+        core::Domain,
+    };
+    use std::sync::atomic::Ordering;
+
+    let settings = Settings::load(None, false);
+    let sampling = SamplingConfig {
+        intervals: settings.intervals,
+        background_multiplier: settings.background_multiplier,
+    };
+    let points = settings.history_points;
+    let sampler = Sampler::start(sampling, points).unwrap();
+    let store = sampler.store();
+    let switch = |page| sampler.configure(sampling, points, page, false, true, (None, false));
+    let idle = || {
+        let before = store.view().processes.sampled_at;
+        std::thread::sleep(Duration::from_secs(5));
+        assert_ne!(store.view().processes.sampled_at, before);
+        assert!(sampler.stopped().next().is_none());
+    };
+
+    idle();
+    assert_eq!(LAUNCHES.load(Ordering::Relaxed), 0);
+    switch(Domain::Startup);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut frame = Snapshot::default();
+    loop {
+        store.update_frame(&mut frame, Domain::Startup, Duration::ZERO);
+        if frame.startup.sampled_at.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "startup sample timed out");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(LAUNCHES.load(Ordering::Relaxed), 1);
+    switch(Domain::Processes);
+    idle();
+    sampler.stop();
+    assert_eq!(LAUNCHES.load(Ordering::Relaxed), 1);
 }
 
 #[test]

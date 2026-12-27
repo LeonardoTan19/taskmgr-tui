@@ -9,7 +9,7 @@
 ### 后台采样
 
 - [x] 服务、登录会话和启动项支持事件刷新、仅前台定时和前后台定时，默认暂停后台枚举。Linux 已验证切页与重载后 `systemctl` 的调用次数。
-- [ ] 在 Windows 进程页验证默认配置下不会反复调用 PowerShell 枚举启动项。
+- [x] Windows 默认配置实测，进程页停留 5 秒未启动 PowerShell，进入启动项页启动 1 次，返回进程页 5 秒内未新增调用。可在 Windows 单独运行 `cargo test --lib default_process_page_skips_startup_powershell -- --ignored` 复测。
 - [ ] 在性能曲线、系统信息和录制均不需要 GPU 数据时试行暂停采样。对比空闲 CPU 开销、恢复耗时和曲线缺口，确认录制不漏样后再决定默认策略。保留端点按需采样和系统静态信息缓存。
 
 ### 页面与设置
