@@ -4,9 +4,9 @@ processes = "1s"
 disks = "2s"
 networks = "1s"
 gpus = "1s"
-services = "10s"
-startup = "60s"
-sessions = "30s"
+services = "on_demand:10s"
+startup = "on_demand"
+sessions = "on_demand:30s"
 background_multiplier = 2
 
 [record]

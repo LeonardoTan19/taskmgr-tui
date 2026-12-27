@@ -1,4 +1,4 @@
-use crate::common::{Intervals, LANGUAGE_CHOICES};
+use crate::common::{Interval, Intervals, LANGUAGE_CHOICES};
 pub mod editor;
 pub mod keys;
 use std::{fs, io, path::Path, time::Duration};
@@ -97,12 +97,34 @@ impl Settings {
                 .is_some_and(|n| n > 0 && usize::try_from(n).is_ok())
         };
         let mut clamped = 0;
-        let intervals = Intervals::from_keys(|key| {
-            let value = duration(&get("intervals", key, |v| duration(v).is_some())).unwrap();
+        let mut clamp = |value: Duration| {
             let min = Duration::from_millis(250);
             clamped += usize::from(value < min);
             value.max(min)
-        });
+        };
+        let mut list = |key| {
+            let value = get("intervals", key, |v| list_interval(v).is_some());
+            match list_interval(&value).unwrap() {
+                Interval::Periodic(d) => Interval::Periodic(clamp(d)),
+                Interval::Foreground(d) => Interval::Foreground(clamp(d)),
+                Interval::OnDemand => Interval::OnDemand,
+            }
+        };
+        let services = list("services");
+        let startup = list("startup");
+        let sessions = list("sessions");
+        let mut periodic =
+            |key| clamp(duration(&get("intervals", key, |v| duration(v).is_some())).unwrap());
+        let intervals = Intervals {
+            system: periodic("system"),
+            processes: periodic("processes"),
+            disks: periodic("disks"),
+            networks: periodic("networks"),
+            gpus: periodic("gpus"),
+            services,
+            startup,
+            sessions,
+        };
         let background_multiplier = get("intervals", "background_multiplier", |v| {
             v.as_integer()
                 .is_some_and(|n| n > 0 && u32::try_from(n).is_ok())
@@ -193,6 +215,17 @@ impl Settings {
     }
 }
 
+fn list_interval(value: &Value) -> Option<Interval> {
+    let text = value.as_str()?.trim();
+    if text == "on_demand" {
+        Some(Interval::OnDemand)
+    } else if let Some(period) = text.strip_prefix("on_demand:") {
+        parse_duration(period).map(Interval::Foreground)
+    } else {
+        parse_duration(text).map(Interval::Periodic)
+    }
+}
+
 fn duration(value: &Value) -> Option<Duration> {
     parse_duration(value.as_str()?)
 }
@@ -234,6 +267,45 @@ mod tests {
     }
 
     #[test]
+    fn on_demand_is_limited_to_lists_and_explicit_periods_are_preserved() {
+        let settings =
+            Settings::parse("[intervals]\nservices='10s'\nstartup='60s'\nsessions='30s'");
+        assert!(settings.invalid.is_empty());
+        assert_eq!(
+            settings.intervals.services,
+            Interval::Periodic(Duration::from_secs(10))
+        );
+        assert_eq!(
+            settings.intervals.startup,
+            Interval::Periodic(Duration::from_secs(60))
+        );
+        assert_eq!(
+            settings.intervals.sessions,
+            Interval::Periodic(Duration::from_secs(30))
+        );
+        let settings =
+            Settings::parse("[intervals]\nservices='on_demand'\nsystem='on_demand'\nstartup='0s'");
+        assert_eq!(settings.invalid, ["system", "intervals"]);
+        assert_eq!(settings.intervals.services, Interval::OnDemand);
+        let custom = Settings::parse(
+            "[intervals]\nservices='on_demand:7s'\nstartup='on_demand:2m'\nsessions='on_demand:'",
+        );
+        assert_eq!(custom.invalid, ["sessions"]);
+        assert_eq!(
+            custom.intervals.services,
+            Interval::Foreground(Duration::from_secs(7))
+        );
+        assert_eq!(
+            custom.intervals.startup,
+            Interval::Foreground(Duration::from_secs(120))
+        );
+        assert_eq!(
+            settings.intervals.startup,
+            Interval::Periodic(Duration::from_millis(250))
+        );
+    }
+
+    #[test]
     fn clamp_and_default_per_domain() {
         let settings = Settings::parse(
             "[intervals]\nsystem='10ms'\nprocesses='500ms'\ndisks='bad'\nnetworks='1m'\n[history]\npoints=12\n[safety]\nreadonly=true",
@@ -246,9 +318,9 @@ mod tests {
                 disks: Duration::from_secs(2),
                 networks: Duration::from_secs(60),
                 gpus: Duration::from_secs(1),
-                services: Duration::from_secs(10),
-                startup: Duration::from_secs(60),
-                sessions: Duration::from_secs(30)
+                services: Interval::Foreground(Duration::from_secs(10)),
+                startup: Interval::OnDemand,
+                sessions: Interval::Foreground(Duration::from_secs(30))
             }
         );
         assert_eq!(settings.history_points, 12);

@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    common::{Intervals, Sampling, join_until},
+    common::{Interval, Intervals, Sampling, join_until},
     sources::{ProcessDemand, ProcessSource, process_source},
 };
 
@@ -56,16 +56,14 @@ impl Schedule {
         if kind == Sampling::Traffic {
             return super::worker::PAUSED;
         }
-        let base = self.sampling.intervals.get(kind);
-        let domain = kind.domain();
-        if kind.active_on(self.active)
-            || self.recording && matches!(domain, Domain::Performance | Domain::Processes)
-        {
-            base
-        } else if kind == Sampling::Endpoints {
-            super::worker::PAUSED
-        } else {
-            base.saturating_mul(self.sampling.background_multiplier)
+        let active = kind.active_on(self.active)
+            || self.recording && matches!(kind.domain(), Domain::Performance | Domain::Processes);
+        match self.sampling.intervals.get(kind) {
+            Interval::Periodic(base) | Interval::Foreground(base) if active => base,
+            Interval::Periodic(base) if kind != Sampling::Endpoints => {
+                base.saturating_mul(self.sampling.background_multiplier)
+            }
+            _ => super::worker::PAUSED,
         }
     }
 
@@ -397,12 +395,19 @@ impl Sampler {
                 .machine_requested
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        for (_, worker) in self
+        for (kind, worker) in self
             .workers
             .iter()
             .filter(|(group, _)| group.active_on(domain))
         {
-            worker.refresh();
+            if matches!(
+                kind,
+                Sampling::Startup | Sampling::Services | Sampling::Sessions
+            ) {
+                worker.refresh_once();
+            } else {
+                worker.refresh();
+            }
         }
     }
 
@@ -443,6 +448,13 @@ impl Sampler {
         }
         drop(request);
         for (kind, worker) in &self.workers {
+            if sampling.intervals.get(*kind) == Interval::OnDemand {
+                worker.configure(super::worker::PAUSED, 0, false);
+                if switched && kind.active_on(active) {
+                    worker.refresh_once();
+                }
+                continue;
+            }
             let domain = kind.domain();
             worker.configure(
                 if (connections && *kind == Sampling::Endpoints)
@@ -523,6 +535,85 @@ mod tests {
         assert!(view.processes.data.unwrap().is_empty());
     }
 
+    fn list_intervals(mode: Interval) -> Intervals {
+        let period = Duration::from_secs(1);
+        Intervals {
+            system: period,
+            processes: period,
+            disks: period,
+            networks: period,
+            gpus: period,
+            services: mode,
+            startup: mode,
+            sessions: mode,
+        }
+    }
+
+    #[test]
+    fn startup_refreshes_only_on_entry_manual_request_and_command_completion() {
+        let sampling = SamplingConfig {
+            intervals: list_intervals(Interval::OnDemand),
+            background_multiplier: 1,
+        };
+        let plan = Schedule {
+            sampling,
+            active: Domain::Processes,
+            recording: false,
+        };
+        let store = Arc::new(Store::default());
+        let (tx, rx) = sync_channel(8);
+        let startup = plan
+            .worker(Sampling::Startup, |interval| {
+                Worker::spawn(
+                    &store,
+                    "startup",
+                    interval,
+                    0,
+                    |s| &mut s.startup,
+                    None,
+                    move || {
+                        move |_| {
+                            tx.try_send(()).unwrap();
+                            Ok(Vec::new())
+                        }
+                    },
+                )
+            })
+            .unwrap();
+        let sampler = Sampler {
+            requests: Default::default(),
+            store,
+            workers: vec![startup],
+        };
+        let configure = |active, recording, switched| {
+            sampler.configure(sampling, 1, active, recording, switched, (None, false));
+        };
+        let idle = || {
+            assert_eq!(
+                rx.recv_timeout(Duration::from_millis(500)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            )
+        };
+        let sample = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
+
+        configure(Domain::Processes, true, false);
+        idle();
+        configure(Domain::Startup, true, true);
+        sample();
+        configure(Domain::Startup, false, false);
+        idle();
+        sampler.refresh(Domain::Startup);
+        sample();
+        configure(Domain::Processes, false, true);
+        // A command can finish after the user has left the page.
+        sampler.refresh(Domain::Startup);
+        sample();
+        idle();
+        configure(Domain::Startup, false, true);
+        sample();
+        sampler.stop();
+    }
+
     #[test]
     fn inactive_domains_scale_their_own_intervals_except_during_recording() {
         use Sampling::*;
@@ -533,9 +624,9 @@ mod tests {
             disks: secs(7),
             networks: secs(2),
             gpus: secs(4),
-            services: secs(9),
-            startup: secs(60),
-            sessions: secs(30),
+            services: Interval::Periodic(secs(9)),
+            startup: Interval::Periodic(secs(60)),
+            sessions: Interval::Periodic(secs(30)),
         };
         for multiplier in [1u32, 2, 3] {
             let scale = u64::from(multiplier);
@@ -548,9 +639,6 @@ mod tests {
                 (System, 1),
                 (Gpus, 4),
                 (Disks, 7),
-                (Services, 9),
-                (Sessions, 30),
-                (Startup, 60),
                 (Networks, 2),
             ] {
                 let mut plan = Schedule {
@@ -561,11 +649,7 @@ mod tests {
                 assert_eq!(plan.interval(kind), secs(base * scale));
                 assert_eq!(plan.interval(Endpoints), secs(2));
                 plan.recording = true;
-                let recorded = matches!(kind, System | Gpus | Disks | Networks | Processes);
-                assert_eq!(
-                    plan.interval(kind),
-                    secs(if recorded { base } else { base * scale })
-                );
+                assert_eq!(plan.interval(kind), secs(base));
                 plan.active = kind.domain();
                 plan.recording = false;
                 assert_eq!(plan.interval(kind), secs(base));
@@ -576,6 +660,27 @@ mod tests {
                 active: Domain::Processes,
                 recording: false,
             };
+            for recording in [false, true] {
+                for (kind, base) in [(Services, 9), (Sessions, 30), (Startup, 60)] {
+                    let mut plan = Schedule {
+                        recording,
+                        ..process_page
+                    };
+                    assert_eq!(plan.interval(kind), secs(base) * multiplier);
+                    plan.active = kind.domain();
+                    assert_eq!(plan.interval(kind), secs(base));
+                    for (mode, expected) in [
+                        (Interval::OnDemand, super::super::worker::PAUSED),
+                        (Interval::Foreground(secs(7)), secs(7)),
+                    ] {
+                        plan.sampling.intervals = list_intervals(mode);
+                        plan.active = Domain::Processes;
+                        assert_eq!(plan.interval(kind), super::super::worker::PAUSED);
+                        plan.active = kind.domain();
+                        assert_eq!(plan.interval(kind), expected);
+                    }
+                }
+            }
             assert_eq!(process_page.interval(System), secs(1));
             assert_eq!(process_page.interval(Disks), secs(7));
             assert_eq!(process_page.interval(Networks), secs(2));

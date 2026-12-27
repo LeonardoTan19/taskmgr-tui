@@ -14,15 +14,28 @@ const MIN_INTERVAL: Duration = Duration::from_millis(250);
 pub(super) struct Worker {
     wake: SyncSender<()>,
     thread: JoinHandle<()>,
-    settings: Arc<std::sync::Mutex<(Duration, usize)>>,
+    settings: Arc<std::sync::Mutex<Settings>>,
 }
-/// Park the worker until a configuration change or shutdown.
+
+struct Settings {
+    interval: Duration,
+    capacity: usize,
+    once: bool,
+}
+
+/// Disable periodic sampling while still accepting explicit one-shot requests.
 pub(super) const PAUSED: Duration = Duration::MAX;
 
 impl Worker {
     pub(super) fn refresh(&self) {
         // One pending wake already guarantees a refresh.
         let _ = self.wake.try_send(());
+    }
+
+    /// Request one sample even when periodic sampling is disabled.
+    pub(super) fn refresh_once(&self) {
+        self.settings.lock().unwrap().once = true;
+        self.refresh();
     }
 
     pub(super) fn stopped_name(&self) -> Option<&str> {
@@ -40,11 +53,12 @@ impl Worker {
 
     pub(super) fn configure(&self, interval: Duration, capacity: usize, refresh: bool) {
         let mut current = self.settings.lock().unwrap();
-        let next = (interval.max(MIN_INTERVAL), capacity);
+        let interval = interval.max(MIN_INTERVAL);
         // A longer period can be picked up at the old deadline without
         // triggering an extra sample on the page we just left.
-        let wake = refresh || next.0 < current.0 || next.1 != current.1;
-        *current = next;
+        let wake = refresh || interval < current.interval || capacity != current.capacity;
+        current.interval = interval;
+        current.capacity = capacity;
         if wake {
             self.refresh();
         }
@@ -83,7 +97,11 @@ impl Worker {
         let publisher = store.clone();
         publisher.update(domain, |view| view.interval = interval);
         let (tx, rx) = sync_channel(1);
-        let settings = Arc::new(std::sync::Mutex::new((interval, capacity)));
+        let settings = Arc::new(std::sync::Mutex::new(Settings {
+            interval,
+            capacity,
+            once: false,
+        }));
         let control = settings.clone();
         let worker = thread::Builder::new()
             .name(format!("{name}-sampler"))
@@ -97,8 +115,15 @@ impl Worker {
                     let mut last_failure = None;
                     let mut last_slow = None;
                     loop {
-                        let (interval, capacity) = *control.lock().unwrap();
-                        if interval == PAUSED {
+                        let (interval, capacity, once) = {
+                            let mut settings = control.lock().unwrap();
+                            (
+                                settings.interval,
+                                settings.capacity,
+                                std::mem::take(&mut settings.once),
+                            )
+                        };
+                        if interval == PAUSED && !once {
                             if rx.recv().is_err() {
                                 break;
                             }
@@ -142,7 +167,7 @@ impl Worker {
                             let view = publisher.view();
                             let _ = tx.try_send(view);
                         }
-                        if !wait_for_next(&rx, started, || control.lock().unwrap().0) {
+                        if !wait_for_next(&rx, started, || control.lock().unwrap().interval) {
                             break;
                         }
                     }
@@ -169,7 +194,11 @@ fn wait_for_next(
     loop {
         let period = if refresh { MIN_INTERVAL } else { interval() };
         if period == PAUSED {
-            return requests.recv().is_ok();
+            if requests.recv().is_err() {
+                return false;
+            }
+            refresh = true;
+            continue;
         }
         let remaining = period.saturating_sub(started.elapsed());
         match requests.recv_timeout(remaining) {

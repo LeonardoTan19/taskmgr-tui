@@ -424,6 +424,7 @@ ui = "Interface"
 
 [settings.hints]
 duration = "Positive duration (500ms, 1s, 2m)"
+list_interval = "on_demand events · on_demand:5s visible · 5s always"
 positive_integer = "Positive integer"
 sampling_interval = "Minimum 250ms (ms, s, m)"
 

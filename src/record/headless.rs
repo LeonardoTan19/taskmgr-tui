@@ -73,7 +73,14 @@ pub fn run(
     }
     let mut intervals = settings.intervals;
     if let Some(interval) = options.interval {
-        intervals = crate::common::Intervals::from_keys(|_| interval);
+        intervals = crate::common::Intervals {
+            system: interval,
+            processes: interval,
+            disks: interval,
+            networks: interval,
+            gpus: interval,
+            ..intervals
+        };
     }
     let process = options.process.is_some() || options.process_name.is_some();
     let (tx, rx) = mpsc::sync_channel(1);

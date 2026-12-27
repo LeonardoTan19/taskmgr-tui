@@ -109,6 +109,9 @@ taskmgr-tui record --process-name game.exe
 ```toml
 [intervals]
 processes = "2s"
+services = "on_demand:10s"
+sessions = "on_demand:30s"
+startup = "on_demand"
 background_multiplier = 2
 
 [history]
@@ -117,6 +120,14 @@ window = "2m"
 [keybindings.list]
 filter = "/"
 ```
+
+服务、登录会话和启动项可以分别选择刷新方式。上例列出了这三项的默认值。
+
+| 间隔示例 | 刷新方式 |
+| --- | --- |
+| `"on_demand"` | 进入页面、手动刷新或操作完成时更新 |
+| `"on_demand:5s"` | 额外在页面打开时每 5 秒刷新，离开后暂停定时刷新 |
+| `"5s"` | 前台每 5 秒刷新，后台间隔乘以 `background_multiplier` |
 
 全部选项见[默认配置与快捷键](src/config/default.toml)和[配置说明](docs/ARCHITECTURE.md#9-配置)。
 

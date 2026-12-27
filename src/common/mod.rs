@@ -65,32 +65,53 @@ pub fn bytes(bytes: u64) -> String {
     unreachable!("all u64 byte counts fit into EiB")
 }
 
-macro_rules! sampling_intervals {
-    ($($kind:ident => $key:ident),+ $(,)?) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Sampling { $($kind,)+ Endpoints, Traffic }
-
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct Intervals { $(pub $key: Duration,)+ }
-
-        impl Intervals {
-            pub fn from_keys(mut read: impl FnMut(&'static str) -> Duration) -> Self {
-                Self { $($key: read(stringify!($key)),)+ }
-            }
-
-            pub fn get(&self, kind: Sampling) -> Duration {
-                match kind {
-                    $(Sampling::$kind => self.$key,)+
-                    Sampling::Endpoints | Sampling::Traffic => self.networks,
-                }
-            }
-        }
-    };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interval {
+    Periodic(Duration),
+    Foreground(Duration),
+    OnDemand,
 }
 
-sampling_intervals! {
-    System => system, Processes => processes, Disks => disks, Networks => networks,
-    Gpus => gpus, Services => services, Startup => startup, Sessions => sessions,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sampling {
+    System,
+    Processes,
+    Disks,
+    Networks,
+    Gpus,
+    Services,
+    Startup,
+    Sessions,
+    Endpoints,
+    Traffic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Intervals {
+    pub system: Duration,
+    pub processes: Duration,
+    pub disks: Duration,
+    pub networks: Duration,
+    pub gpus: Duration,
+    pub services: Interval,
+    pub startup: Interval,
+    pub sessions: Interval,
+}
+
+impl Intervals {
+    pub fn get(self, kind: Sampling) -> Interval {
+        use Interval::Periodic;
+        match kind {
+            Sampling::System => Periodic(self.system),
+            Sampling::Processes => Periodic(self.processes),
+            Sampling::Disks => Periodic(self.disks),
+            Sampling::Networks | Sampling::Endpoints | Sampling::Traffic => Periodic(self.networks),
+            Sampling::Gpus => Periodic(self.gpus),
+            Sampling::Services => self.services,
+            Sampling::Startup => self.startup,
+            Sampling::Sessions => self.sessions,
+        }
+    }
 }
 
 /// Per-user application data, separate from configuration and logs.

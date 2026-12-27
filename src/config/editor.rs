@@ -454,6 +454,26 @@ mod tests {
     }
 
     #[test]
+    fn list_intervals_round_trip_between_periodic_and_on_demand() {
+        let path =
+            std::env::temp_dir().join(format!("taskmgr-intervals-{}.toml", std::process::id()));
+        let mut editor = Editor::open(Some(&path)).unwrap();
+        for key in ["services", "sessions", "startup"] {
+            for value in ["5s", "on_demand", "on_demand:3s"] {
+                save(&mut editor, "intervals", key, value).unwrap();
+                editor = Editor::open(Some(&path)).unwrap();
+                let (g, r) = locate(&editor, "intervals", key);
+                assert_eq!(editor.groups[g].fields[r].text, value);
+            }
+        }
+        assert_eq!(
+            save(&mut editor, "intervals", "system", "on_demand"),
+            Err("settings.invalid_value")
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn hides_unknown_keys_and_deletes_them_without_touching_known_fields() {
         let path = std::env::temp_dir().join(format!("taskmgr-groups-{}.toml", std::process::id()));
         fs::write(
