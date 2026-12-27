@@ -374,8 +374,8 @@ detail = "Startup details"
 toggle = "Toggle startup item"
 
 [settings.fields.keybindings.system]
-copy = "Copy field value"
 chart = "View chart"
+copy = "Copy field value"
 toggle = "Toggle CPU topology or storage"
 
 [settings.fields.logging]

@@ -63,9 +63,12 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         })
         .unwrap();
     let buf = terminal.backend().buffer();
-    assert!((0..40).all(|x| buf[(x, 2)].symbol() == " "));
-    if !crossterm::style::Colored::ansi_color_disabled_memoized() {
-        assert_eq!(buf[(1, 3)].symbol(), "─");
+    // The plot starts immediately below the summary and legend.
+    if crossterm::style::Colored::ansi_color_disabled_memoized() {
+        assert!((0..40).all(|x| buf[(x, 2)].symbol() == " "));
+    } else {
+        assert_eq!(buf[(0, 2)].symbol(), "┼");
+        assert_eq!(buf[(1, 2)].symbol(), "─");
     }
     for (label, color) in [("读", palette().accent), ("写", Color::LightMagenta)] {
         assert_eq!(

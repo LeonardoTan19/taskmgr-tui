@@ -374,8 +374,8 @@ detail = "查看启动项详情"
 toggle = "启用或禁用"
 
 [settings.fields.keybindings.system]
-copy = "复制字段值"
 chart = "查看曲线"
+copy = "复制字段值"
 toggle = "展开/折叠 CPU 拓扑或存储"
 
 [settings.fields.logging]
