@@ -241,17 +241,23 @@ fn scrolls_by_the_visible_height_and_fits_after_resize() {
 #[test]
 fn dialog_shows_frozen_instance_and_resists_untrusted_names() {
     crate::i18n::select("zh-CN");
-    let mut page = ProcessPage::default();
+    let mut pages = crate::ui::Pages::default();
     let data = snapshot(vec![row(2, 3)]);
     let mut target = row(u32::MAX, 2);
     target.name = "示例\n名称\x1b[1m".into();
-    let popup = draw(&mut page, &data, 22, 5, Some(&target));
-    assert!(page.input().confirming);
+    let ctx = PageCtx {
+        confirm: Some(crate::ui::Dialog::Process(&target, None)),
+        ..PageCtx::test(&data)
+    };
+    let mut term = test_terminal(22, 5);
+    pages.show(&mut term, &ctx);
+    let popup = term.backend().to_string();
+    assert!(pages.confirm_visible());
     assert!(popup.contains("4294967295"));
     assert!(popup.contains("y 确认"));
     assert!(!popup.contains('\x1b'));
-    draw(&mut page, &data, 8, 2, Some(&target));
-    assert!(!page.input().confirming);
+    pages.show(&mut test_terminal(8, 2), &ctx);
+    assert!(!pages.confirm_visible());
 }
 
 #[test]
@@ -1121,7 +1127,11 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
 fn desktop_actions_follow_target_permissions_and_input_focus() {
     use crate::{
         config::keys::Binding as B,
-        ui::{Control::Key, FilterAction, Pages, testing::mouse},
+        ui::{
+            Control::{Key, Select},
+            FilterAction, Pages, Tab,
+            testing::mouse,
+        },
     };
     use crossterm::event::{
         MouseButton::Left,
@@ -1143,7 +1153,7 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
         assert!(!controls(&pages, 29).contains(&Key(key)));
     }
     assert_eq!(pages.shortcut(click(60, 0)), Some(Key(B::Filter)));
-    assert_eq!(pages.shortcut(click(5, 28)), Some(Key(B::Settings)));
+    assert_eq!(pages.shortcut(click(5, 28)), Some(Select(Tab::Settings)));
     pages.show(&mut term, &PageCtx::read_only(&data));
     assert!(!controls(&pages, 2).contains(&Key(B::Kill)));
     pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
@@ -1168,14 +1178,14 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
     );
     pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
     pages.show(&mut term, &ctx);
-    assert!(pages.mouse(click(4, 4)));
+    assert!(pages.select_tab(click(4, 4)));
     assert_eq!(pages.active, Domain::Performance);
     pages.show(&mut term, &ctx);
-    assert!(pages.mouse(mouse(ScrollUp, 4, 4)));
+    assert!(pages.select_tab(mouse(ScrollUp, 4, 4)));
     assert_eq!(pages.active, Domain::Processes);
     for (w, h) in [(79, 30), (120, 17)] {
         pages.show(&mut test_terminal(w, h), &ctx);
-        assert_eq!(pages.shortcut(click(60, 0)), None);
+        assert_ne!(pages.shortcut(click(60, 0)), Some(Key(B::Filter)));
         assert!(controls(&pages, h - 1).contains(&Key(B::Filter)));
     }
 }

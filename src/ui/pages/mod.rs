@@ -32,7 +32,15 @@ pub(crate) enum InputLayer {
 }
 
 macro_rules! register_pages {
-    ($($tab:ident => $vis:vis $field:ident: $page:ident, $full:literal, $short:literal;)+) => {
+    ($($tab:ident => $vis:vis $field:ident: $page:ident, $full:literal, $short:literal;)+
+        @subpages $($sub:tt)*) => {
+        impl Tab {
+            pub const ORDER: [Self; [$(stringify!($tab),)+ "settings"].len()] =
+                [$(Self::$tab,)+ Self::Settings];
+        }
+        register_pages!(@all $($tab => $vis $field: $page, $full, $short;)+ $($sub)*);
+    };
+    (@all $($tab:ident => $vis:vis $field:ident: $page:ident, $full:literal, $short:literal;)+) => {
         #[derive(Default)]
         pub struct Pages {
             $($vis $field: $field::$page,)+
@@ -43,7 +51,7 @@ macro_rules! register_pages {
             router: router::Router,
             pointer: Option<(u16, u16)>,
             hovered: Option<ratatui::layout::Rect>,
-            body_visible: bool,
+            fits: bool,
             readonly: bool,
             confirming: bool,
             sidebar_collapsed: bool,
@@ -99,6 +107,7 @@ register_pages! {
     Startup => startup: StartupPage, "tabs.startup", "tabs.startup_short";
     Sessions => sessions: SessionsPage, "tabs.sessions", "tabs.sessions_short";
     Network => network: NetworkPage, "tabs.network", "tabs.network_short";
+    @subpages
     System => system: SystemPage, "tabs.system", "tabs.system_short";
 }
 
@@ -110,7 +119,7 @@ impl Pages {
         fn stale<T, H>(view: &crate::collect::DomainView<T, H>) -> Option<u64> {
             super::widgets::status_bar::age(view).map(|age| age.as_secs())
         }
-        if self.settings.is_some() || !self.body_visible {
+        if self.settings.is_some() || !self.fits || self.confirming {
             return None;
         }
         let mut stale_headers = [false; 3];
@@ -169,7 +178,7 @@ impl Pages {
         self.current().input().editing
     }
     pub fn confirm_visible(&self) -> bool {
-        self.current().input().confirming
+        self.fits && self.confirming && self.current().input().confirming
     }
     pub fn focus(&self) -> crate::config::keys::Focus {
         self.current().input().focus
@@ -194,20 +203,31 @@ impl Pages {
         self.readonly = ctx.readonly;
         self.entered = Some(tab);
         self.tab_bar = super::widgets::tabs::area(area, ctx);
-        self.body_visible = super::layout::fits(area, tab) && !self.confirming;
-        if let Some(page) = &mut self.settings {
+        self.fits = super::layout::fits(area, tab);
+        self.performance.next_column = None;
+        if self.settings.is_none() {
+            self.current_mut().on_snapshot(ctx);
+        }
+        if !self.fits {
+            self.performance.reuse_metric = false;
+            let mut notice = area;
+            if !self.confirming && !self.tab_bar.is_empty() {
+                let [title, body, ..] = super::layout::regions(area, false);
+                super::widgets::tabs::draw(frame, title, tab, ctx, String::new());
+                notice = body;
+            }
+            let message = if self.confirming {
+                "confirmation.resize_or_cancel"
+            } else {
+                "app.terminal_too_small"
+            };
+            frame.render_widget(crate::i18n::tr(message), notice);
+        } else if let Some(page) = &mut self.settings {
             page.draw(frame, ctx);
         } else {
-            self.current_mut().render(frame, ctx);
+            self.current_mut().draw(frame, ctx);
         }
-        // A narrower tab may still be reachable when this table cannot fit.
-        if !self.body_visible && !self.tab_bar.is_empty() && !self.confirming {
-            let [title, body, ..] = super::layout::regions(area, false);
-            frame.render_widget(ratatui::widgets::Clear, area);
-            super::widgets::tabs::draw(frame, title, tab, ctx, String::new());
-            frame.render_widget(crate::i18n::tr("app.terminal_too_small"), body);
-        }
-        if !self.body_visible {
+        if !self.fits || self.confirming {
             self.help = None;
         } else if let Some(mut help) = self.help.take() {
             help.draw(frame, &self.current().input().shortcuts.menu);

@@ -23,9 +23,13 @@ fn metric(s: &Snapshot, row: &Row) -> Metric {
 
 fn render(page: &mut PerformancePage, s: &Snapshot, width: u16, height: u16) -> String {
     let mut terminal = test_terminal(width, height);
-    terminal
-        .draw(|f| page.draw(f, &PageCtx::read_only(s)))
-        .unwrap();
+    let mut pages = crate::ui::Pages {
+        active: Domain::Performance,
+        performance: std::mem::take(page),
+        ..Default::default()
+    };
+    pages.show(&mut terminal, &PageCtx::read_only(s));
+    *page = pages.performance;
     terminal.backend().to_string()
 }
 #[test]

@@ -17,13 +17,8 @@ use ratatui::{
 use super::{Category, PerformancePage, Window, cpu, metric};
 impl PerformancePage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
-        self.next_column = None;
         let reuse = std::mem::take(&mut self.reuse_metric);
         let area = frame.area();
-        if !layout::fits(area, Tab::Performance) {
-            frame.render_widget(tr("app.terminal_too_small"), area);
-            return;
-        }
         self.update(ctx.snapshot);
         let now = self.frozen_at.unwrap_or_else(Instant::now);
         let window = Window {

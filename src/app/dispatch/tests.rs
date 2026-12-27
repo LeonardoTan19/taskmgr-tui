@@ -6,6 +6,28 @@ use crate::{
     ui::{Dialog, PageCtx},
 };
 
+impl Pages {
+    pub(crate) fn select_tab(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let action = self
+            .shortcut(event)
+            .and_then(|c| crate::app::keymap::click(c, false, self));
+        let Some(action @ Action::Select(_)) = action else {
+            return false;
+        };
+        let mut state = State {
+            pages: std::mem::take(self),
+            ..Default::default()
+        };
+        if state.dispatch(action, false) == Effect::Settings {
+            state
+                .open_settings(Some("src/config/default.toml".as_ref()))
+                .unwrap();
+        }
+        *self = state.pages;
+        true
+    }
+}
+
 fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
     crate::app::keymap::map(code.into(), state.pending.is_some(), &state.pages)
 }
@@ -30,7 +52,7 @@ fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
     assert_eq!(state.pages.active, Domain::Services);
     assert_eq!(
         lookup(&state, Tab),
-        Some(Action::Route(crate::ui::Route::Select(Domain::Startup)))
+        Some(Action::Select(crate::ui::Tab::Startup))
     );
     let mut state = State::default();
     state.open_settings(Some(&path)).unwrap();
@@ -354,7 +376,7 @@ fn system_info_shares_performance_navigation_across_layouts() {
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
     crate::i18n::select("zh-CN");
     let mut state = State::default();
-    state.pages.route(Route::Select(Domain::Performance));
+    state.pages.switch_to(Domain::Performance);
     for (width, height) in [(112, 26), (48, 12)] {
         let mut term = test_terminal(width, height);
         for target in [Domain::System, Domain::Performance] {
@@ -376,9 +398,9 @@ fn system_info_shares_performance_navigation_across_layouts() {
         );
         let buf = small.backend().buffer();
         let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "‹").unwrap();
-        assert!(state.pages.mouse(mouse(Down(Left), x, 0)));
+        assert!(state.pages.select_tab(mouse(Down(Left), x, 0)));
         assert_eq!(state.pages.active, Domain::Processes);
-        assert!(state.pages.route(Route::Select(Domain::Performance)));
+        assert!(state.pages.switch_to(Domain::Performance));
     }
 }
 

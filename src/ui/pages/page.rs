@@ -64,10 +64,6 @@ pub struct PageCtx<'a> {
 pub trait Page {
     fn input(&self) -> crate::ui::PageInput<'_>;
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool;
-    fn render(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
-        self.on_snapshot(ctx);
-        self.draw(frame, ctx);
-    }
     fn on_snapshot(&mut self, _ctx: &PageCtx<'_>) {}
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent>;
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>);

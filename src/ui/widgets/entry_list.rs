@@ -12,7 +12,7 @@ use crate::{
     core::Entry,
     i18n::tr,
     query::{Query, field::Searchable},
-    ui::{PageAction, PageCtx, Tab, layout},
+    ui::{PageAction, PageCtx, Tab},
 };
 pub use entry::Columns;
 use ratatui::{
@@ -256,10 +256,6 @@ impl<T: ListRow> EntryList<T> {
     ) -> Option<Rect> {
         let area = frame.area();
         let tab = T::tab(&columns);
-        if !layout::fits(area, tab) {
-            frame.render_widget(tr("confirmation.resize_or_cancel"), area);
-            return None;
-        }
 
         let warning = status_bar::health(view);
         let show_status = self.table.focused.is_some()

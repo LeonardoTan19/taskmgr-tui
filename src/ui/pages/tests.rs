@@ -276,7 +276,7 @@ fn hover_respects_help_and_clears_on_keyboard_navigation() {
 
 #[test]
 fn sidebar_toggle_preserves_navigation_across_resizes() {
-    use crate::{collect::Snapshot, config::keys::Binding, ui::Control};
+    use crate::{collect::Snapshot, ui::Control};
     let snapshot = Snapshot::default();
     let ctx = PageCtx::test(&snapshot);
     let mut pages = Pages::default();
@@ -292,9 +292,9 @@ fn sidebar_toggle_preserves_navigation_across_resizes() {
     assert_eq!(buf[(5, 3)].symbol(), " ");
     assert_eq!(
         pages.shortcut(click(2, 22)),
-        Some(Control::Key(Binding::Settings))
+        Some(Control::Select(Tab::Settings))
     );
-    assert!(pages.mouse(click(2, 4)));
+    assert!(pages.select_tab(click(2, 4)));
     assert_eq!(pages.active, Domain::Performance);
 
     pages.show(&mut test_terminal(79, 24), &ctx);
@@ -315,7 +315,7 @@ fn test_settings() -> SettingsPage {
 
 #[test]
 fn settings_shares_navigation_and_preserves_the_current_tab() {
-    use crate::{collect::Snapshot, config::keys::Binding, ui::Control};
+    use crate::{collect::Snapshot, ui::Control};
     use MouseEventKind::*;
     let data = Snapshot::default();
     let ctx = PageCtx {
@@ -328,7 +328,7 @@ fn settings_shares_navigation_and_preserves_the_current_tab() {
     pages.show(&mut term, &ctx);
     assert_eq!(
         pages.shortcut(mouse(ScrollUp, 2, 2)),
-        Some(Control::Key(Binding::Settings))
+        Some(Control::Select(Tab::Settings))
     );
     pages.settings = Some(test_settings());
     pages.show(&mut term, &ctx);
@@ -338,20 +338,20 @@ fn settings_shares_navigation_and_preserves_the_current_tab() {
     assert!(term.backend().to_string().contains("● REC"));
     let mut tiny = test_terminal(22, 5);
     pages.show(&mut tiny, &ctx);
-    assert!(!pages.mouse(click(2, 2)));
+    assert!(!pages.select_tab(click(2, 2)));
     assert_eq!(pages.tab(), Tab::Settings);
     pages.show(&mut term, &ctx);
     assert!(pages.mouse(click(2, 0)));
     pages.show(&mut term, &ctx);
     assert_eq!(term.backend().buffer()[(2, 22)].symbol(), "⚙");
-    assert!(pages.mouse(click(2, 2)));
+    assert!(pages.select_tab(click(2, 2)));
     assert!(pages.settings.is_none());
     assert_eq!(pages.active, Domain::Processes);
     pages.show(&mut term, &ctx);
     assert_eq!(pages.tab_bar.width, 5);
     pages.settings = Some(test_settings());
     pages.show(&mut term, &ctx);
-    assert!(pages.mouse(mouse(ScrollUp, 2, 22)));
+    assert!(pages.select_tab(mouse(ScrollUp, 2, 22)));
     assert!(pages.settings.is_none());
     assert_eq!(pages.active, Domain::Network);
 }
@@ -376,11 +376,11 @@ fn settings_choice_blocks_navigation_until_cancelled() {
     );
     let performance = mouse(Down(Left), 2, 4);
     assert_eq!(pages.shortcut(performance), None);
-    assert!(!pages.mouse(performance));
-    assert!(!pages.mouse(mouse(ScrollUp, 2, 4)));
+    assert!(!pages.select_tab(performance));
+    assert!(!pages.select_tab(mouse(ScrollUp, 2, 4)));
     pages.settings.as_mut().unwrap().control(Control::Cancel);
     pages.show(&mut term, &ctx);
-    assert!(pages.mouse(performance));
+    assert!(pages.select_tab(performance));
     assert!(pages.settings.is_none());
     assert_eq!(pages.active, Domain::Performance);
 }
@@ -399,19 +399,19 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         let click = mouse(Down(Left), x, 0);
         pages.show(&mut term, &ctx);
         pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
-        assert!(!pages.mouse(click));
+        assert!(!pages.select_tab(click));
         pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
-        assert!(pages.mouse(click), "{language} {}", term.backend());
+        assert!(pages.select_tab(click), "{language} {}", term.backend());
         assert_eq!(pages.active, Domain::Performance);
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Moved, 1, 0)));
         pages.show(&mut term, &ctx);
         assert_eq!(pages.active, Domain::Performance);
         assert!(!pages.mouse(mouse(Moved, 2, 0)));
-        assert!(pages.mouse(mouse(Down(Left), 1, 0)));
+        assert!(pages.select_tab(mouse(Down(Left), 1, 0)));
         let mut tiny = test_terminal(16, 4);
         pages.show(&mut tiny, &ctx);
-        assert!(!pages.mouse(click));
+        assert!(!pages.select_tab(click));
         assert_eq!(pages.active, Domain::Processes);
     }
 
@@ -425,9 +425,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
             ..PageCtx::read_only(&empty)
         };
         let mut term = test_terminal(22, 5);
-        let settings = Some(crate::ui::Control::Key(
-            crate::config::keys::Binding::Settings,
-        ));
+        let settings = Some(crate::ui::Control::Select(Tab::Settings));
         for tab in Tab::ORDER {
             pages.show(&mut term, &ctx);
             assert_eq!(pages.tab(), tab);
@@ -437,19 +435,15 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
             assert!(title.contains("● REC") && title.contains("只读"), "{title}");
             let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "›").unwrap();
             let click = mouse(Down(Left), x, 0);
-            if pages.shortcut(click) == settings {
-                pages.settings = Some(test_settings());
-            } else {
-                assert!(pages.mouse(click));
-            }
-            assert!(!pages.mouse(click), "stale hit area");
+            assert!(pages.select_tab(click));
+            assert!(!pages.select_tab(click), "stale hit area");
         }
         assert_eq!(pages.tab(), Tab::Processes);
         pages.show(&mut term, &ctx);
         assert_eq!(pages.shortcut(mouse(Down(Left), 0, 0)), settings);
         pages.settings = Some(test_settings());
         pages.show(&mut term, &ctx);
-        assert!(pages.mouse(mouse(Down(Left), 0, 0)));
+        assert!(pages.select_tab(mouse(Down(Left), 0, 0)));
         assert_eq!(pages.active, Domain::Network);
     }
 
@@ -462,7 +456,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         let mut term = test_terminal(36, 10);
         pages.show(&mut term, &ctx);
         let wheel = mouse(ScrollDown, 1, 0);
-        assert!(pages.mouse(wheel));
+        assert!(pages.select_tab(wheel));
         assert_eq!(pages.active, Domain::Performance);
         pages.route(Route::Back);
         pages.show(&mut term, &ctx);
@@ -476,7 +470,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         pages.show(&mut term, &ctx);
         let screen = term.backend().to_string();
         assert!(screen.contains("表达式▏"), "{screen}");
-        assert!(!pages.mouse(wheel));
+        assert!(!pages.select_tab(wheel));
         pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
         pages.toggle_help();
         pages.show(&mut term, &ctx);

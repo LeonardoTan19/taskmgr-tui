@@ -76,7 +76,8 @@ mod tests {
         let render = |page: &mut NetworkPage, snapshot: &Snapshot, width: u16| {
             let mut term = test_terminal(width, 12);
             let ctx = PageCtx::read_only(snapshot);
-            term.draw(|f| page.render(f, &ctx)).unwrap();
+            page.on_snapshot(&ctx);
+            term.draw(|f| page.draw(f, &ctx)).unwrap();
             [1, 2, 3, 4].map(|y| {
                 (0..width)
                     .map(|x| term.backend().buffer()[(x, y)].symbol())
@@ -124,7 +125,8 @@ mod tests {
         let mut page = NetworkPage::default();
         let show = |page: &mut NetworkPage, width| {
             let mut term = test_terminal(width, 10);
-            term.draw(|frame| page.render(frame, &ctx)).unwrap();
+            page.on_snapshot(&ctx);
+            term.draw(|frame| page.draw(frame, &ctx)).unwrap();
             [1, 2, 3].map(|y| {
                 (0..width)
                     .map(|x| term.backend().buffer()[(x, y)].symbol())

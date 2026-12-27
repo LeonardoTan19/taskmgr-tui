@@ -114,10 +114,11 @@ impl SettingsPage {
                     self.confirm_unknown = false;
                     Outcome::Stay
                 }
-                Key(_) => Outcome::Stay,
+                Key(_) | Select(_) => Outcome::Stay,
             };
         }
         match control {
+            Select(_) => return Outcome::Stay,
             Cancel => self.draft = None,
             Accept => return self.input(KeyCode::Enter.into(), None),
             Key(binding) if self.draft.is_none() => return self.command(Some(binding), true),

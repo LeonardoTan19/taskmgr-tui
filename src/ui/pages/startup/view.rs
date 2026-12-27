@@ -37,10 +37,6 @@ impl StartupPage {
     pub(super) fn draw_list(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         use Binding as B;
         self.confirm_visible = false;
-        if !layout::fits(frame.area(), Tab::Startup) {
-            frame.render_widget(tr("confirmation.resize_or_cancel"), frame.area());
-            return;
-        }
 
         let view = &ctx.snapshot.startup;
         let rows = view.data.as_deref().map_or(&[][..], Vec::as_slice);

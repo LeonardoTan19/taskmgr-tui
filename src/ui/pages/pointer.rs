@@ -1,12 +1,11 @@
 //! Resolve controls in display order. Hover and left-click share the same target.
-use super::{Domain, InputLayer, Pages, Tab, page::PageAction};
+use super::{InputLayer, Pages, Tab, page::PageAction};
 use crate::ui::{Control, theme, widgets::tabs};
 use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind, MouseEventKind::*};
 use ratatui::layout::Rect;
 
 enum Target {
     Control(Control),
-    Tab(Domain),
     ToggleSidebar,
     Body,
 }
@@ -26,12 +25,7 @@ impl Pages {
                 ScrollUp | ScrollDown => (self.tab().adjacent(kind == ScrollUp), self.tab_bar),
                 _ => tabs::tab_at(self.tab_bar, self.readonly, self.tab().main_tab(), x, y)?,
             };
-            let target = match tab.domain() {
-                Some(domain) => Target::Tab(domain),
-                None if self.settings.is_some() => return None,
-                None => Target::Control(Control::Key(crate::config::keys::Binding::Settings)),
-            };
-            return Some((area, target));
+            return (tab != self.tab()).then_some((area, Target::Control(Control::Select(tab))));
         }
         if matches!(kind, ScrollUp | ScrollDown) {
             return None;
@@ -42,7 +36,7 @@ impl Pages {
                 return Some((toggle, Target::ToggleSidebar));
             }
         }
-        if !self.body_visible && !self.confirm_visible() {
+        if !self.fits || (self.confirming && !self.confirm_visible()) {
             return None;
         }
         if let InputLayer::Settings(_) = layer {
@@ -82,10 +76,8 @@ impl Pages {
         }
         // Submit on blur without activating the item under the pointer.
         let area = match self.input_layer(self.confirming) {
-            InputLayer::Filter if self.body_visible => self.current().input().shortcuts.editor_area,
-            InputLayer::Settings(_) if self.body_visible => {
-                self.settings.as_ref()?.shortcuts.editor_area
-            }
+            InputLayer::Filter if self.fits => self.current().input().shortcuts.editor_area,
+            InputLayer::Settings(_) if self.fits => self.settings.as_ref()?.shortcuts.editor_area,
             _ => return None,
         };
         (!area.is_empty() && !area.contains((event.column, event.row).into()))
@@ -162,9 +154,6 @@ impl Pages {
                     self.sidebar_collapsed = !self.sidebar_collapsed;
                     return true;
                 }
-                Some((_, Target::Tab(tab))) => {
-                    return self.switch_to(tab);
-                }
                 None if event.kind != Down(Left) => {}
                 Some((_, Target::Body)) => {}
                 _ => return false,
@@ -172,7 +161,7 @@ impl Pages {
         }
         let changed = match self.input_layer(self.confirming) {
             InputLayer::Settings(_) => {
-                self.body_visible && self.settings.as_mut().is_some_and(|page| page.mouse(event))
+                self.fits && self.settings.as_mut().is_some_and(|page| page.mouse(event))
             }
             InputLayer::Help(_) => {
                 let action = match event.kind {
@@ -187,7 +176,7 @@ impl Pages {
             }
             InputLayer::Filter | InputLayer::Confirmation => false,
             InputLayer::Page if self.entered != Some(self.tab()) => false,
-            InputLayer::Page => self.body_visible && self.current_mut().mouse(event),
+            InputLayer::Page => self.fits && self.current_mut().mouse(event),
         };
         if changed && matches!(event.kind, Down(Left) | Drag(Left)) {
             self.clear_hover();

@@ -22,10 +22,6 @@ use ratatui::{
 
 impl SettingsPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
-        if !layout::fits(frame.area(), Tab::Settings) {
-            frame.render_widget(tr("app.terminal_too_small"), frame.area());
-            return;
-        }
         let [title, body, status, hints] =
             layout::page_regions(frame.area(), true, ctx.sidebar_collapsed);
         let colors = palette();

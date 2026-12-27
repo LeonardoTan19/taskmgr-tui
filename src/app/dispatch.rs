@@ -37,6 +37,11 @@ impl State {
             self.pages.help = None;
         }
         match action {
+            Action::Select(_) | Action::Route(_) | Action::Navigate(_) | Action::Click(_)
+                if self.pending.is_some() =>
+            {
+                Effect::Redraw
+            }
             Action::Help => {
                 self.pages.toggle_help();
                 Effect::Redraw
@@ -49,7 +54,13 @@ impl State {
             }
             Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
-            Action::Settings => Effect::Settings,
+            Action::Select(tab) => {
+                let Some(domain) = tab.domain() else {
+                    return Effect::Settings;
+                };
+                self.pages.switch_to(domain);
+                Effect::Redraw
+            }
             Action::SettingsClick(control) => self.settings_action(|page| page.control(control)),
             Action::SettingsKey(key, binding) => {
                 self.settings_action(|page| page.input(key, binding))
@@ -57,9 +68,6 @@ impl State {
             Action::Quit => Effect::Quit,
             Action::Refresh => Effect::Refresh,
             Action::Route(route) => {
-                if self.pending.is_some() {
-                    return Effect::Redraw;
-                }
                 self.pages.route(route);
                 Effect::Redraw
             }
@@ -69,9 +77,6 @@ impl State {
             }
             Action::Confirm => self.confirm(readonly),
             Action::Navigate(action) | Action::Click(action) => {
-                if self.pending.is_some() {
-                    return Effect::Redraw;
-                }
                 let ctx = PageCtx {
                     snapshot: &self.displayed,
                     readonly,

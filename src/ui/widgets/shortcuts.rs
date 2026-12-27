@@ -12,6 +12,7 @@ use ratatui::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Key(B),
+    Select(crate::ui::Tab),
     Accept,
     Cancel,
 }

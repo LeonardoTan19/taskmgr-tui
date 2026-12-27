@@ -9,7 +9,6 @@ use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    Select(Domain),
     ToggleSystem,
     Back,
     Forward,
@@ -23,16 +22,6 @@ pub(super) struct Router {
 }
 
 impl Tab {
-    pub const ORDER: [Self; 7] = [
-        Self::Processes,
-        Self::Performance,
-        Self::Services,
-        Self::Startup,
-        Self::Sessions,
-        Self::Network,
-        Self::Settings,
-    ];
-
     pub(in crate::ui) fn main_tab(self) -> Self {
         if self == Self::System {
             Self::Performance
@@ -111,7 +100,6 @@ impl Pages {
                     _ => false,
                 };
             }
-            Select(tab) => return self.switch_to(tab),
             Back if history.saved.is_some() => return self.activate(self.origin()),
             Forward if history.saved.is_some() => return false,
             Back => (&mut history.back, &mut history.forward),
@@ -223,10 +211,10 @@ mod tests {
         assert!(pages.route(Route::Forward));
         assert_eq!(pages.active, Domain::Services);
         pages.route(Route::Back);
-        pages.route(Route::Select(Domain::Processes));
+        pages.switch_to(Domain::Processes);
         assert_eq!(pages.active, Domain::Processes);
         assert!(!pages.route(Route::Forward));
-        pages.route(Route::Select(Domain::Network));
+        pages.switch_to(Domain::Network);
         assert_eq!(pages.active, Domain::Network);
 
         // Overflow the history and traverse the entire retained range both ways.
@@ -236,7 +224,7 @@ mod tests {
             .cycle()
             .take(200)
         {
-            pages.route(Route::Select(tab));
+            pages.switch_to(tab);
         }
         for direction in [Route::Back, Route::Forward] {
             for step in 1..=64 {

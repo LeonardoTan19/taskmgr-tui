@@ -40,10 +40,6 @@ impl ProcessPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         self.confirm_visible = false;
         let area = frame.area();
-        if !layout::fits(area, Tab::Processes) {
-            frame.render_widget(tr("app.terminal_too_small"), area);
-            return;
-        }
         if let Some(page) = &mut self.inspector {
             page.draw(frame, ctx, &mut self.shortcuts);
             return;

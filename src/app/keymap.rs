@@ -3,7 +3,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crate::{
     config::keys::{self, Binding, Chord},
     core::Domain,
-    ui::{FilterAction, InputLayer, PageAction, Pages, PerformanceAction, ProcessAction, Route},
+    ui::{
+        FilterAction, InputLayer, PageAction, Pages, PerformanceAction, ProcessAction, Route, Tab,
+    },
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -12,7 +14,7 @@ pub enum Action {
     HelpMove(PageAction),
     Quit,
     Record { process: bool },
-    Settings,
+    Select(Tab),
     SettingsKey(KeyEvent, Option<Binding>),
     SettingsClick(crate::ui::Control),
     Click(PageAction),
@@ -99,29 +101,20 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
 
 pub fn click(control: crate::ui::Control, confirming: bool, pages: &Pages) -> Option<Action> {
     use crate::ui::Control::*;
-    match pages.input_layer(confirming) {
-        InputLayer::Confirmation => {
-            return match control {
-                Accept if pages.confirm_visible() => Some(Action::Confirm),
-                Cancel => Some(Action::Cancel),
-                _ => None,
-            };
-        }
-        InputLayer::Settings(_) => return Some(Action::SettingsClick(control)),
-        InputLayer::Filter => {
-            return Some(Action::Navigate(PageAction::Filter(match control {
-                Accept => FilterAction::Apply,
-                Cancel => FilterAction::Cancel,
-                Key(_) => return None,
-            })));
-        }
-        InputLayer::Help(_) | InputLayer::Page => {}
-    }
-    let Key(binding) = control else { return None };
-    match action_for(binding, pages)? {
-        Action::Navigate(action) => Some(Action::Click(action)),
-        other => Some(other),
-    }
+    use InputLayer::*;
+    Some(match (pages.input_layer(confirming), control) {
+        (Confirmation, Accept) if pages.confirm_visible() => Action::Confirm,
+        (Confirmation, Cancel) => Action::Cancel,
+        (Filter, Accept) => Action::Navigate(PageAction::Filter(FilterAction::Apply)),
+        (Filter, Cancel) => Action::Navigate(PageAction::Filter(FilterAction::Cancel)),
+        (Page | Settings(Some(keys::Focus::Settings)), Select(tab)) => Action::Select(tab),
+        (Settings(_), control) => Action::SettingsClick(control),
+        (Help(_) | Page, Key(binding)) => match action_for(binding, pages)? {
+            Action::Navigate(action) => Action::Click(action),
+            other => other,
+        },
+        _ => return None,
+    })
 }
 
 fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
@@ -135,12 +128,9 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         },
         Refresh => Action::Refresh,
         Reload => Action::Reload,
-        Settings => Action::Settings,
+        Settings => Action::Select(Tab::Settings),
         ToggleSystem => Action::Route(Route::ToggleSystem),
-        NextTab | PrevTab => match pages.tab().adjacent(binding == PrevTab).domain() {
-            None => Action::Settings,
-            Some(tab) => Action::Route(Route::Select(tab)),
-        },
+        NextTab | PrevTab => Action::Select(pages.tab().adjacent(binding == PrevTab)),
         HistoryBack => Action::Route(Route::Back),
         HistoryForward => Action::Route(Route::Forward),
         Up => Action::Navigate(PageAction::Up),
@@ -264,10 +254,7 @@ mod tests {
         assert_eq!(map(key('j'), true), None);
         let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
         assert_eq!(map(tab, true), None);
-        assert_eq!(
-            map(tab, false),
-            Some(Action::Route(Route::Select(Domain::Performance)))
-        );
+        assert_eq!(map(tab, false), Some(Action::Select(Tab::Performance)));
         assert_eq!(map(key('y'), false), None);
         assert_eq!(map(key('y'), true), Some(Action::Confirm));
         assert_eq!(map(key('n'), true), Some(Action::Cancel));

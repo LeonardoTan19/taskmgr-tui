@@ -296,10 +296,6 @@ impl Page for SystemPage {
     }
     fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         let area = frame.area();
-        if !layout::fits(area, Tab::System) {
-            frame.render_widget(tr("app.terminal_too_small"), area);
-            return;
-        }
         let warning = status_bar::health(&ctx.snapshot.system);
         let [title, body, status, keys] = layout::page_regions(
             area,
