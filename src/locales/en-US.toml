@@ -328,8 +328,8 @@ page_up = "Page up"
 up = "Move up"
 
 [settings.fields.keybindings.network]
-hide_unknown_connections = "Toggle connections without a known PID"
 detail = "Process details"
+hide_unknown_connections = "Toggle connections without a known PID"
 
 [settings.fields.keybindings.performance]
 grid = "Toggle logical CPU grid"
@@ -385,8 +385,8 @@ confirm_dangerous = "Confirm dangerous actions"
 readonly = "Read-only mode"
 
 [settings.fields.ui]
-hide_unknown_connections = "Hide connections without a known PID by default"
 heatmap = "Process resource heatmap"
+hide_unknown_connections = "Hide connections without a known PID by default"
 language = "Language"
 process_view = "Default process view"
 theme = "Theme"

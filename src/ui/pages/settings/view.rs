@@ -29,7 +29,11 @@ use ratatui::{
 };
 
 fn group_label(name: &str) -> String {
-    label("groups", name, if name.is_empty() { "TOML" } else { name })
+    match name {
+        "advanced" => tr("settings.groups.advanced").to_owned(),
+        "" => "TOML".to_owned(),
+        _ => label("groups", name, name),
+    }
 }
 
 fn section_title(group: &Group) -> String {

@@ -328,8 +328,8 @@ page_up = "上一屏"
 up = "上移"
 
 [settings.fields.keybindings.network]
-hide_unknown_connections = "显示或隐藏未知连接"
 detail = "进程详情"
+hide_unknown_connections = "显示或隐藏未知连接"
 
 [settings.fields.keybindings.performance]
 grid = "切换 CPU 核心网格"
@@ -385,8 +385,8 @@ confirm_dangerous = "危险操作确认"
 readonly = "只读模式"
 
 [settings.fields.ui]
-hide_unknown_connections = "默认隐藏未知连接"
 heatmap = "进程资源热力着色"
+hide_unknown_connections = "默认隐藏未知连接"
 language = "界面语言"
 process_view = "进程默认视图"
 theme = "主题"
