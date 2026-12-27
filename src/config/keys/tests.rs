@@ -69,7 +69,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                         | Focus::Sessions
                         | Focus::Network
                 ),
-                ShowChart => focus == Focus::System,
+                StorageToggle | ShowChart => focus == Focus::System,
                 ShowOwner => focus == Focus::Network,
                 RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,

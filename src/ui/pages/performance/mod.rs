@@ -58,50 +58,6 @@ categories! {
     Gpu => gpu(gpus), "GPU";
 }
 
-use crate::core::DiskInfo;
-use std::collections::HashMap;
-
-pub(super) struct DiskTree<'a> {
-    pub(super) roots: Vec<&'a DiskInfo>,
-    children: HashMap<&'a str, Vec<&'a DiskInfo>>,
-}
-
-impl<'a> DiskTree<'a> {
-    pub(super) fn new(disks: &'a [DiskInfo]) -> Self {
-        let mut children = HashMap::<&str, Vec<&DiskInfo>>::new();
-        let mut roots = Vec::new();
-        for disk in disks {
-            if let Some(parent) = disk.layout.parent.as_deref() {
-                children.entry(parent).or_default().push(disk);
-            } else {
-                roots.push(disk);
-            }
-        }
-        Self { roots, children }
-    }
-
-    pub(super) fn descendants(
-        &self,
-        disk: &DiskInfo,
-        mut append: impl FnMut(&'a DiskInfo, &str, bool),
-    ) {
-        let children = &self.children;
-        let Some(parts) = children.get(disk.id.as_str()) else {
-            return;
-        };
-        for (i, part) in parts.iter().enumerate() {
-            let last = i + 1 == parts.len();
-            append(part, "", last);
-            if let Some(volumes) = children.get(part.id.as_str()) {
-                let guide = if last { "  " } else { "│ " };
-                for (j, volume) in volumes.iter().enumerate() {
-                    append(volume, guide, j + 1 == volumes.len());
-                }
-            }
-        }
-    }
-}
-
 impl PerformancePage {
     pub(in crate::ui) fn status_age(&self, s: &crate::collect::Snapshot) -> Option<u64> {
         self.rows

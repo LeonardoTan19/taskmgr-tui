@@ -140,6 +140,8 @@ total = "CPU · Overall"
 usage = "Utilization"
 
 [performance.disk]
+auxiliary = "Other mounts"
+auxiliary_hint = "Expand and select a mount to inspect its filesystem and I/O."
 backing = "Backing devices"
 capacity = "%{device}\nUsed %{used} / %{total} · Free %{free}"
 device = "Disk device"
@@ -379,6 +381,7 @@ toggle = "Toggle startup item"
 
 [settings.fields.keybindings.system]
 chart = "View chart"
+toggle = "Expand/collapse storage"
 
 [settings.fields.logging]
 dir = "Log directory"

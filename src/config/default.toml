@@ -80,7 +80,8 @@ previous = "Left"
 next = "Right"
 
 [keybindings.system]
-chart = "enter"
+chart = "Enter"
+toggle = "Space"
 
 [keybindings.network]
 detail = "Enter"

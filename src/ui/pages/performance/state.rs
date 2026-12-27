@@ -1,3 +1,4 @@
+use super::super::storage::{DiskTree, Expanded, Group};
 use super::Category;
 use crate::common::clean_name;
 use crate::core::{DiskInfo, DiskKind, GpuInfo, NetworkInfo};
@@ -22,6 +23,7 @@ pub(super) enum Item {
     Ram,
     Swap,
     Device(String),
+    Auxiliary,
 }
 
 impl Item {
@@ -47,10 +49,6 @@ impl DiskReading {
             Self::Capacity(disk.total)
         }
     }
-}
-
-fn disk_label(disk: &DiskInfo) -> std::borrow::Cow<'_, str> {
-    clean_name(disk.layout.short_name.as_deref().unwrap_or(&disk.name))
 }
 
 pub(super) struct Row {
@@ -100,7 +98,7 @@ pub struct PerformancePage {
     pub(super) selected: usize,
     pub(super) rows: Vec<Row>,
     expanded: HashSet<Category>,
-    expanded_disks: HashSet<String>,
+    expanded_disks: Expanded,
     pub(super) offset: usize,
     pub(super) shortcuts: crate::ui::widgets::shortcuts::Shortcuts,
     pub(super) scroll: crate::ui::widgets::scroll::ScrollArea,
@@ -117,19 +115,7 @@ impl PerformancePage {
             self.expanded.insert(category);
             if category == Category::Disk {
                 let disks = s.disks.data.as_deref().map_or(&[][..], Vec::as_slice);
-                let mut current = id;
-                // A volume may be nested under a partition and a device.
-                for _ in 0..2 {
-                    let Some(parent) = disks
-                        .iter()
-                        .find(|d| d.id == current)
-                        .and_then(|d| d.layout.parent.as_deref())
-                    else {
-                        break;
-                    };
-                    self.expanded_disks.insert(parent.to_owned());
-                    current = parent;
-                }
+                self.expanded_disks.reveal(disks, id);
             }
             self.menu_source = None;
         }
@@ -185,51 +171,24 @@ impl PerformancePage {
     }
 
     fn disk_rows(&mut self, disks: &[DiskInfo]) {
-        let tree = super::DiskTree::new(disks);
-        let roots = &tree.roots;
-        let children = &tree.children;
-        self.expanded_disks
-            .retain(|id| children.contains_key(id.as_str()));
-        if !self.header(Category::Disk, roots.len()) {
+        let tree = DiskTree::new(disks);
+        if !self.header(Category::Disk, tree.count()) {
             return;
         }
-        for disk in roots {
-            let index = self.rows.len();
-            let parts = children
-                .get(disk.id.as_str())
-                .map_or(&[][..], Vec::as_slice);
-            let open = self.expanded_disks.contains(&disk.id);
-            let marker = if open {
-                "▾ "
-            } else if parts.is_empty() {
-                ""
-            } else {
-                "▸ "
-            };
+        let base = self.rows.len();
+        for entry in tree.visible(&mut self.expanded_disks, true) {
             self.rows.push(Row {
                 category: Category::Disk,
-                item: Some(Item::Device(disk.id.clone())),
-                label: format!("{marker}{}", disk_label(disk)),
-                count: parts.len(),
-                disk_reading: Some(DiskReading::from_disk(disk)),
-                disk_parent: None,
+                item: Some(
+                    entry
+                        .disk
+                        .map_or(Item::Auxiliary, |d| Item::Device(d.id.clone())),
+                ),
+                label: entry.label,
+                count: entry.count,
+                disk_reading: entry.disk.map(DiskReading::from_disk),
+                disk_parent: entry.parent.map(|i| base + i),
             });
-            if !open {
-                continue;
-            }
-            // Partitions and mounts expand together but retain their visual hierarchy.
-            let mut append = |child: &DiskInfo, guide: &str, last: bool| {
-                let branch = if last { "└─" } else { "├─" };
-                self.rows.push(Row {
-                    category: Category::Disk,
-                    item: Some(Item::Device(child.id.clone())),
-                    label: format!("{guide}{branch} {}", disk_label(child)),
-                    count: 0,
-                    disk_reading: Some(DiskReading::from_disk(child)),
-                    disk_parent: Some(index),
-                });
-            };
-            tree.descendants(disk, &mut append);
         }
     }
 
@@ -339,21 +298,23 @@ impl PerformancePage {
                 }
                 if category == Category::Disk && row.item.is_some() {
                     let root = row.disk_parent.unwrap_or(self.selected);
-                    let Some(Item::Device(id)) = &self.rows[root].item else {
-                        return;
+                    let group = match &self.rows[root].item {
+                        Some(Item::Device(id)) => Group::Device(id.clone()),
+                        Some(Item::Auxiliary) => Group::Auxiliary,
+                        _ => return,
                     };
-                    let open = self.expanded_disks.contains(id);
+                    let open = self.expanded_disks.contains(&group);
                     match a {
                         Left if row.disk_parent.is_some() => self.selected = root,
                         Left if !open => self.selected = parent,
                         Right if row.count == 0 => (),
                         Right if open => self.selected += 1,
                         Toggle | Left if open => {
-                            self.expanded_disks.remove(id);
+                            self.expanded_disks.toggle(group);
                             self.selected = root;
                         }
                         Toggle | Right if row.count > 0 => {
-                            self.expanded_disks.insert(id.clone());
+                            self.expanded_disks.toggle(group);
                         }
                         Toggle => {
                             self.expanded.remove(&category);

@@ -41,6 +41,15 @@ pub(super) fn metric(
     item: Option<&Item>,
     window: Window,
 ) -> Metric {
+    if matches!(item, Some(Item::Auxiliary)) {
+        return Metric {
+            detail: tr("performance.disk.auxiliary_hint").into(),
+            status: health(d),
+            readings: Default::default(),
+            series: vec![],
+            unit: Unit::Rate,
+        };
+    }
     let id = item.and_then(Item::device_id);
     let Some(rows) = d.data.as_ref().filter(|r| !r.is_empty()) else {
         return empty(Category::Disk.title(), d);

@@ -99,6 +99,7 @@ registry! {
     SectionNext => "inspector.next", INSPECT;
     Detail => "processes.detail", ROWS;
     ShowNetwork => "processes.network", ROWS;
+    StorageToggle => "system.toggle", Focus::System as u16;
     ShowChart => "system.chart", Focus::System as u16;
     ShowOwner => "network.detail", Focus::Network as u16;
     Fold => "processes.fold", ROWS;

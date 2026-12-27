@@ -12,6 +12,7 @@ mod settings;
 pub(crate) use settings::{Outcome as SettingsIntent, SettingsPage};
 mod sessions;
 mod startup;
+mod storage;
 mod system;
 #[cfg(test)]
 mod tests;

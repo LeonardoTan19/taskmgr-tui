@@ -1,3 +1,4 @@
+use super::storage::{DiskTree, Expanded, Group};
 use super::{
     Page, PageCtx, Tab,
     page::{PageAction, PageIntent},
@@ -23,6 +24,7 @@ use ratatui::{Frame, layout::Rect, style::Stylize, text::Line};
 #[derive(Default)]
 pub(super) struct SystemPage {
     shortcuts: Shortcuts,
+    expanded: Expanded,
     scroll: ScrollArea,
     rows: Vec<Row>,
     selected: usize,
@@ -35,6 +37,7 @@ struct Row {
     value: String,
     category: Option<Category>,
     id: Option<String>,
+    group: Option<Group>,
 }
 
 fn field<T: ToString>(value: &Result<T, SourceError>) -> String {
@@ -63,17 +66,17 @@ fn uptime(seconds: u64) -> String {
     )
 }
 
-fn rows(s: &Snapshot) -> Vec<Row> {
+fn rows(s: &Snapshot, expanded: &mut Expanded) -> Vec<Row> {
     use Category::*;
     let mut rows = vec![];
-    let mut add = |label, value, category, id: Option<&str>| {
-        rows.push(Row {
-            label,
-            value,
-            category,
-            id: id.map(str::to_owned),
-        })
+    let make = |label, value, category, id: Option<&str>| Row {
+        group: None,
+        label,
+        value,
+        category,
+        id: id.map(str::to_owned),
     };
+    let mut add = |label, value, category, id| rows.push(make(label, value, category, id));
     let machine = s.machine.data.as_deref();
     let pending = || missing(s.machine.state);
     add(
@@ -144,36 +147,63 @@ fn rows(s: &Snapshot) -> Vec<Row> {
     if disks.is_empty() || s.disks.state != SampleState::Ready {
         add(storage, missing(s.disks.state), Some(Disk), None);
     }
-    let tree = super::performance::DiskTree::new(disks);
-    let mut append = |disk: &crate::core::DiskInfo, prefix: &str| {
-        let mut value = format!("{prefix}{} · {}", disk.name, bytes(disk.total));
-        if !disk.layout.filesystem.is_empty() {
-            value.push_str(" · ");
-            value.push_str(&disk.layout.filesystem);
+    for entry in DiskTree::new(disks).visible(expanded, false) {
+        let mut value = entry.label;
+        if let Some(disk) = entry.disk {
+            value.push_str(&format!(" · {}", bytes(disk.total)));
+            if !disk.layout.filesystem.is_empty() {
+                value.push_str(" · ");
+                value.push_str(&disk.layout.filesystem);
+            }
         }
-        add(storage, value, Some(Disk), Some(&disk.id));
-    };
-    for disk in &tree.roots {
-        append(disk, "");
-        tree.descendants(disk, |child, guide, last| {
-            let branch = if last { "└─" } else { "├─" };
-            append(child, &format!("{guide}{branch} "));
-        });
+        let mut row = make(
+            storage,
+            value,
+            Some(Disk),
+            entry.disk.map(|disk| disk.id.as_str()),
+        );
+        if entry.count > 0 {
+            row.group = Some(
+                entry
+                    .disk
+                    .map_or(Group::Auxiliary, |disk| Group::Device(disk.id.clone())),
+            );
+        }
+        rows.push(row);
     }
     let nets = s.networks.data.as_deref().map_or(&[][..], Vec::as_slice);
     let network = tr("performance.network.label");
     if nets.is_empty() || s.networks.state != SampleState::Ready {
-        add(network, missing(s.networks.state), Some(Network), None);
+        rows.push(make(
+            network,
+            missing(s.networks.state),
+            Some(Network),
+            None,
+        ));
     }
     for net in nets {
-        add(network, net.name.clone(), Some(Network), Some(&net.id));
+        rows.push(make(
+            network,
+            net.name.clone(),
+            Some(Network),
+            Some(&net.id),
+        ));
     }
     rows
 }
 
 impl SystemPage {
+    fn toggle(&mut self) {
+        if let Some(group) = self.rows.get(self.selected).and_then(|r| r.group.clone()) {
+            self.expanded.toggle(group);
+        }
+    }
+
     pub(super) fn target(&self) -> Option<(Category, Option<&str>)> {
         let row = self.rows.get(self.selected)?;
+        if row.group == Some(Group::Auxiliary) {
+            return None;
+        }
         Some((row.category?, row.id.as_deref()))
     }
 }
@@ -191,9 +221,15 @@ impl Page for SystemPage {
         };
         self.selected = hit.index;
         self.offset = hit.offset;
+        if hit.clicked {
+            self.toggle();
+        }
         true
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<PageIntent> {
+        if action == PageAction::Toggle {
+            self.toggle();
+        }
         if let Some(i) =
             selection::navigate(action, self.selected, true, self.rows.len(), self.height)
         {
@@ -214,8 +250,17 @@ impl Page for SystemPage {
             ctx.sidebar_collapsed,
         );
         tabs::draw_underlined_title(frame, title, Tab::System, ctx, String::new());
-        let next = rows(ctx.snapshot);
-        if let Some((category, Some(id))) = self.target() {
+        let next = rows(ctx.snapshot, &mut self.expanded);
+        if self
+            .rows
+            .get(self.selected)
+            .is_some_and(|row| row.group == Some(Group::Auxiliary))
+        {
+            self.selected = next
+                .iter()
+                .position(|r| r.group == Some(Group::Auxiliary))
+                .unwrap_or(self.selected);
+        } else if let Some((category, Some(id))) = self.target() {
             self.selected = next
                 .iter()
                 .position(|r| r.category == Some(category) && r.id.as_deref() == Some(id))
@@ -248,6 +293,7 @@ impl Page for SystemPage {
             frame.render_widget(line, Rect::new(body.x, y, body.width.saturating_sub(1), 1));
         }
         self.scroll.draw(frame, body, self.rows.len(), self.offset);
+        let can_jump = self.target().is_some();
         Footer {
             status,
             keys,
@@ -262,8 +308,12 @@ impl Page for SystemPage {
             &[
                 (
                     Binding::ShowChart,
-                    if self.rows[self.selected].category.is_some() {
-                        tr("system.chart")
+                    if can_jump { tr("system.chart") } else { "" },
+                ),
+                (
+                    Binding::StorageToggle,
+                    if self.rows[self.selected].group.is_some() {
+                        tr("actions.toggle")
                     } else {
                         ""
                     },
@@ -317,7 +367,7 @@ mod tests {
             let mut s = Snapshot::default();
             s.gpus.state = SampleState::Failed(SourceError::Denied);
             s.disks.state = SampleState::Failed(SourceError::Unsupported);
-            let values = rows(&s);
+            let values = rows(&s, &mut Expanded::default());
             for text in [
                 tr("system.pending"),
                 tr("source_errors.denied"),
@@ -327,5 +377,57 @@ mod tests {
             }
             assert_eq!(uptime(90061), format!("1{} 01:01:01", tr("system.days")));
         }
+    }
+
+    #[test]
+    fn auxiliary_mount_toggle_keeps_selection_and_links_to_chart() {
+        use crate::core::{DiskInfo, DiskLayout};
+        let mut s = Snapshot::default();
+        s.disks.state = SampleState::Ready;
+        s.disks.data = Some(
+            vec![DiskInfo {
+                id: "alias".into(),
+                name: "/alias".into(),
+                layout: DiskLayout {
+                    filesystem: "overlay".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }]
+            .into(),
+        );
+        let mut pages = Pages::default();
+        pages.switch_to(Tab::System);
+        let ctx = PageCtx::read_only(&s);
+        let mut term = test_terminal(64, 20);
+        pages.show(&mut term, &ctx);
+        let group = pages
+            .system
+            .rows
+            .iter()
+            .position(|r| r.group == Some(Group::Auxiliary))
+            .unwrap();
+        assert!(!term.backend().to_string().contains("/alias"));
+        pages.system.selected = group;
+        assert_eq!(pages.system.target(), None);
+        pages.handle(PageAction::Toggle, &ctx);
+        pages.show(&mut term, &ctx);
+        assert_eq!(pages.system.selected, group);
+        assert!(term.backend().to_string().contains("/alias"));
+        pages.handle(PageAction::Down, &ctx);
+        assert_eq!(pages.system.target(), Some((Category::Disk, Some("alias"))));
+        pages.handle(PageAction::Related, &ctx);
+        assert_eq!(pages.active, Tab::Performance);
+        pages.route(super::super::Route::Back);
+        pages.show(&mut term, &ctx);
+        assert_eq!(pages.system.target(), Some((Category::Disk, Some("alias"))));
+        let click = crate::ui::testing::mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            5,
+            group as u16 + 1,
+        );
+        assert!(pages.mouse(click));
+        pages.show(&mut term, &ctx);
+        assert!(!term.backend().to_string().contains("/alias"));
     }
 }

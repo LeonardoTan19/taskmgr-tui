@@ -845,3 +845,41 @@ fn system_link_opens_the_parent_device_of_a_nested_volume() {
     assert_eq!(page.rows[page.selected].category, Category::Disk);
     assert!(page.rows[page.selected].item.is_none());
 }
+
+#[test]
+fn auxiliary_group_opens_from_system_link_and_reselects_the_mount() {
+    let mut s = Snapshot::default();
+    s.disks.data = Some(
+        vec![DiskInfo {
+            id: "alias".into(),
+            name: "/alias".into(),
+            layout: crate::core::DiskLayout {
+                filesystem: "overlay".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]
+        .into(),
+    );
+    let mut page = PerformancePage::default();
+    page.show_chart(&s, Category::Disk, Some("alias"));
+    assert_eq!(
+        page.rows[page.selected]
+            .item
+            .as_ref()
+            .and_then(Item::device_id),
+        Some("alias")
+    );
+    page.handle(PageAction::Performance(PerformanceAction::Left));
+    assert!(matches!(
+        page.rows[page.selected].item,
+        Some(Item::Auxiliary)
+    ));
+    assert!(metric(&s, &page.rows[page.selected]).series.is_empty());
+    page.handle(PageAction::Performance(PerformanceAction::Toggle));
+    page.update(&s);
+    assert_eq!(page.rows.len(), 6);
+    page.handle(PageAction::Performance(PerformanceAction::Right));
+    page.update(&s);
+    assert_eq!(page.rows.len(), 7);
+}

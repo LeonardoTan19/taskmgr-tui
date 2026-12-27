@@ -191,6 +191,7 @@ fn draw_child(
     // Read only the latest sample. Building chart history for every core is costly.
     let system = s.system.data.as_deref();
     let usage = match item {
+        Item::Auxiliary => return,
         Item::Core(i) => system.and_then(|v| v.cores.get(*i).copied().flatten()),
         Item::Ram => system.and_then(|v| v.memory_percent()),
         Item::Swap => system.and_then(|v| v.swap_percent()),

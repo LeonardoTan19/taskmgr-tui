@@ -140,6 +140,8 @@ total = "CPU · 整机"
 usage = "利用率"
 
 [performance.disk]
+auxiliary = "辅助挂载"
+auxiliary_hint = "展开后选择挂载点，查看文件系统和读写曲线。"
 backing = "关联设备"
 capacity = "%{device}\n容量 %{used} / %{total} · 可用 %{free}"
 device = "磁盘设备"
@@ -379,6 +381,7 @@ toggle = "启用或禁用"
 
 [settings.fields.keybindings.system]
 chart = "查看曲线"
+toggle = "展开/折叠存储"
 
 [settings.fields.logging]
 dir = "日志目录"
