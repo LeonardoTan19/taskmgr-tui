@@ -78,7 +78,7 @@ pub fn run(
             processes: interval,
             disks: interval,
             networks: interval,
-            gpus: interval,
+            gpus: crate::common::Interval::Periodic(interval),
             ..intervals
         };
     }

@@ -458,6 +458,16 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("taskmgr-intervals-{}.toml", std::process::id()));
         let mut editor = Editor::open(Some(&path)).unwrap();
+        save(&mut editor, "intervals", "gpus", "on_demand:3s").unwrap();
+        editor = Editor::open(Some(&path)).unwrap();
+        assert_eq!(
+            Settings::load(Some(&path), true).intervals.gpus,
+            crate::common::Interval::Foreground(std::time::Duration::from_secs(3))
+        );
+        assert_eq!(
+            save(&mut editor, "intervals", "gpus", "on_demand"),
+            Err("settings.invalid_value")
+        );
         for key in ["services", "sessions", "startup"] {
             for value in ["5s", "on_demand", "on_demand:3s"] {
                 save(&mut editor, "intervals", key, value).unwrap();

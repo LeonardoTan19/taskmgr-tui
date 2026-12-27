@@ -327,6 +327,7 @@ impl Store {
 
 #[derive(Default, Clone)]
 pub(crate) struct Subscriptions {
+    pub(super) reset_gpu_baseline: Arc<std::sync::atomic::AtomicBool>,
     pub(super) process_rates: Arc<std::sync::atomic::AtomicBool>,
     applications: Arc<()>,
     pub(super) inspection: Arc<std::sync::Mutex<Inspection>>,

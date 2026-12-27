@@ -424,6 +424,7 @@ ui = "界面"
 
 [settings.hints]
 duration = "正时长，例如500ms、1s、2m"
+gpu_interval = "on_demand:1s 性能、系统信息或录制时采样 · 1s 前后台"
 list_interval = "on_demand 事件刷新 · on_demand:5s 仅前台 · 5s 前后台"
 positive_integer = "正整数"
 sampling_interval = "至少250ms，可用ms、s、m"

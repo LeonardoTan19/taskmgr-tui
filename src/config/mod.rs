@@ -102,17 +102,24 @@ impl Settings {
             clamped += usize::from(value < min);
             value.max(min)
         };
-        let mut list = |key| {
-            let value = get("intervals", key, |v| list_interval(v).is_some());
-            match list_interval(&value).unwrap() {
+        let mut schedule = |key, valid| {
+            let value = get("intervals", key, valid);
+            match parse_interval(&value).unwrap() {
                 Interval::Periodic(d) => Interval::Periodic(clamp(d)),
                 Interval::Foreground(d) => Interval::Foreground(clamp(d)),
                 Interval::OnDemand => Interval::OnDemand,
             }
         };
-        let services = list("services");
-        let startup = list("startup");
-        let sessions = list("sessions");
+        let list = |v: &Value| parse_interval(v).is_some();
+        let services = schedule("services", list);
+        let startup = schedule("startup", list);
+        let sessions = schedule("sessions", list);
+        let gpus = schedule("gpus", |v| {
+            matches!(
+                parse_interval(v),
+                Some(Interval::Periodic(_) | Interval::Foreground(_))
+            )
+        });
         let mut periodic =
             |key| clamp(duration(&get("intervals", key, |v| duration(v).is_some())).unwrap());
         let intervals = Intervals {
@@ -120,7 +127,7 @@ impl Settings {
             processes: periodic("processes"),
             disks: periodic("disks"),
             networks: periodic("networks"),
-            gpus: periodic("gpus"),
+            gpus,
             services,
             startup,
             sessions,
@@ -215,7 +222,7 @@ impl Settings {
     }
 }
 
-fn list_interval(value: &Value) -> Option<Interval> {
+fn parse_interval(value: &Value) -> Option<Interval> {
     let text = value.as_str()?.trim();
     if text == "on_demand" {
         Some(Interval::OnDemand)
@@ -317,7 +324,7 @@ mod tests {
                 processes: Duration::from_millis(500),
                 disks: Duration::from_secs(2),
                 networks: Duration::from_secs(60),
-                gpus: Duration::from_secs(1),
+                gpus: Interval::Periodic(Duration::from_secs(1)),
                 services: Interval::Foreground(Duration::from_secs(10)),
                 startup: Interval::OnDemand,
                 sessions: Interval::Foreground(Duration::from_secs(30))

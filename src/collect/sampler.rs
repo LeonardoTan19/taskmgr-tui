@@ -310,6 +310,25 @@ impl Sampler {
         )
     }
 
+    fn gpu_worker(
+        plan: Schedule,
+        store: &Arc<Store>,
+        points: usize,
+    ) -> io::Result<(Sampling, Worker)> {
+        let worker = plan.worker(Sampling::Gpus, |interval| {
+            Worker::spawn(store, "gpus", interval, points, |s| &mut s.gpus, None, {
+                let reset = store.subscriptions.reset_gpu_baseline.clone();
+                move || diff::gpus(reset)
+            })
+        })?;
+        // Recording can read its header before the first wake. Never publish
+        // the worker's PAUSED sentinel as a recording period.
+        if let Interval::Foreground(period) = plan.sampling.intervals.gpus {
+            store.update(|s| &mut s.gpus, |view| view.interval = period);
+        }
+        Ok(worker)
+    }
+
     fn performance(plan: Schedule, points: usize) -> io::Result<Self> {
         let store = Arc::new(Store::default());
         let workers = vec![
@@ -355,17 +374,7 @@ impl Sampler {
                     diff::networks,
                 )
             })?,
-            plan.worker(Sampling::Gpus, |interval| {
-                Worker::spawn(
-                    &store,
-                    "gpus",
-                    interval,
-                    points,
-                    |s| &mut s.gpus,
-                    None,
-                    diff::gpus,
-                )
-            })?,
+            Self::gpu_worker(plan, &store, points)?,
         ];
         Ok(Self {
             store,
@@ -456,6 +465,19 @@ impl Sampler {
                 continue;
             }
             let domain = kind.domain();
+            if *kind == Sampling::Gpus
+                && let Interval::Foreground(period) = sampling.intervals.gpus
+            {
+                // Keep the recording header current even on a reload while paused.
+                self.store
+                    .update(|s| &mut s.gpus, |view| view.interval = period);
+                if plan.interval(*kind) == super::worker::PAUSED {
+                    self.store
+                        .subscriptions
+                        .reset_gpu_baseline
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             worker.configure(
                 if (connections && *kind == Sampling::Endpoints)
                     || (target.is_some() && *kind == Sampling::Traffic)
@@ -471,6 +493,8 @@ impl Sampler {
                 },
                 if *kind == Sampling::Traffic {
                     changed_target && target.is_some()
+                } else if *kind == Sampling::Gpus && recording {
+                    false
                 } else {
                     (switched && kind.active_on(active)) || (changed && domain == active)
                 },
@@ -542,7 +566,7 @@ mod tests {
             processes: period,
             disks: period,
             networks: period,
-            gpus: period,
+            gpus: Interval::Periodic(period),
             services: mode,
             startup: mode,
             sessions: mode,
@@ -615,6 +639,37 @@ mod tests {
     }
 
     #[test]
+    fn gpu_foreground_interval_includes_system_info_and_recording() {
+        let period = Duration::from_millis(750);
+        let mut intervals = list_intervals(Interval::OnDemand);
+        intervals.gpus = Interval::Foreground(period);
+        let mut plan = Schedule {
+            sampling: SamplingConfig {
+                intervals,
+                background_multiplier: 3,
+            },
+            active: Domain::Processes,
+            recording: false,
+        };
+        for page in [Domain::Processes, Domain::Services, Domain::Network] {
+            plan.active = page;
+            assert_eq!(plan.interval(Sampling::Gpus), super::super::worker::PAUSED);
+            assert_eq!(
+                Schedule {
+                    recording: true,
+                    ..plan
+                }
+                .interval(Sampling::Gpus),
+                period
+            );
+        }
+        for page in [Domain::Performance, Domain::System] {
+            plan.active = page;
+            assert_eq!(plan.interval(Sampling::Gpus), period);
+        }
+    }
+
+    #[test]
     fn inactive_domains_scale_their_own_intervals_except_during_recording() {
         use Sampling::*;
         let secs = Duration::from_secs;
@@ -623,7 +678,7 @@ mod tests {
             processes: secs(3),
             disks: secs(7),
             networks: secs(2),
-            gpus: secs(4),
+            gpus: Interval::Periodic(secs(4)),
             services: Interval::Periodic(secs(9)),
             startup: Interval::Periodic(secs(60)),
             sessions: Interval::Periodic(secs(30)),
@@ -687,3 +742,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "gpu_experiment.rs"]
+mod gpu_experiment;

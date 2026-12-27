@@ -48,14 +48,20 @@ pub(super) fn system() -> impl FnMut(Duration) -> Result<SystemInfo, SourceError
     )
 }
 
-pub(super) fn gpus() -> impl FnMut(Duration) -> Result<Vec<GpuInfo>, SourceError> {
+pub(super) fn gpus(
+    reset: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> impl FnMut(Duration) -> Result<Vec<GpuInfo>, SourceError> {
     let mut known = HashSet::new();
     let mut source = sources::gpu_source();
     timed(
-        move || source.sample(),
-        move |mut devices, elapsed| {
+        move || {
+            // A pause during a slow read belongs to the next sample.
+            let resumed = reset.swap(false, std::sync::atomic::Ordering::Relaxed);
+            Ok((source.sample()?, resumed))
+        },
+        move |(mut devices, resumed), elapsed| {
             for gpu in &mut devices {
-                gpu.usage = if elapsed.is_some() && known.contains(&gpu.id) {
+                gpu.usage = if !resumed && elapsed.is_some() && known.contains(&gpu.id) {
                     percent(gpu.usage)
                 } else {
                     None

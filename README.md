@@ -129,6 +129,8 @@ filter = "/"
 | `"on_demand:5s"` | 额外在页面打开时每 5 秒刷新，离开后暂停定时刷新 |
 | `"5s"` | 前台每 5 秒刷新，后台间隔乘以 `background_multiplier` |
 
+GPU 默认使用 `gpus = "1s"`，在后台持续采样，以便切回性能页时查看完整曲线。想降低后台开销，可以在 `[intervals]` 下设置 `gpus = "on_demand:1s"`，仅在性能页、系统信息页或录制期间采样。暂停期间曲线留空，恢复后的第一次采样用于建立利用率基线。GPU 需要指定时长。
+
 全部选项见[默认配置与快捷键](src/config/default.toml)和[配置说明](docs/ARCHITECTURE.md#9-配置)。
 
 ## 🛠 文档
