@@ -104,7 +104,6 @@ fn every_page_uses_its_fixture_and_is_independent_of_the_clock() {
             Tab::Processes => "rustc.exe",
             Tab::Performance => "51.4%",
             Tab::Startup => "OneDrive",
-            Tab::Sessions => "Console",
             Tab::Services => "AudioSrv",
             Tab::Network => "192.0.2.10",
             Tab::System => "Windows 11",

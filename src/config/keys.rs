@@ -12,12 +12,11 @@ pub enum Focus {
     Performance = 4,
     Services = 8,
     Startup = 16,
-    Sessions = 32,
-    Settings = 64,
-    SettingsOption = 128,
-    Network = 256,
-    Inspector = 512,
-    System = 1024,
+    Settings = 32,
+    SettingsOption = 64,
+    Network = 128,
+    Inspector = 256,
+    System = 512,
 }
 
 const INSPECT: u16 = Focus::Inspector as u16;
@@ -26,12 +25,8 @@ const HEADER: u16 = Focus::Header as u16;
 const PERF: u16 = Focus::Performance as u16;
 const SETTINGS: u16 = Focus::Settings as u16;
 const OPTION: u16 = Focus::SettingsOption as u16;
-const TABLES: u16 = ROWS
-    | HEADER
-    | Focus::Services as u16
-    | Focus::Startup as u16
-    | Focus::Sessions as u16
-    | Focus::Network as u16;
+const TABLES: u16 =
+    ROWS | HEADER | Focus::Services as u16 | Focus::Startup as u16 | Focus::Network as u16;
 const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES | Focus::System as u16;
 
 const GLOBAL: u16 = ALL | OPTION;

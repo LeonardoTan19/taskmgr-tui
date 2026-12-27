@@ -53,20 +53,10 @@ pub enum EntryStatus {
     Native(String),
     Startup(Box<StartupInfo>),
     Missing(SourceError),
-    #[allow(dead_code, reason = "Some session sources only report a terminal name")]
-    Session(SessionState),
     Service {
         state: ServiceState,
         native: Option<String>,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "Some session sources only report a terminal name")]
-pub enum SessionState {
-    Active,
-    Disconnected,
-    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,11 +102,6 @@ impl EntryStatus {
             Self::Native(text) => text,
             Self::Missing(_) => "missing",
             Self::Startup(info) => &info.state,
-            Self::Session(state) => match state {
-                SessionState::Active => "active",
-                SessionState::Disconnected => "disconnected",
-                SessionState::Other => "other",
-            },
             Self::Service { state, .. } => match state {
                 ServiceState::Running => "running",
                 ServiceState::Stopped => "stopped",

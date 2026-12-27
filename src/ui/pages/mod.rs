@@ -10,7 +10,6 @@ pub(super) mod processes;
 mod services;
 mod settings;
 pub(crate) use settings::{Outcome as SettingsIntent, SettingsPage};
-mod sessions;
 mod startup;
 mod storage;
 mod system;
@@ -105,7 +104,6 @@ register_pages! {
     Performance => performance: PerformancePage, "tabs.performance", "tabs.performance_short";
     Services => services: ServicesPage, "tabs.services", "tabs.services_short";
     Startup => startup: StartupPage, "tabs.startup", "tabs.startup_short";
-    Sessions => sessions: SessionsPage, "tabs.sessions", "tabs.sessions_short";
     Network => network: NetworkPage, "tabs.network", "tabs.network_short";
     @subpages
     System => system: SystemPage, "tabs.system", "tabs.system_short";
@@ -135,7 +133,6 @@ impl Pages {
             }
             Domain::Services => stale(&snapshot.services),
             Domain::Startup => stale(&snapshot.startup),
-            Domain::Sessions => stale(&snapshot.sessions),
             Domain::Network => stale(&snapshot.endpoints),
             Domain::System => snapshot
                 .machine

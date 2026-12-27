@@ -254,7 +254,6 @@ fn draw_rail(
             Tab::Performance => "∿",
             Tab::Services => "≡",
             Tab::Startup => "↗",
-            Tab::Sessions => "♙",
             Tab::Network => "⇄",
             Tab::System => "ⓘ",
             Tab::Settings => "⚙",

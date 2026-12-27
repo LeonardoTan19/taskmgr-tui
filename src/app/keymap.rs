@@ -190,7 +190,6 @@ mod tests {
         for tab in [
             Domain::Services,
             Domain::Startup,
-            Domain::Sessions,
             Domain::Network,
             Domain::Processes,
         ] {

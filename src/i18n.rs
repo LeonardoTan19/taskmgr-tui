@@ -250,7 +250,6 @@ mod tests {
                 tr("tabs.performance"),
                 tr("tabs.services"),
                 tr("tabs.startup"),
-                tr("tabs.sessions"),
                 tr("tabs.network"),
             ];
             let contents = [
@@ -258,7 +257,6 @@ mod tests {
                 "CPU",
                 tr("services.columns.description"),
                 tr("startup.columns.source"),
-                tr("sessions.columns.terminal"),
                 tr("network.columns.local"),
             ];
             for (tab, content) in Tab::ORDER.into_iter().filter_map(Tab::domain).zip(contents) {

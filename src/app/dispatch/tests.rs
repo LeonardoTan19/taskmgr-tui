@@ -422,11 +422,12 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             (Next, Domain::Performance),
             (Char('i'), Domain::System),
             (Next, Domain::Services),
+            (Next, Domain::Startup),
+            (Next, Domain::Network),
         ] {
             assert_eq!(press(&mut state, key), Effect::Redraw);
             assert_eq!(state.pages.active, target);
         }
-        state.pages.switch_to(Domain::Network);
         for (key, target) in [(Next, Domain::Processes), (BackTab, Domain::Network)] {
             assert_eq!(press(&mut state, key), Effect::Settings);
             state
@@ -470,21 +471,16 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         revision: 42,
     };
     for (view, action) in [
-        (&mut snapshot.services, Some(change.clone())),
-        (&mut snapshot.startup, Some(startup.clone())),
-        (&mut snapshot.sessions, None),
+        (&mut snapshot.services, change.clone()),
+        (&mut snapshot.startup, startup.clone()),
     ] {
         let mut entries = rows.clone();
-        entries[1].change = action;
+        entries[1].change = Some(action);
         view.data = Some(entries.into());
         view.state = SampleState::Ready;
     }
     let render = |state: &mut State| render_snapshot(state, &snapshot, 100);
-    for (tab, expected) in [
-        (Domain::Services, Some(&change)),
-        (Domain::Startup, Some(&startup)),
-        (Domain::Sessions, None),
-    ] {
+    for (tab, expected) in [(Domain::Services, &change), (Domain::Startup, &startup)] {
         state.pages.active = tab;
         assert!(render(&mut state).contains("f 过滤"));
         for c in "fqr d".chars() {
@@ -499,13 +495,9 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         press(&mut state, Char('x'));
         press(&mut state, Esc);
         assert!(!render(&mut state).contains("first"));
-        if let Some(expected) = expected {
-            press(&mut state, Char(' '));
-            assert!(matches!(&state.pending,Some(Pending::Change(target)) if target==expected));
-            press(&mut state, Esc);
-        } else {
-            assert!(lookup(&state, Char(' ')).is_none());
-        }
+        press(&mut state, Char(' '));
+        assert!(matches!(&state.pending,Some(Pending::Change(target)) if target==expected));
+        press(&mut state, Esc);
         press(&mut state, Esc);
         assert!(render(&mut state).contains("first"));
     }

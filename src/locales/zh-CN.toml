@@ -262,15 +262,6 @@ stopped = "已停止"
 stopping = "停止中"
 transition = "过渡中"
 
-[sessions.columns]
-session = "会话"
-terminal = "终端/状态"
-
-[sessions.state]
-active = "活动"
-disconnected = "已断开"
-other = "其他"
-
 [settings]
 category = "分类"
 file_changed = "文件已变更，请退出并重新打开设置"
@@ -297,7 +288,6 @@ gpus = "显卡采样间隔"
 networks = "网络采样间隔"
 processes = "进程采样间隔"
 services = "服务采样间隔"
-sessions = "会话采样间隔"
 startup = "启动项采样间隔"
 system = "系统采样间隔"
 
@@ -543,8 +533,6 @@ processes = "进程"
 processes_short = "进"
 services = "服务"
 services_short = "服"
-sessions = "登录会话"
-sessions_short = "会"
 startup = "启动项"
 startup_short = "启"
 system = "系统信息"

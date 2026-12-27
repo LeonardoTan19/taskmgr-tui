@@ -81,7 +81,6 @@ pub enum Sampling {
     Gpus,
     Services,
     Startup,
-    Sessions,
     Endpoints,
     Traffic,
 }
@@ -95,7 +94,6 @@ pub struct Intervals {
     pub gpus: Interval,
     pub services: Interval,
     pub startup: Interval,
-    pub sessions: Interval,
 }
 
 impl Intervals {
@@ -109,7 +107,6 @@ impl Intervals {
             Sampling::Gpus => self.gpus,
             Sampling::Services => self.services,
             Sampling::Startup => self.startup,
-            Sampling::Sessions => self.sessions,
         }
     }
 }

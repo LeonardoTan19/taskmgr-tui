@@ -113,7 +113,6 @@ impl Settings {
         let list = |v: &Value| parse_interval(v).is_some();
         let services = schedule("services", list);
         let startup = schedule("startup", list);
-        let sessions = schedule("sessions", list);
         let gpus = schedule("gpus", |v| {
             matches!(
                 parse_interval(v),
@@ -130,7 +129,6 @@ impl Settings {
             gpus,
             services,
             startup,
-            sessions,
         };
         let background_multiplier = get("intervals", "background_multiplier", |v| {
             v.as_integer()
@@ -275,8 +273,7 @@ mod tests {
 
     #[test]
     fn on_demand_is_limited_to_lists_and_explicit_periods_are_preserved() {
-        let settings =
-            Settings::parse("[intervals]\nservices='10s'\nstartup='60s'\nsessions='30s'");
+        let settings = Settings::parse("[intervals]\nservices='10s'\nstartup='60s'");
         assert!(settings.invalid.is_empty());
         assert_eq!(
             settings.intervals.services,
@@ -286,18 +283,13 @@ mod tests {
             settings.intervals.startup,
             Interval::Periodic(Duration::from_secs(60))
         );
-        assert_eq!(
-            settings.intervals.sessions,
-            Interval::Periodic(Duration::from_secs(30))
-        );
         let settings =
             Settings::parse("[intervals]\nservices='on_demand'\nsystem='on_demand'\nstartup='0s'");
         assert_eq!(settings.invalid, ["system", "intervals"]);
         assert_eq!(settings.intervals.services, Interval::OnDemand);
-        let custom = Settings::parse(
-            "[intervals]\nservices='on_demand:7s'\nstartup='on_demand:2m'\nsessions='on_demand:'",
-        );
-        assert_eq!(custom.invalid, ["sessions"]);
+        let custom =
+            Settings::parse("[intervals]\nservices='on_demand:7s'\nstartup='on_demand:2m'");
+        assert!(custom.invalid.is_empty());
         assert_eq!(
             custom.intervals.services,
             Interval::Foreground(Duration::from_secs(7))
@@ -327,7 +319,6 @@ mod tests {
                 gpus: Interval::Periodic(Duration::from_secs(1)),
                 services: Interval::Foreground(Duration::from_secs(10)),
                 startup: Interval::OnDemand,
-                sessions: Interval::Foreground(Duration::from_secs(30))
             }
         );
         assert_eq!(settings.history_points, 12);

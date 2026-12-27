@@ -262,15 +262,6 @@ stopped = "Stopped"
 stopping = "Stopping"
 transition = "Pending"
 
-[sessions.columns]
-session = "Session"
-terminal = "TTY/State"
-
-[sessions.state]
-active = "Active"
-disconnected = "Disconnected"
-other = "Other"
-
 [settings]
 category = "Category"
 file_changed = "File changed. Close and reopen settings"
@@ -297,7 +288,6 @@ gpus = "GPU interval"
 networks = "Network interval"
 processes = "Process interval"
 services = "Service interval"
-sessions = "Session interval"
 startup = "Startup interval"
 system = "System interval"
 
@@ -543,8 +533,6 @@ processes = "Processes"
 processes_short = "P"
 services = "Services"
 services_short = "S"
-sessions = "Sessions"
-sessions_short = "U"
 startup = "Startup"
 startup_short = "A"
 system = "System info"

@@ -19,7 +19,7 @@ pub use crate::{
     collect::{DomainView, Snapshot},
     core::{
         Endpoint, EndpointRow, Entry, EntryStatus, Owner, ProcessField, ProcessKey, ProcessRow,
-        Protocol, ServiceState, SessionState,
+        Protocol, ServiceState,
     },
     sources::endpoints::sample as sample_endpoints,
 };

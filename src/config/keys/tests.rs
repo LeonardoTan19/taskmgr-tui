@@ -25,7 +25,6 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Performance,
         Focus::Services,
         Focus::Startup,
-        Focus::Sessions,
         Focus::Network,
         Focus::System,
         Focus::Settings,
@@ -65,7 +64,6 @@ fn every_default_alias_resolves_in_its_own_context() {
                         | Focus::Header
                         | Focus::Startup
                         | Focus::Services
-                        | Focus::Sessions
                         | Focus::Network
                 ),
                 ToggleSystem => matches!(focus, Focus::Performance | Focus::System),
@@ -116,7 +114,7 @@ fn swaps_aliases_and_disjoint_scopes() {
     );
     assert!(invalid.is_empty(), "{invalid:?}");
     for (key, focus, id) in [
-        ("r", Focus::Sessions, Quit),
+        ("r", Focus::Network, Quit),
         ("q", Focus::Header, Refresh),
         ("F6", Focus::Services, Refresh),
         ("x", Focus::Processes, Kill),
@@ -129,9 +127,8 @@ fn swaps_aliases_and_disjoint_scopes() {
     ] {
         assert_eq!(lookup(key, focus), Some(id))
     }
-    assert_eq!(lookup("F5", Focus::Sessions), None);
+    assert_eq!(lookup("F5", Focus::Network), None);
     assert_eq!(lookup("Space", Focus::Startup), None);
-    assert_eq!(lookup("Enter", Focus::Sessions), None);
     assert!(install("[list]\nfilter='/'").is_empty());
     assert_eq!(Binding::Filter.label(), "/");
     assert!(install("").is_empty());

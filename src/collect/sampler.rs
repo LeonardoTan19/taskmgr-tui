@@ -15,7 +15,7 @@ use crate::{
 use super::{Snapshot, diff, store::Store, worker::Worker};
 use crate::{
     core::Domain,
-    sources::{Native, ServiceSource, SessionSource, StartupSource},
+    sources::{Native, ServiceSource, StartupSource},
 };
 
 impl Sampling {
@@ -32,7 +32,6 @@ impl Sampling {
             Self::Processes | Self::Traffic => Domain::Processes,
             Self::Services => Domain::Services,
             Self::Startup => Domain::Startup,
-            Self::Sessions => Domain::Sessions,
             Self::Endpoints => Domain::Network,
         }
     }
@@ -151,17 +150,6 @@ impl Sampler {
                     |s| &mut s.startup,
                     None,
                     || |_| Native.startup(),
-                )
-            })?,
-            plan.worker(Sampling::Sessions, |interval| {
-                Worker::spawn(
-                    store,
-                    "sessions",
-                    interval,
-                    0,
-                    |s| &mut s.sessions,
-                    None,
-                    || |_| Native.sessions(),
                 )
             })?,
             plan.worker(Sampling::Traffic, |interval| {
@@ -409,10 +397,7 @@ impl Sampler {
             .iter()
             .filter(|(group, _)| group.active_on(domain))
         {
-            if matches!(
-                kind,
-                Sampling::Startup | Sampling::Services | Sampling::Sessions
-            ) {
+            if matches!(kind, Sampling::Startup | Sampling::Services) {
                 worker.refresh_once();
             } else {
                 worker.refresh();
@@ -569,7 +554,6 @@ mod tests {
             gpus: Interval::Periodic(period),
             services: mode,
             startup: mode,
-            sessions: mode,
         }
     }
 
@@ -681,7 +665,6 @@ mod tests {
             gpus: Interval::Periodic(secs(4)),
             services: Interval::Periodic(secs(9)),
             startup: Interval::Periodic(secs(60)),
-            sessions: Interval::Periodic(secs(30)),
         };
         for multiplier in [1u32, 2, 3] {
             let scale = u64::from(multiplier);
@@ -716,7 +699,7 @@ mod tests {
                 recording: false,
             };
             for recording in [false, true] {
-                for (kind, base) in [(Services, 9), (Sessions, 30), (Startup, 60)] {
+                for (kind, base) in [(Services, 9), (Startup, 60)] {
                     let mut plan = Schedule {
                         recording,
                         ..process_page

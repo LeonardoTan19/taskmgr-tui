@@ -50,7 +50,7 @@ pub(crate) use platform::endpoints;
 pub(crate) use platform::process::disk_reader;
 pub(crate) use platform::traffic;
 
-use platform::{service, session, startup};
+use platform::{service, startup};
 
 use crate::core::{Change, Entry, ProcessRow, ProcessTarget, SourceError, Termination};
 use std::time::Instant;
@@ -145,10 +145,6 @@ pub trait StartupSource {
     ) -> Result<(), SourceError>;
 }
 
-pub trait SessionSource {
-    fn sessions(&self) -> Entries;
-}
-
 pub struct Native;
 impl ServiceSource for Native {
     fn services(&self) -> Entries {
@@ -156,11 +152,6 @@ impl ServiceSource for Native {
     }
     fn set_service(&self, name: &str, start: bool, deadline: Instant) -> Result<(), SourceError> {
         service::set(name, start, deadline)
-    }
-}
-impl SessionSource for Native {
-    fn sessions(&self) -> Entries {
-        session::sessions()
     }
 }
 impl StartupSource for Native {

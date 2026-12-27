@@ -468,7 +468,7 @@ mod tests {
             save(&mut editor, "intervals", "gpus", "on_demand"),
             Err("settings.invalid_value")
         );
-        for key in ["services", "sessions", "startup"] {
+        for key in ["services", "startup"] {
             for value in ["5s", "on_demand", "on_demand:3s"] {
                 save(&mut editor, "intervals", key, value).unwrap();
                 editor = Editor::open(Some(&path)).unwrap();

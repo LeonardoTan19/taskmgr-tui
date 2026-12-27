@@ -3,8 +3,8 @@ use crate::{
     collect::{DomainView, SampleState, Snapshot, history::Project},
     core::{
         Application, DiskInfo, DiskKind, EndpointRow, Entry, EntryStatus, GpuInfo, NetworkInfo,
-        Owner, ProcessKey, ProcessMetrics, ProcessRow, Protocol, ServiceState, SessionState,
-        StartupInfo, SystemInfo,
+        Owner, ProcessKey, ProcessMetrics, ProcessRow, Protocol, ServiceState, StartupInfo,
+        SystemInfo,
     },
 };
 use std::{
@@ -208,14 +208,6 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
         })
         .to_vec(),
     );
-    let sessions = ready(vec![
-        entry("Leo", EntryStatus::Session(SessionState::Active), "Console"),
-        entry(
-            "Alex",
-            EntryStatus::Session(SessionState::Disconnected),
-            "RDP-Tcp#1",
-        ),
-    ]);
     let endpoints = ready(
         [
             (8720, "Code.exe", 3000),
@@ -257,7 +249,6 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
         processes: ready(processes()),
         services,
         startup,
-        sessions,
         endpoints,
         ..Default::default()
     }

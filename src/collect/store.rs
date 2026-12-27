@@ -127,7 +127,6 @@ pub struct Snapshot {
     pub services: DomainView<Vec<Entry>>,
     pub startup: DomainView<Vec<Entry>>,
     pub endpoints: DomainView<Vec<crate::core::EndpointRow>>,
-    pub sessions: DomainView<Vec<Entry>>,
     pub traffic: DomainView<super::traffic::Traffic>,
     pub processes: DomainView<Vec<crate::core::ProcessRow>>,
 }
@@ -274,7 +273,6 @@ impl Store {
             }
             Domain::Services => latest!(services),
             Domain::Startup => latest!(startup),
-            Domain::Sessions => latest!(sessions),
             Domain::Network => latest!(endpoints),
             Domain::System => {
                 view.machine.sync_latest(&mut frame.machine)

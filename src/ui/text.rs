@@ -1,5 +1,5 @@
 use crate::{
-    core::{Change, EntryStatus, ServiceState, SessionState, SourceError},
+    core::{Change, EntryStatus, ServiceState, SourceError},
     i18n::tr,
 };
 
@@ -110,11 +110,6 @@ impl EntryStatus {
                 "bad" => tr("startup.state.bad"),
                 other => other,
             },
-            Self::Session(state) => tr(match state {
-                SessionState::Active => "sessions.state.active",
-                SessionState::Disconnected => "sessions.state.disconnected",
-                SessionState::Other => "sessions.state.other",
-            }),
             Self::Service { state, .. } => tr(match state {
                 ServiceState::Running => "services.state.running",
                 ServiceState::Stopped => "services.state.stopped",
@@ -137,9 +132,7 @@ mod tests {
     fn shared_statuses_follow_the_locale_but_native_text_is_verbatim() {
         let original = crate::i18n::locale();
         let native = EntryStatus::Native("active/running".into());
-        for (locale, running, active) in
-            [("en-US", "Running", "Active"), ("zh-CN", "运行中", "活动")]
-        {
+        for (locale, running) in [("en-US", "Running"), ("zh-CN", "运行中")] {
             crate::i18n::select(locale);
             assert_eq!(
                 EntryStatus::Service {
@@ -149,7 +142,6 @@ mod tests {
                 .label(),
                 running
             );
-            assert_eq!(EntryStatus::Session(SessionState::Active).label(), active);
             assert_eq!(native.label(), "active/running");
         }
         crate::i18n::select(original);

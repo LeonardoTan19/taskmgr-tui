@@ -6,7 +6,6 @@ networks = "1s"
 gpus = "1s"
 services = "on_demand:10s"
 startup = "on_demand"
-sessions = "on_demand:30s"
 background_multiplier = 2
 
 [record]

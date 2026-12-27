@@ -18,7 +18,6 @@ fn filter_editor_owns_the_entire_status_line() {
         Domain::Processes,
         Domain::Services,
         Domain::Startup,
-        Domain::Sessions,
         Domain::Network,
     ] {
         pages.active = tab;
@@ -143,7 +142,6 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                     Domain::Services => set_state(&mut snapshot.services, state),
                     Domain::Startup => set_state(&mut snapshot.startup, state),
                     Domain::Network => set_state(&mut snapshot.endpoints, state),
-                    Domain::Sessions => set_state(&mut snapshot.sessions, state),
                 }
                 pages.active = tab;
                 for message in [None, Some("done\nnow")] {
@@ -204,11 +202,7 @@ fn list_pages_keep_independent_filters_and_selections() {
     };
     crate::i18n::select("en-US");
     let mut snapshot = Snapshot::default();
-    for view in [
-        &mut snapshot.services,
-        &mut snapshot.startup,
-        &mut snapshot.sessions,
-    ] {
+    for view in [&mut snapshot.services, &mut snapshot.startup] {
         view.state = SampleState::Ready;
         view.data = Some(
             ["alpha", "beta", "gamma"]
@@ -244,11 +238,8 @@ fn list_pages_keep_independent_filters_and_selections() {
     for action in filter_actions("g") {
         pages.handle(action, &ctx);
     }
-    assert!(show(&mut pages, Domain::Sessions).starts_with("alpha"));
-    pages.handle(PageAction::End, &ctx);
     assert!(show(&mut pages, Domain::Services).starts_with("beta"));
     assert!(show(&mut pages, Domain::Startup).contains("Filter g"));
-    assert!(show(&mut pages, Domain::Sessions).starts_with("gamma"));
 }
 
 use crossterm::event::{MouseButton::Left, MouseEventKind};
@@ -437,7 +428,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
     };
     use MouseEventKind::*;
     let mut data = Snapshot::default();
-    for domain in [&mut data.services, &mut data.startup, &mut data.sessions] {
+    for domain in [&mut data.services, &mut data.startup] {
         domain.state = SampleState::Ready;
         domain.data = Some(
             (0..30)
@@ -453,7 +444,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
     }
     let ctx = PageCtx::test(&data);
     let mut term = test_terminal(80, 10);
-    for tab in [Domain::Services, Domain::Startup, Domain::Sessions] {
+    for tab in [Domain::Services, Domain::Startup] {
         let mut pages = Pages {
             active: tab,
             ..Default::default()
@@ -682,8 +673,8 @@ fn recording_and_notices_keep_the_last_row_visible() {
         ui::Control::Key,
     };
     let mut data = Snapshot::default();
-    data.sessions.state = SampleState::Ready;
-    data.sessions.data = Some(
+    data.services.state = SampleState::Ready;
+    data.services.data = Some(
         (0..100)
             .map(|id| Entry {
                 name: format!("user-{id:02}"),
@@ -697,7 +688,7 @@ fn recording_and_notices_keep_the_last_row_visible() {
     for lang in ["zh-CN", "en-US"] {
         crate::i18n::select(lang);
         let mut pages = Pages {
-            active: Domain::Sessions,
+            active: Domain::Services,
             ..Default::default()
         };
         for (w, h) in [(80, 24), (160, 50), (40, 12)] {
@@ -752,11 +743,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
     use ratatui::style::Modifier;
     crate::i18n::select("en-US");
     let mut snapshot = Snapshot::default();
-    for view in [
-        &mut snapshot.services,
-        &mut snapshot.sessions,
-        &mut snapshot.startup,
-    ] {
+    for view in [&mut snapshot.services, &mut snapshot.startup] {
         view.state = SampleState::Ready;
         view.data = Some(
             ["beta", "alpha"]
@@ -782,7 +769,6 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
     for tab in [
         Domain::Services,
         Domain::Startup,
-        Domain::Sessions,
         Domain::Processes,
         Domain::Network,
     ] {
@@ -801,7 +787,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert_ne!(pages.focus(), Focus::Header);
         assert!(pages.mouse(mouse(Down(Left), 2, header)));
         pages.show(&mut terminal, &ctx);
-        if matches!(tab, Domain::Services | Domain::Startup | Domain::Sessions) {
+        if matches!(tab, Domain::Services | Domain::Startup) {
             let buf = terminal.backend().buffer();
             assert_eq!(buf[(2, 2)].symbol(), "a");
             assert_eq!(buf[(0, 3)].symbol(), "▎");
@@ -822,7 +808,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert!(!footer_has(&pages, B::Sort), "{tab:?}");
         let buf = terminal.backend().buffer();
         assert!((2..40).any(|x| buf[(x, header)].symbol() == "↓"), "{tab:?}");
-        if matches!(tab, Domain::Services | Domain::Startup | Domain::Sessions) {
+        if matches!(tab, Domain::Services | Domain::Startup) {
             assert_eq!(buf[(2, 2)].symbol(), "b");
             assert_eq!(buf[(0, 2)].symbol(), "▎");
         }

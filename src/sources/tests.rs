@@ -191,18 +191,6 @@ fn scm_enumeration_only_offers_actions_for_stable_service_states() {
     }
 }
 
-#[cfg(windows)]
-#[test]
-fn wts_enumeration_never_exposes_session_actions() {
-    // A non-interactive CI runner may have no signed-in users.
-    let sessions = Native.sessions().expect("enumerate local WTS sessions");
-    for row in sessions {
-        assert!(!row.name.is_empty());
-        assert!(matches!(row.status, crate::core::EntryStatus::Session(_)));
-        assert!(row.change.is_none());
-    }
-}
-
 #[test]
 fn interactive_profile_is_targeted_and_independent_of_recording() {
     let mut source = process_source();

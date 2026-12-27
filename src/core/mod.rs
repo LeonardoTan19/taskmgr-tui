@@ -1,5 +1,5 @@
 mod entry;
-pub use entry::{Entry, EntryStatus, ServiceState, SessionState, StartupInfo};
+pub use entry::{Entry, EntryStatus, ServiceState, StartupInfo};
 mod endpoint;
 pub use endpoint::{Endpoint, EndpointRow, Owner, Protocol};
 mod metrics;
@@ -49,7 +49,6 @@ pub enum Domain {
     Performance,
     Services,
     Startup,
-    Sessions,
     Network,
     System,
 }

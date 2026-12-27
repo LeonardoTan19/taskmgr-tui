@@ -206,9 +206,7 @@ impl SettingsPage {
         let choices = field.choices();
         let help = match (section, key) {
             ("intervals", "background_multiplier") => tr("settings.hints.positive_integer"),
-            ("intervals", "services" | "sessions" | "startup") => {
-                tr("settings.hints.list_interval")
-            }
+            ("intervals", "services" | "startup") => tr("settings.hints.list_interval"),
             ("intervals", "gpus") => tr("settings.hints.gpu_interval"),
             ("intervals", _) => tr("settings.hints.sampling_interval"),
             ("history", "window") | ("record", "interval") => tr("settings.hints.duration"),
