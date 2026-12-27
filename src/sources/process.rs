@@ -203,19 +203,16 @@ impl Details {
         let elapsed = previous
             .filter(|(id, _)| *id == instance)
             .map(|(_, t)| now.duration_since(t));
-        let rate = |bytes: u64| -> Option<u64> {
-            (u128::from(bytes) * 1_000_000_000)
-                .checked_div(elapsed?.as_nanos())?
-                .try_into()
-                .ok()
-        };
+        let rate = |bytes: u64| crate::common::bytes_per_second(bytes.into(), elapsed?);
         let io = p.disk_usage();
+        let read_bps = rate(io.read_bytes);
+        let write_bps = rate(io.written_bytes);
         Some(ProcessMetrics {
             profile: inspect.then(|| {
                 Box::new(crate::core::Profile {
                     exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
-                    read_bps: rate(io.read_bytes),
-                    write_bps: rate(io.written_bytes),
+                    read_bps,
+                    write_bps,
                     status: p.status().to_string(),
                     cwd: p.cwd().map(|path| path.to_string_lossy().into_owned()),
                     command: (!p.cmd().is_empty()).then(|| {
@@ -229,8 +226,8 @@ impl Details {
             }),
             application: None,
             exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
-            read_bps: rate(io.read_bytes),
-            write_bps: rate(io.written_bytes),
+            read_bps,
+            write_bps,
             ..Default::default()
         })
     }

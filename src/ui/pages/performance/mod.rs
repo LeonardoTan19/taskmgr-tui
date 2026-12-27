@@ -11,7 +11,11 @@ use crate::{
     collect::{DomainView, SampleState},
     common::bytes,
     i18n::tr,
-    ui::{PageAction, PageCtx, text::pct, widgets::status_bar},
+    ui::{
+        PageAction, PageCtx,
+        text::{pct, rate},
+        widgets::status_bar,
+    },
 };
 use ratatui::{Frame, style::Color};
 use state::{Item, Row};
@@ -19,7 +23,7 @@ pub use state::{PerformanceAction, PerformancePage};
 use status_bar::health;
 use std::time::{Duration, Instant};
 
-use crate::ui::widgets::metric_card::{Metric, Series, Unit, Window, rate};
+use crate::ui::widgets::metric_card::{Metric, Series, Unit, Window};
 
 macro_rules! categories {
     ($($category:ident => $module:ident($domain:ident), $label:expr;)+) => {
@@ -88,18 +92,25 @@ fn series<T, H>(
     }
 }
 
-/// Extract visible samples newest first, skipping missing and non-finite readings.
+/// Extract visible samples newest first, preserving missing readings as gaps.
 pub fn chart_points<T, H>(
     d: &DomainView<T, H>,
     now: Instant,
     span: Duration,
     value: impl Fn(&H) -> Option<f64>,
-) -> Vec<(Instant, f64)> {
-    d.history
+) -> Vec<(Instant, Option<f64>)> {
+    // Failed reads retain the previous snapshot without publishing a history point.
+    let interrupted = matches!(d.state, SampleState::Failed(_) | SampleState::Stopped);
+    let samples = d
+        .history
         .iter()
         .rev()
         .take_while(|(t, _)| now.saturating_duration_since(*t) <= span)
-        .filter_map(|(t, v)| value(v).filter(|x| x.is_finite()).map(|v| (*t, v)))
+        .map(|(t, v)| (*t, value(v).filter(|x| x.is_finite())));
+    interrupted
+        .then_some((now, None))
+        .into_iter()
+        .chain(samples)
         .collect()
 }
 

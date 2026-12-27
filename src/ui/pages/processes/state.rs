@@ -133,10 +133,8 @@ impl ProcessPage {
         // Count each original row once, independent of group expansion and filters.
         self.rates = RateTotals::default();
         for row in rows.iter() {
-            if let Some(metrics) = &row.metrics {
-                self.rates.disk += u128::from(metrics.disk_bps.unwrap_or_default());
-                self.rates.network += u128::from(metrics.network_bps.unwrap_or_default());
-            }
+            self.rates.disk += u128::from(row.disk_bps().unwrap_or_default());
+            self.rates.network += u128::from(row.network_bps().unwrap_or_default());
             if self.view.collapsed.contains(&identity(row)) {
                 retained.insert(identity(row));
             }

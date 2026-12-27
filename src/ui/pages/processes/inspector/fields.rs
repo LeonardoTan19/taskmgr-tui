@@ -93,7 +93,7 @@ impl Inspector {
                     |v| match i {
                         0 => format!("{:.2}%", v as f64 / 100.),
                         1 => bytes(v),
-                        _ => format!("{}/s", bytes(v)),
+                        _ => crate::ui::text::rate(Some(v)),
                     },
                 );
                 let plot = sparkline(&samples);

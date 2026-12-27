@@ -1,7 +1,7 @@
 use crate::{
     common::bytes,
     i18n::tr,
-    ui::{theme, widgets::status_bar},
+    ui::{text::rate, theme, widgets::status_bar},
 };
 use ratatui::{
     Frame,
@@ -32,7 +32,7 @@ pub struct Series {
     pub color: Color,
     pub name: &'static str,
     /// Newest first, so the first sample in each column is its closing value.
-    pub values: Vec<(Instant, f64)>,
+    pub values: Vec<(Instant, Option<f64>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -40,11 +40,6 @@ pub struct Window {
     pub origin: Instant,
     pub now: Instant,
     pub span: Duration,
-}
-
-pub fn rate(v: Option<u64>) -> String {
-    v.map(|v| format!("{}/s", bytes(v)))
-        .unwrap_or_else(|| "—".into())
 }
 
 impl Metric {
@@ -66,7 +61,7 @@ impl Metric {
                 self.series
                     .iter()
                     .flat_map(|s| &s.values)
-                    .map(|(_, v)| *v)
+                    .filter_map(|(_, v)| *v)
                     .fold(1., f64::max)
                     * 1.1
             }
@@ -236,21 +231,33 @@ fn draw_bars(
     let mut columns = vec![None::<(f64, f64, bool)>; width * series.len()];
     for (i, curve) in series.iter().enumerate() {
         let mut newer = None;
+        let mut live_edge = true;
         for &(t, value) in &curve.values {
             if t > window.now || window.now.duration_since(t) > window.span {
                 continue;
             }
+            // A missing sample breaks both interpolation and the live-edge hold.
+            let Some(value) = value else {
+                newer = None;
+                live_edge = false;
+                continue;
+            };
             let age = boundary.saturating_duration_since(t);
             let offset = age.as_nanos().div_ceil(step.as_nanos());
             let x = (width - 1).saturating_sub(offset as usize);
             populated = true;
             // Walk backwards from the live edge. Between occupied columns,
             // connect the older column's last sample to the newer one's first.
-            let (right, target) = newer.unwrap_or((width, value));
-            for col in x + 1..right {
-                let fraction = (col - x) as f64 / (right - x) as f64;
-                let estimate = value + (target - value) * fraction;
-                columns[col * series.len() + i] = Some((estimate, estimate, true));
+            if live_edge {
+                newer = Some((width, value));
+                live_edge = false;
+            }
+            if let Some((right, target)) = newer {
+                for col in x + 1..right {
+                    let fraction = (col - x) as f64 / (right - x) as f64;
+                    let estimate = value + (target - value) * fraction;
+                    columns[col * series.len() + i] = Some((estimate, estimate, true));
+                }
             }
             newer = Some((x, value));
             let (low, high, _) = columns[x * series.len() + i].get_or_insert((value, value, false));

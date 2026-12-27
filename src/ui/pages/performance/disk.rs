@@ -10,7 +10,7 @@ pub(super) fn summary(v: &DiskInfo) -> String {
         msg!(
             "performance.disk.capacity",
             device = device.trim_end(),
-            used = bytes(v.total.saturating_sub(v.available)),
+            used = bytes(v.used_bytes()),
             total = bytes(v.total),
             free = bytes(v.available)
         )

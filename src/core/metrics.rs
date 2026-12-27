@@ -11,12 +11,20 @@ pub struct SystemInfo {
     pub swap_total: u64,
 }
 
+fn usage_percent(used: u64, total: u64) -> Option<f32> {
+    if total == 0 || used > total {
+        return None;
+    }
+    Some((100. * used as f64 / total as f64) as f32)
+}
+
 impl SystemInfo {
     pub fn memory_percent(&self) -> Option<f32> {
-        if self.memory_total == 0 || self.memory_used > self.memory_total {
-            return None;
-        }
-        Some((100.0 * self.memory_used as f64 / self.memory_total as f64) as f32)
+        usage_percent(self.memory_used, self.memory_total)
+    }
+
+    pub fn swap_percent(&self) -> Option<f32> {
+        usage_percent(self.swap_used, self.swap_total)
     }
 }
 
@@ -112,9 +120,17 @@ pub struct GpuInfo {
     pub memory_total: Option<u64>,
 }
 
-// A missing device rate makes that direction unknown for the whole sample.
-// Without device topology, callers retain the mount-level peak.
 impl DiskInfo {
+    pub fn used_bytes(&self) -> u64 {
+        self.total.saturating_sub(self.available)
+    }
+
+    pub fn used_percent(&self) -> Option<f32> {
+        usage_percent(self.used_bytes(), self.total)
+    }
+
+    // A missing device rate makes that direction unknown for the whole sample.
+    // Without device topology, callers retain the mount-level peak.
     pub fn device_total(rows: &[Self]) -> Option<(usize, [Option<u64>; 2])> {
         let mut seen = std::collections::HashSet::new();
         let mut total = [Some(0u64); 2];

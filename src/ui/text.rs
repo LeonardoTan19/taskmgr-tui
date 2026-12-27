@@ -44,6 +44,11 @@ fn wrapped_fields_preserve_prefix_and_graphemes() {
     );
 }
 
+pub(super) fn rate(v: Option<u64>) -> String {
+    v.map(|v| format!("{}/s", crate::common::bytes(v)))
+        .unwrap_or_else(|| "—".into())
+}
+
 pub(super) fn pct(v: Option<f32>) -> String {
     v.filter(|x| x.is_finite())
         .map(|v| format!("{v:.1}%"))

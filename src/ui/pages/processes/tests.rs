@@ -1424,3 +1424,40 @@ fn io_heatmap_keeps_the_unfiltered_denominator() {
     page.handle(PageAction::Header);
     check(&mut page);
 }
+
+#[test]
+fn resource_columns_keep_their_order_and_width_at_breakpoints() {
+    use super::tree::{Sort, columns};
+    use ratatui::layout::Constraint::Length;
+    for (width, count, user, cpu, memory) in [
+        (63, 4, 0, 7, 11),
+        (64, 5, 16, 7, 11),
+        (78, 5, 16, 12, 15),
+        (79, 5, 16, 12, 15),
+        (80, 7, 8, 7, 11),
+        (89, 7, 8, 7, 11),
+        (90, 7, 16, 7, 11),
+        (101, 7, 16, 7, 11),
+        (102, 7, 16, 12, 15),
+    ] {
+        for desktop in [false, true] {
+            let cols = columns(width, desktop);
+            assert_eq!(cols.len(), count);
+            let resource = if desktop && count >= 5 { 3 } else { 2 };
+            assert_eq!(cols[resource].field, Sort::Cpu);
+            assert_eq!(cols[resource].width, Length(if desktop { cpu } else { 7 }));
+            assert_eq!(
+                cols[resource + 1].width,
+                Length(if desktop { memory } else { 11 })
+            );
+            if count >= 5 {
+                let column = cols[if desktop { 2 } else { 4 }];
+                assert_eq!(column.field, Sort::User);
+                assert_eq!(column.width, Length(user));
+            }
+            if count == 7 {
+                assert_eq!((cols[5].field, cols[6].field), (Sort::Disk, Sort::Network));
+            }
+        }
+    }
+}

@@ -60,6 +60,14 @@ pub struct Profile {
 }
 
 impl ProcessRow {
+    pub fn disk_bps(&self) -> Option<u64> {
+        self.metrics.as_ref()?.disk_bps
+    }
+
+    pub fn network_bps(&self) -> Option<u64> {
+        self.metrics.as_ref()?.network_bps
+    }
+
     pub fn target(&self) -> Option<ProcessTarget> {
         if self.exited || !self.can_terminate {
             return None;
@@ -110,8 +118,8 @@ process_fields! {
     Memory => "memory", Accessor::Bytes(|r| Some(r.memory_bytes));
     User => "user", Accessor::Text(|r| r.user.as_deref().map(Into::into));
     @named
-    Disk => "disk", Accessor::Bytes(|r| r.metrics.as_ref()?.disk_bps);
-    Network => "network", Accessor::Bytes(|r| r.metrics.as_ref()?.network_bps);
+    Disk => "disk", Accessor::Bytes(ProcessRow::disk_bps);
+    Network => "network", Accessor::Bytes(ProcessRow::network_bps);
     ParentPid => "ppid", Accessor::Identifier(|r| r.parent);
 }
 

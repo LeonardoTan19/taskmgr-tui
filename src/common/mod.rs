@@ -34,6 +34,26 @@ pub fn clean_name(name: &str) -> Cow<'_, str> {
     }
 }
 
+pub(crate) fn bytes_per_second(delta: u128, elapsed: Duration) -> Option<u64> {
+    delta
+        .checked_mul(1_000_000_000)?
+        .checked_div(elapsed.as_nanos())?
+        .try_into()
+        .ok()
+}
+
+#[test]
+fn byte_rates_check_time_and_overflow() {
+    assert_eq!(bytes_per_second(3, Duration::from_millis(500)), Some(6));
+    assert_eq!(bytes_per_second(0, Duration::from_secs(1)), Some(0));
+    assert_eq!(bytes_per_second(1, Duration::ZERO), None);
+    assert_eq!(bytes_per_second(u128::MAX, Duration::from_secs(1)), None);
+    assert_eq!(
+        bytes_per_second(u64::MAX.into(), Duration::from_nanos(1)),
+        None
+    );
+}
+
 pub fn bytes(bytes: u64) -> String {
     let mut value = bytes as f64;
     for unit in ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {

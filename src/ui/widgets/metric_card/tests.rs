@@ -15,12 +15,17 @@ fn bars_follow_the_smaller_series_at_each_sample() {
         Series {
             name: "读取",
             color: palette().accent,
-            values: vec![(t(1), 50.), (t(2), 100.), (t(3), 23.)],
+            values: vec![(t(1), Some(50.)), (t(2), Some(100.)), (t(3), Some(23.))],
         },
         Series {
             name: "写入",
             color: Color::LightMagenta,
-            values: vec![(now, 50.), (t(1), 50.), (t(2), 23.), (t(3), 100.)],
+            values: vec![
+                (now, Some(50.)),
+                (t(1), Some(50.)),
+                (t(2), Some(23.)),
+                (t(3), Some(100.)),
+            ],
         },
     ];
     let mut terminal = test_terminal(4, 10);
@@ -81,7 +86,11 @@ fn chart_clock_holds_last_sample_and_does_not_restart_on_input() {
     let series = [Series {
         name: "CPU",
         color: palette().accent,
-        values: vec![(at(2000), 20.), (at(500), 10.), (origin, 100.)],
+        values: vec![
+            (at(2000), Some(20.)),
+            (at(500), Some(10.)),
+            (origin, Some(100.)),
+        ],
     }];
     let render_at = |ms, width| {
         let window = Window {
@@ -124,10 +133,10 @@ fn gaps_interpolate_between_samples_and_hold_at_the_live_edge() {
         name: "CPU",
         color: palette().accent,
         values: vec![
-            (at(6000), 25.),
-            (at(3100), 75.),
-            (at(3000), 100.),
-            (origin, 25.),
+            (at(6000), Some(25.)),
+            (at(3100), Some(75.)),
+            (at(3000), Some(100.)),
+            (origin, Some(25.)),
         ],
     }];
     let mut term = test_terminal(9, 12);
@@ -157,9 +166,9 @@ fn dense_column_shows_both_extrema_in_either_sample_order() {
             name: "CPU",
             color: palette().accent,
             values: vec![
-                (now - Duration::from_millis(100), a),
-                (now - Duration::from_millis(300), 50.),
-                (now - Duration::from_millis(500), b),
+                (now - Duration::from_millis(100), Some(a)),
+                (now - Duration::from_millis(300), Some(50.)),
+                (now - Duration::from_millis(500), Some(b)),
             ],
         }];
         let mut term = test_terminal(5, 4);
@@ -196,7 +205,7 @@ fn network_chart_has_left_scale_and_solid_bars_without_grid() {
         series: vec![Series {
             name: "Rx",
             color: palette().accent,
-            values: vec![(now, 100.)],
+            values: vec![(now, Some(100.))],
         }],
     };
     let mut terminal = test_terminal(48, 10);
@@ -214,4 +223,34 @@ fn network_chart_has_left_scale_and_solid_bars_without_grid() {
         assert_eq!(buf[(47, y)].fg, palette().accent);
         assert_eq!(buf[(47, y)].bg, Color::Reset);
     }
+}
+
+#[test]
+fn missing_samples_break_interpolation_and_live_edge_hold() {
+    let origin = Instant::now();
+    let at = |s| origin + Duration::from_secs(s);
+    let window = Window {
+        origin,
+        now: at(8),
+        span: Duration::from_secs(8),
+    };
+    let series = [Series {
+        name: "CPU",
+        color: palette().accent,
+        values: vec![
+            (at(7), None),
+            (at(6), Some(50.)),
+            (at(4), None),
+            (at(2), Some(0.)),
+            (origin, Some(50.)),
+        ],
+    }];
+    let mut term = test_terminal(9, 1);
+    term.draw(|f| {
+        draw_bars(f, f.area(), &series, window, 100.);
+    })
+    .unwrap();
+    let buf = term.backend().buffer();
+    let occupied: Vec<_> = (0..9).filter(|&x| buf[(x, 0)].symbol() != " ").collect();
+    assert_eq!(occupied, [0, 1, 2, 6]);
 }

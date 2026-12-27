@@ -77,10 +77,7 @@ fn rates(previous: Option<Pair>, current: Pair, elapsed: Option<Duration>) -> Pa
     };
     std::array::from_fn(|i| {
         let delta = current[i]?.checked_sub(old[i]?)?;
-        (u128::from(delta) * 1_000_000_000)
-            .checked_div(dt.as_nanos())?
-            .try_into()
-            .ok()
+        crate::common::bytes_per_second(delta.into(), dt)
     })
 }
 

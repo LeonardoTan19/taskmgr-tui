@@ -54,37 +54,35 @@ const NETWORK: Column = Column::new(
     Length(13),
     80,
 );
-const COLUMNS: &[Column] = &[NAME, PID, CPU, MEMORY, USER, DISK, NETWORK];
-
-// Narrow the user column before dropping the two rates together.
-pub(super) fn columns(width: u16, desktop: bool) -> &'static [Column] {
-    if (DISK.min_width..90).contains(&width) {
-        const COMPACT: &[Column] = &[NAME, PID, CPU, MEMORY, USER.sized(8), DISK, NETWORK];
-        const DESKTOP: &[Column] = &[NAME, PID, USER.sized(8), CPU, MEMORY, DISK, NETWORK];
-        return if desktop { DESKTOP } else { COMPACT };
-    }
-    if !desktop || width < USER.min_width {
-        return &COLUMNS[..COLUMNS.partition_point(|c| c.min_width <= width)];
-    }
-    if width >= 102 {
-        const FULL: &[Column] = &[
-            NAME,
-            PID,
-            USER,
-            CPU.sized(12),
-            MEMORY.sized(15),
-            DISK,
-            NETWORK,
-        ];
-        FULL
-    } else if width >= 90 {
-        &[NAME, PID, USER, CPU, MEMORY, DISK, NETWORK]
-    } else if width >= 78 {
-        const WIDE: &[Column] = &[NAME, PID, USER, CPU.sized(12), MEMORY.sized(15)];
-        WIDE
+const fn layout(desktop: bool, user: Column, cpu: Column, memory: Column) -> [Column; 7] {
+    let [a, b, c] = if desktop {
+        [user, cpu, memory]
     } else {
-        &[NAME, PID, USER, CPU, MEMORY]
-    }
+        [cpu, memory, user]
+    };
+    [NAME, PID, a, b, c, DISK, NETWORK]
+}
+
+const COLUMNS: [Column; 7] = layout(false, USER, CPU, MEMORY);
+
+pub(super) fn columns(width: u16, desktop: bool) -> &'static [Column] {
+    const COMPACT: [Column; 7] = layout(false, USER.sized(8), CPU, MEMORY);
+    const DESKTOP: [Column; 7] = layout(true, USER, CPU, MEMORY);
+    const NARROW: [Column; 7] = layout(true, USER.sized(8), CPU, MEMORY);
+    const WIDE: [Column; 7] = layout(true, USER, CPU.sized(12), MEMORY.sized(15));
+
+    // Determine visibility before moving the user column in front of CPU.
+    let count = COLUMNS.partition_point(|c| c.min_width <= width);
+    let desktop = desktop && width >= USER.min_width;
+    let compact = (DISK.min_width..90).contains(&width);
+    let columns = match (desktop, compact) {
+        (false, false) => &COLUMNS,
+        (false, true) => &COMPACT,
+        (true, true) => &NARROW,
+        (true, false) if (78..DISK.min_width).contains(&width) || width >= 102 => &WIDE,
+        (true, false) => &DESKTOP,
+    };
+    &columns[..count]
 }
 
 pub struct Visible {

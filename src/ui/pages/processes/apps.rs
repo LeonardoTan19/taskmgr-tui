@@ -97,16 +97,8 @@ impl View {
                     partial.push(Sort::Cpu);
                 }
                 for (field, sum, value) in [
-                    (
-                        Sort::Disk,
-                        &mut metrics.disk_bps,
-                        row.metrics.as_ref().and_then(|m| m.disk_bps),
-                    ),
-                    (
-                        Sort::Network,
-                        &mut metrics.network_bps,
-                        row.metrics.as_ref().and_then(|m| m.network_bps),
-                    ),
+                    (Sort::Disk, &mut metrics.disk_bps, row.disk_bps()),
+                    (Sort::Network, &mut metrics.network_bps, row.network_bps()),
                 ] {
                     if let Some(v) = value {
                         *sum = Some(sum.unwrap_or(0).saturating_add(v));

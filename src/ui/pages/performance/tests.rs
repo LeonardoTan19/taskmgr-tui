@@ -47,7 +47,7 @@ fn handles_empty_failed_and_tiny_views() {
     assert_eq!(page.selected, 0);
 }
 #[test]
-fn selected_series_uses_real_times_and_omits_missing_values() {
+fn selected_series_uses_real_times_and_preserves_missing_values() {
     let now = Instant::now();
     let mut s = Snapshot::default();
     let a = Arc::new(SystemInfo {
@@ -74,12 +74,17 @@ fn selected_series_uses_real_times_and_omits_missing_values() {
     let cpu = metric(&s, &page.rows[0]);
     assert_eq!(
         cpu.series[0].values,
-        vec![(now - Duration::from_secs(7), 20.)]
+        vec![(now, None), (now - Duration::from_secs(7), Some(20.))]
     );
     assert!(cpu.detail.contains('—'));
     page.handle(PageAction::Performance(PerformanceAction::Toggle));
     page.update(&s);
     assert_eq!(metric(&s, &page.rows[1]).series[0].values.len(), 2);
+    s.system.state = SampleState::Failed(SourceError::Io);
+    let core = metric(&s, &page.rows[1]);
+    assert_eq!(core.series[0].values[0].1, None);
+    assert_eq!(core.series[0].values[1], (now, Some(50.)));
+    assert_eq!(s.system.history.len(), 2);
 }
 #[test]
 fn memory_swap_and_disk_summary_layout() {
@@ -228,7 +233,7 @@ fn disk_selection_tree_and_summary() {
     page.handle(PageAction::PageDown);
     assert_eq!(
         metric(&s, &page.rows[page.selected]).series[0].values[0].1,
-        22.
+        Some(22.)
     );
     page.handle(PageAction::Performance(PerformanceAction::Toggle));
     page.update(&s);
@@ -247,7 +252,7 @@ fn disk_selection_tree_and_summary() {
             .iter()
             .map(|(_, value)| *value)
             .collect::<Vec<_>>(),
-        [44., 11.]
+        [Some(44.), Some(11.)]
     );
     s.disks.data = Some(Arc::new(vec![disk("b", 22)]));
     page.update(&s);
@@ -299,8 +304,8 @@ fn disk_selection_tree_and_summary() {
         let mut page = PerformancePage::default();
         page.update(&s);
         let overview = metric(&s, &page.rows[2]);
-        assert_eq!(overview.series[0].values[0].1, 15.);
-        assert!(overview.series[1].values.is_empty());
+        assert_eq!(overview.series[0].values[0].1, Some(15.));
+        assert!(overview.series[1].values.iter().all(|(_, v)| v.is_none()));
         page.selected = 2;
         page.handle(PageAction::Performance(PerformanceAction::Toggle));
         let screen = render(&mut page, &s, 110, 25);
@@ -477,13 +482,13 @@ fn chart_ticks_reuse_projection_and_drop_expired_peaks() {
     render(&mut page, &s, 100, 24);
     assert!(page.next_column.is_some());
     let values = &mut page.metrics.get_mut(&page.selected).unwrap().series[0].values;
-    values.push((now - Duration::from_secs(61), 99.));
+    values.push((now - Duration::from_secs(61), Some(99.)));
     let ptr = values.as_ptr();
     page.reuse_metric = true;
     render(&mut page, &s, 100, 24);
     let values = &page.metrics[&page.selected].series[0].values;
     assert_eq!(values.as_ptr(), ptr);
-    assert_eq!(values, &[(now, 12.)]);
+    assert_eq!(values, &[(now, Some(12.))]);
     assert!(page.next_column.is_some());
     render(&mut page, &s, 12, 3);
     assert!(page.next_column.is_none());
@@ -781,7 +786,12 @@ fn cpu_grid_tracks_selection_resizes_and_core_removal() {
         text.contains("#12–23 / 256") && text.contains("▎#12"),
         "{text}"
     );
-    assert!(page.grid_metrics[&12].series[0].values.is_empty());
+    assert!(
+        page.grid_metrics[&12].series[0]
+            .values
+            .iter()
+            .all(|(_, v)| v.is_none())
+    );
     assert_eq!(page.grid_metrics[&13].readings[0], "100.0%");
     let ptr = page.grid_metrics[&13].series[0].values.as_ptr();
     page.reuse_metric = true;

@@ -1,4 +1,4 @@
-use super::state::{DiskReading, usage_percent};
+use super::state::DiskReading;
 use super::{Category, Item, Metric, PerformanceAction, PerformancePage, Row, Window, metric, pct};
 use crate::{
     collect::Snapshot,
@@ -193,7 +193,7 @@ fn draw_child(
     let usage = match item {
         Item::Core(i) => system.and_then(|v| v.cores.get(*i).copied().flatten()),
         Item::Ram => system.and_then(|v| v.memory_percent()),
-        Item::Swap => system.and_then(|v| usage_percent(v.swap_used, v.swap_total)),
+        Item::Swap => system.and_then(|v| v.swap_percent()),
         Item::Device(id) if row.category == Category::Gpu => s
             .gpus
             .data
@@ -203,7 +203,7 @@ fn draw_child(
         Item::Device(_) => match row.disk_reading {
             Some(DiskReading::Capacity(total)) => {
                 let capacity = crate::common::bytes(total).replace(".0 ", " ");
-                draw_reading(frame, rect, width, capacity);
+                draw_reading(frame, rect, width, capacity, theme::TEXT);
                 return;
             }
             Some(DiskReading::Usage(usage)) => usage,
@@ -211,7 +211,7 @@ fn draw_child(
         },
     }
     .filter(|v| v.is_finite());
-    let Some(end) = draw_reading(frame, rect, width, pct(usage)) else {
+    let Some((end, _)) = draw_reading(frame, rect, width, pct(usage), theme::TEXT) else {
         return;
     };
     let Some(usage) = usage else { return };
@@ -227,20 +227,25 @@ fn draw_child(
     }
 }
 
-fn draw_reading(frame: &mut Frame<'_>, rect: Rect, width: usize, mut text: String) -> Option<u16> {
+fn draw_reading(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    width: usize,
+    mut text: String,
+    color: Color,
+) -> Option<(u16, usize)> {
     let end = rect.width.saturating_sub(1);
     let available = usize::from(end).saturating_sub(width + 1);
-    if text.len() > available {
+    if Line::from(text.as_str()).width() > available {
         text.retain(|c| c != ' ');
     }
-    if text.len() > available {
+    let line = Line::from(text);
+    let cells = line.width();
+    if cells > available {
         return None;
     }
-    frame.render_widget(
-        Line::from(text).fg(theme::TEXT).right_aligned(),
-        Rect { width: end, ..rect },
-    );
-    Some(end)
+    frame.render_widget(line.fg(color).right_aligned(), Rect { width: end, ..rect });
+    Some((end, cells))
 }
 
 fn category_label(row: &Row, width: usize) -> Line<'_> {
@@ -278,19 +283,12 @@ fn draw_compact(
     let reserve = if rates { 30 } else { 10 };
     let mut label = category_label(row, usize::from(end).saturating_sub(reserve + 2));
     label.spans.insert(0, "  ".into());
-    let start = label.width() + 1;
-    let available = usize::from(end).saturating_sub(start);
+    let label_width = label.width();
     frame.render_widget(label.bold().fg(row.category.color()), rect);
-    if Line::from(value.as_str()).width() > available {
-        value.retain(|c| c != ' ');
-    }
-    let value = Line::from(value);
-    if value.width() > available {
-        return None;
-    }
     let color = if warning { Color::Yellow } else { theme::TEXT };
-    let width = available.saturating_sub(reserve.max(value.width() + 1));
-    frame.render_widget(value.fg(color).right_aligned(), Rect { width: end, ..rect });
+    let (_, cells) = draw_reading(frame, rect, label_width, value, color)?;
+    let start = label_width + 1;
+    let width = usize::from(end).saturating_sub(start + reserve.max(cells + 1));
     if width < 5 {
         return None;
     }

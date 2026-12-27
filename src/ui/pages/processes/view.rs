@@ -4,6 +4,7 @@ use crate::i18n::tr;
 use crate::query::field::{Unit, Value};
 use crate::ui::{
     Tab, layout,
+    text::{pct, rate},
     widgets::{
         footer::{Footer, ListControls},
         modal,
@@ -310,7 +311,7 @@ fn system_summary(snapshot: &Snapshot, key: Sort) -> Option<Line<'static>> {
         Sort::Network => peak(&snapshot.networks, |n| n.utilization),
         _ => return None,
     };
-    Some(Line::from(crate::ui::text::pct(value)).bold())
+    Some(Line::from(pct(value)).bold())
 }
 
 pub(super) fn indent(table: Rect, depth: usize) -> usize {
@@ -330,37 +331,33 @@ fn process_row(
     }
     let mut cells = vec![Cell::from(name)];
     for column in &columns[1..] {
-        let value = column.field.value(row).map(|value| match value {
-            Value::Text(s) => clean_name(&s).into_owned(),
-            Value::Identifier(_) if group.is_some() => String::new(),
-            Value::Identifier(id) => id.to_string(),
-            Value::Percent(v) => format!("{v:.1}%"),
-            Value::Bytes(v) if matches!(column.field, Sort::Disk | Sort::Network) => {
-                crate::ui::widgets::metric_card::rate(Some(v))
+        let value = column.field.value(row);
+        let partial = value.is_some() && group.is_some_and(|g| g.partial.contains(&column.field));
+        let muted = ratatui::style::Style::new().fg(MUTED);
+        let share =
+            |v: u64, total: u128| palette().resource(Some(100. * v as f32 / total.max(1) as f32));
+        let (mut text, style) = match value {
+            Some(Value::Text(s)) => (clean_name(&s).into_owned(), muted),
+            Some(Value::Identifier(_)) if group.is_some() => (String::new(), muted),
+            Some(Value::Identifier(id)) => (id.to_string(), muted),
+            Some(Value::Percent(v)) => (pct(Some(v)), palette().resource(Some(v))),
+            Some(Value::Bytes(v)) => match column.field {
+                Sort::Disk => (rate(Some(v)), share(v, rates.disk)),
+                Sort::Network => (rate(Some(v)), share(v, rates.network)),
+                Sort::Memory if capacity > 0 => (bytes(v), share(v, capacity.into())),
+                _ => (bytes(v), muted),
+            },
+            None => {
+                let style = match column.field {
+                    Sort::Cpu | Sort::Disk | Sort::Network => palette().resource(None),
+                    _ => muted,
+                };
+                ("—".into(), style)
             }
-            Value::Bytes(v) => bytes(v),
-        });
-        let mut text = value.unwrap_or_else(|| "—".into());
-        if text != "—" && group.is_some_and(|g| g.partial.contains(&column.field)) {
+        };
+        if partial {
             text.insert(0, '~');
         }
-        let share =
-            |value: Option<u64>, total: u128| value.map(|v| 100. * v as f32 / total.max(1) as f32);
-        let style = match column.field {
-            Sort::Disk => palette().resource(share(
-                row.metrics.as_ref().and_then(|m| m.disk_bps),
-                rates.disk,
-            )),
-            Sort::Network => palette().resource(share(
-                row.metrics.as_ref().and_then(|m| m.network_bps),
-                rates.network,
-            )),
-            Sort::Cpu => palette().resource(row.cpu_percent),
-            Sort::Memory if capacity > 0 => {
-                palette().resource(Some(100.0 * row.memory_bytes as f32 / capacity as f32))
-            }
-            _ => ratatui::style::Style::new().fg(MUTED),
-        };
         let line = Line::from(text);
         cells.push(
             Cell::from(match (column.field.unit(), column.width) {

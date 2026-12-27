@@ -33,13 +33,6 @@ impl Item {
     }
 }
 
-pub(super) fn usage_percent(used: u64, total: u64) -> Option<f32> {
-    if total == 0 || used > total {
-        return None;
-    }
-    Some((100. * used as f64 / total as f64) as f32)
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum DiskReading {
     Capacity(u64),
@@ -49,8 +42,7 @@ pub(super) enum DiskReading {
 impl DiskReading {
     fn from_disk(disk: &DiskInfo) -> Self {
         if disk.layout.kind == DiskKind::Volume {
-            let used = disk.total.saturating_sub(disk.available);
-            Self::Usage(usage_percent(used, disk.total))
+            Self::Usage(disk.used_percent())
         } else {
             Self::Capacity(disk.total)
         }

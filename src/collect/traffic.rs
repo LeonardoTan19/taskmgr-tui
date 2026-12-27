@@ -45,13 +45,7 @@ fn rates<K: Eq + Hash>(
     if !matched {
         return None;
     }
-    let rate = |bytes: u128| {
-        bytes
-            .checked_mul(1_000_000_000)?
-            .checked_div(elapsed.as_nanos())?
-            .try_into()
-            .ok()
-    };
+    let rate = |bytes| crate::common::bytes_per_second(bytes, elapsed);
     Some([rate(total[0])?, rate(total[1])?])
 }
 
@@ -103,10 +97,7 @@ impl ListRates {
                 let disk = old.disk.zip(current.disk).and_then(|(a, b)| {
                     let delta =
                         u128::from(b[0].checked_sub(a[0])?) + u128::from(b[1].checked_sub(a[1])?);
-                    (delta * 1_000_000_000)
-                        .checked_div(dt.as_nanos())?
-                        .try_into()
-                        .ok()
+                    crate::common::bytes_per_second(delta, dt)
                 });
                 let net = old
                     .tcp
