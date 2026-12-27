@@ -159,7 +159,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),
         Kill => Action::Navigate(Processes(ProcessAction::Kill)),
         KillTree => Action::Navigate(Processes(ProcessAction::KillTree)),
-        ShowOwner | ShowNetwork => Action::Navigate(PageAction::Related),
+        ShowChart | ShowOwner | ShowNetwork => Action::Navigate(PageAction::Related),
         Inspect => Action::Navigate(Processes(ProcessAction::Inspect)),
         Reveal => Action::Navigate(Processes(ProcessAction::Reveal)),
         CopyField => Action::Navigate(Processes(ProcessAction::Copy)),

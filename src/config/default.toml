@@ -79,6 +79,9 @@ copy = "c"
 previous = "Left"
 next = "Right"
 
+[keybindings.system]
+chart = "enter"
+
 [keybindings.network]
 detail = "Enter"
 

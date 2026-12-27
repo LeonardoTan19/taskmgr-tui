@@ -810,3 +810,38 @@ fn cpu_grid_tracks_selection_resizes_and_core_removal() {
     assert!(render(&mut page, &s, 80, 24).contains("CPU · Overall"));
     assert!(page.grid_metrics.is_empty());
 }
+
+#[test]
+fn system_link_opens_the_parent_device_of_a_nested_volume() {
+    let mut s = Snapshot::default();
+    let disk = |id: &str, parent: Option<&str>| DiskInfo {
+        id: id.into(),
+        name: id.into(),
+        layout: crate::core::DiskLayout {
+            parent: parent.map(str::to_owned),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    s.disks.data = Some(
+        vec![
+            disk("volume", Some("part")),
+            disk("drive", None),
+            disk("part", Some("drive")),
+        ]
+        .into(),
+    );
+    let mut page = PerformancePage::default();
+    page.show_chart(&s, Category::Disk, Some("volume"));
+    assert_eq!(
+        page.rows[page.selected]
+            .item
+            .as_ref()
+            .and_then(Item::device_id),
+        Some("volume")
+    );
+    s.disks.data = Some(vec![disk("drive", None)].into());
+    page.update(&s);
+    assert_eq!(page.rows[page.selected].category, Category::Disk);
+    assert!(page.rows[page.selected].item.is_none());
+}

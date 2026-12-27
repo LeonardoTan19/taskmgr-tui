@@ -240,6 +240,14 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
         .to_vec(),
     );
     Snapshot {
+        machine: ready(crate::core::MachineInfo {
+            os: Ok("Windows 11 Pro".into()),
+            kernel: Ok("10.0.26100".into()),
+            arch: "x86_64".into(),
+            processor: Ok("AMD Ryzen 5 7600".into()),
+            physical: Ok(6),
+            uptime: Ok(98214),
+        }),
         system,
         disks,
         networks,

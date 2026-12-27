@@ -119,6 +119,7 @@ pub(crate) fn same_data<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
 /// A frame owns its handles. Neither rendering nor input processing needs a lock.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
+    pub machine: DomainView<crate::core::MachineInfo>,
     pub system: DomainView<SystemInfo, SystemPoint>,
     pub disks: DomainView<Vec<DiskInfo>, Rates>,
     pub networks: DomainView<Vec<NetworkInfo>, Rates>,
@@ -133,11 +134,34 @@ pub struct Snapshot {
 
 #[derive(Default)]
 pub struct Store {
+    pub(super) machine_requested: std::sync::atomic::AtomicBool,
     snapshot: RwLock<Snapshot>,
     pub(crate) subscriptions: Subscriptions,
 }
 
 impl Store {
+    pub(super) fn machine_loaded(&self) -> bool {
+        self.snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .machine
+            .data
+            .is_some()
+    }
+
+    pub(super) fn refresh_machine(&self) {
+        if self
+            .machine_requested
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            let info = Arc::new(crate::sources::machine_info());
+            self.update(
+                |s| &mut s.machine,
+                |view| view.publish(Ok(info), None, 0, || (Instant::now(), SystemTime::now())),
+            );
+        }
+    }
+
     /// Only clone current handles under the lock. History stays in the store.
     pub fn view(&self) -> Snapshot {
         let s = self.snapshot.read().unwrap_or_else(|e| e.into_inner());
@@ -252,6 +276,13 @@ impl Store {
             Domain::Startup => latest!(startup),
             Domain::Sessions => latest!(sessions),
             Domain::Network => latest!(endpoints),
+            Domain::System => {
+                view.machine.sync_latest(&mut frame.machine)
+                    | view.system.sync_latest(&mut frame.system)
+                    | view.disks.sync_latest(&mut frame.disks)
+                    | view.networks.sync_latest(&mut frame.networks)
+                    | view.gpus.sync_latest(&mut frame.gpus)
+            }
         }
     }
 
@@ -539,5 +570,24 @@ mod tests {
                 (n.saturating_sub(1).max(1)..=n).collect::<Vec<_>>()
             );
         }
+    }
+}
+
+#[test]
+fn machine_cache_is_lazy_and_only_replaced_on_request() {
+    use std::sync::atomic::Ordering;
+    let store = Store::default();
+    store.refresh_machine();
+    assert!(!store.machine_loaded());
+    let mut frame = Snapshot::default();
+    for _ in 0..2 {
+        store.machine_requested.store(true, Ordering::Relaxed);
+        store.refresh_machine();
+        assert!(store.machine_loaded());
+        assert!(store.update_frame(&mut frame, Domain::System, Duration::ZERO));
+        assert!(frame.machine.data.is_some());
+        assert!(frame.machine.history.is_empty());
+        store.refresh_machine();
+        assert!(!store.update_frame(&mut frame, Domain::System, Duration::ZERO));
     }
 }

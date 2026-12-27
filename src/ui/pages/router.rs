@@ -103,6 +103,12 @@ impl Pages {
 
     fn related(&mut self, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         use std::mem::replace;
+        if self.active == Tab::System {
+            let (category, id) = self.system.target()?;
+            self.performance.show_chart(ctx.snapshot, category, id);
+            self.switch_to(Tab::Performance);
+            return None;
+        }
         let saved = match self.active {
             Tab::Network => {
                 let row = self.network.list.selected(&ctx.snapshot.endpoints)?;
@@ -178,7 +184,7 @@ mod tests {
         assert_eq!(pages.active, Tab::Services);
         pages.route(Route::Back);
         pages.route(Route::Next);
-        assert_eq!(pages.active, Tab::Processes);
+        assert_eq!(pages.active, Tab::System);
         assert!(!pages.route(Route::Forward));
         pages.route(Route::Previous);
         assert_eq!(pages.active, Tab::Network);

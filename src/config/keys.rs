@@ -17,6 +17,7 @@ pub enum Focus {
     SettingsOption = 128,
     Network = 256,
     Inspector = 512,
+    System = 1024,
 }
 
 const INSPECT: u16 = Focus::Inspector as u16;
@@ -31,7 +32,7 @@ const TABLES: u16 = ROWS
     | Focus::Startup as u16
     | Focus::Sessions as u16
     | Focus::Network as u16;
-const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES;
+const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES | Focus::System as u16;
 
 const GLOBAL: u16 = ALL | OPTION;
 
@@ -85,7 +86,7 @@ registry! {
     Home => "list.home", ALL, repeat;
     End => "list.end", ALL, repeat;
     Filter => "list.filter", TABLES;
-    Clear => "list.clear", ALL & !(PERF | SETTINGS);
+    Clear => "list.clear", ALL & !(PERF | SETTINGS | Focus::System as u16);
     Tree => "processes.tree", ROWS;
     Header => "header.toggle", TABLES;
     Descendants => "processes.descendants", ROWS;
@@ -98,6 +99,7 @@ registry! {
     SectionNext => "inspector.next", INSPECT;
     Detail => "processes.detail", ROWS;
     ShowNetwork => "processes.network", ROWS;
+    ShowChart => "system.chart", Focus::System as u16;
     ShowOwner => "network.detail", Focus::Network as u16;
     Fold => "processes.fold", ROWS;
     FoldAll => "processes.fold_all", ROWS;

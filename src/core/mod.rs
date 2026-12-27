@@ -27,6 +27,16 @@ pub enum SourceError {
 
 pub mod process_tree;
 
+#[derive(Debug, Clone)]
+pub struct MachineInfo {
+    pub os: Result<String, SourceError>,
+    pub kernel: Result<String, SourceError>,
+    pub arch: String,
+    pub processor: Result<String, SourceError>,
+    pub physical: Result<usize, SourceError>,
+    pub uptime: Result<u64, SourceError>,
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Domain {
     #[default]
@@ -36,6 +46,7 @@ pub enum Domain {
     Startup,
     Sessions,
     Network,
+    System,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

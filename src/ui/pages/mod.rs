@@ -12,6 +12,7 @@ mod settings;
 pub(crate) use settings::{Outcome as SettingsIntent, SettingsPage};
 mod sessions;
 mod startup;
+mod system;
 #[cfg(test)]
 mod tests;
 pub use crate::core::Domain as Tab;
@@ -81,6 +82,7 @@ register_pages! {
     Startup => startup: StartupPage, "tabs.startup", "tabs.startup_short";
     Sessions => sessions: SessionsPage, "tabs.sessions", "tabs.sessions_short";
     Network => network: NetworkPage, "tabs.network", "tabs.network_short";
+    System => system: SystemPage, "tabs.system", "tabs.system_short";
 }
 
 impl Pages {
@@ -109,6 +111,11 @@ impl Pages {
             Tab::Startup => stale(&snapshot.startup),
             Tab::Sessions => stale(&snapshot.sessions),
             Tab::Network => stale(&snapshot.endpoints),
+            Tab::System => snapshot
+                .machine
+                .sampled_instant
+                .map(|t| t.elapsed().as_secs())
+                .or_else(|| stale(&snapshot.system)),
         };
         age.map(|seconds| (seconds, stale_headers))
     }

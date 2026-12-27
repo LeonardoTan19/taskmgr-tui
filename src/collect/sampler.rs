@@ -21,6 +21,7 @@ use crate::{
 impl Sampling {
     fn active_on(self, page: Domain) -> bool {
         self.domain() == page
+            || (page == Domain::System && self.domain() == Domain::Performance)
             || (page == Domain::Processes
                 && matches!(self, Self::System | Self::Disks | Self::Networks))
     }
@@ -322,7 +323,16 @@ impl Sampler {
                     points,
                     |s| &mut s.system,
                     None,
-                    diff::system,
+                    {
+                        let store = store.clone();
+                        move || {
+                            let mut sample = diff::system();
+                            move |interval| {
+                                store.refresh_machine();
+                                sample(interval)
+                            }
+                        }
+                    },
                 )
             })?,
             plan.worker(Sampling::Disks, |interval| {
@@ -382,6 +392,11 @@ impl Sampler {
     }
 
     pub fn refresh(&self, domain: Domain) {
+        if domain == Domain::System {
+            self.store
+                .machine_requested
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         for (_, worker) in self
             .workers
             .iter()
@@ -409,6 +424,11 @@ impl Sampler {
             active == Domain::Processes,
             std::sync::atomic::Ordering::Relaxed,
         );
+        if switched && active == Domain::System && !self.store.machine_loaded() {
+            self.store
+                .machine_requested
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let (target, connections) = inspection;
         let mut request = self.store.subscriptions.inspection.lock().unwrap();
         let changed_target = request.target != target;

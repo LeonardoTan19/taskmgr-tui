@@ -377,6 +377,9 @@ reset = "Reset shortcuts"
 detail = "Startup details"
 toggle = "Toggle startup item"
 
+[settings.fields.keybindings.system]
+chart = "View chart"
+
 [settings.fields.logging]
 dir = "Log directory"
 level = "Log level"
@@ -410,6 +413,7 @@ keybindings = "Keybindings"
 "keybindings.services" = "Services"
 "keybindings.settings" = "Settings"
 "keybindings.startup" = "Startup"
+"keybindings.system" = "System info"
 logging = "Logging"
 record = "Recording"
 safety = "Safety"
@@ -489,6 +493,18 @@ static = "Static"
 transient = "Transient"
 unknown = "Unknown"
 
+[system]
+chart = "View chart"
+days = "d"
+empty = "No devices"
+kernel = "Kernel"
+logical = "Logical CPUs"
+os = "OS"
+pending = "Pending"
+physical = "Physical cores"
+storage = "Storage"
+uptime = "Uptime"
+
 [table]
 cannot_toggle = "This entry cannot be changed"
 empty = "No entries"
@@ -524,3 +540,5 @@ sessions = "Sessions"
 sessions_short = "U"
 startup = "Startup"
 startup_short = "A"
+system = "System info"
+system_short = "I"

@@ -107,6 +107,47 @@ pub struct PerformancePage {
 }
 
 impl PerformancePage {
+    pub(in crate::ui::pages) fn show_chart(
+        &mut self,
+        s: &Snapshot,
+        category: Category,
+        id: Option<&str>,
+    ) {
+        if let Some(id) = id {
+            self.expanded.insert(category);
+            if category == Category::Disk {
+                let disks = s.disks.data.as_deref().map_or(&[][..], Vec::as_slice);
+                let mut current = id;
+                // A volume may be nested under a partition and a device.
+                for _ in 0..2 {
+                    let Some(parent) = disks
+                        .iter()
+                        .find(|d| d.id == current)
+                        .and_then(|d| d.layout.parent.as_deref())
+                    else {
+                        break;
+                    };
+                    self.expanded_disks.insert(parent.to_owned());
+                    current = parent;
+                }
+            }
+            self.menu_source = None;
+        }
+        self.update(s);
+        self.selected = self
+            .rows
+            .iter()
+            .position(|r| {
+                r.category == category
+                    && match id {
+                        None => r.item.is_none(),
+                        Some(id) => r.item.as_ref().and_then(Item::device_id) == Some(id),
+                    }
+            })
+            .or_else(|| self.rows.iter().position(|r| r.category == category))
+            .unwrap_or_default();
+    }
+
     fn group(
         &mut self,
         category: Category,
@@ -144,15 +185,9 @@ impl PerformancePage {
     }
 
     fn disk_rows(&mut self, disks: &[DiskInfo]) {
-        let mut children = HashMap::<&str, Vec<&DiskInfo>>::new();
-        let mut roots = Vec::new();
-        for disk in disks {
-            if let Some(parent) = disk.layout.parent.as_deref() {
-                children.entry(parent).or_default().push(disk);
-            } else {
-                roots.push(disk);
-            }
-        }
+        let tree = super::DiskTree::new(disks);
+        let roots = &tree.roots;
+        let children = &tree.children;
         self.expanded_disks
             .retain(|id| children.contains_key(id.as_str()));
         if !self.header(Category::Disk, roots.len()) {
@@ -194,16 +229,7 @@ impl PerformancePage {
                     disk_parent: Some(index),
                 });
             };
-            for (i, part) in parts.iter().enumerate() {
-                let last = i + 1 == parts.len();
-                append(part, "", last);
-                if let Some(volumes) = children.get(part.id.as_str()) {
-                    let guide = if last { "  " } else { "│ " };
-                    for (j, volume) in volumes.iter().enumerate() {
-                        append(volume, guide, j + 1 == volumes.len());
-                    }
-                }
-            }
+            tree.descendants(disk, &mut append);
         }
     }
 

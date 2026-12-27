@@ -42,7 +42,7 @@ pub(super) fn page_regions(screen: Rect, status: bool, collapsed: bool) -> [Rect
 /// Rendering and pointer routing must agree when only the resize notice fits.
 pub(super) fn fits(area: Rect, tab: super::Tab) -> bool {
     let (width, height) = match tab {
-        super::Tab::Processes | super::Tab::Performance => (22, 5),
+        super::Tab::Processes | super::Tab::Performance | super::Tab::System => (22, 5),
         _ => (26, 6),
     };
     area.width >= width && area.height >= height

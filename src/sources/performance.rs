@@ -38,6 +38,28 @@ fn error(e: sysinfo::Error) -> SourceError {
     }
 }
 
+pub(crate) fn machine_info() -> crate::core::MachineInfo {
+    use sysinfo::System;
+    let processor = System::new().map_err(error).and_then(|mut system| {
+        system.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+        system
+            .cpus()
+            .iter()
+            .map(|cpu| cpu.brand().trim())
+            .find(|brand| !brand.is_empty())
+            .map(str::to_owned)
+            .ok_or(SourceError::Unavailable)
+    });
+    crate::core::MachineInfo {
+        os: System::long_os_version().map_err(error),
+        kernel: System::kernel_version().map_err(error),
+        arch: System::cpu_arch(),
+        processor,
+        physical: System::physical_core_count().map_err(error),
+        uptime: System::uptime().map_err(error),
+    }
+}
+
 pub(super) fn init<T>(
     slot: &mut Option<T>,
     new: impl FnOnce() -> Result<T, sysinfo::Error>,

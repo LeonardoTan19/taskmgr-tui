@@ -27,6 +27,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Startup,
         Focus::Sessions,
         Focus::Network,
+        Focus::System,
         Focus::Settings,
         Focus::SettingsOption,
     ];
@@ -57,7 +58,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 Filter if focus == Focus::Inspector => false,
                 Filter | Clear => !matches!(
                     focus,
-                    Focus::Performance | Focus::Settings | Focus::SettingsOption
+                    Focus::Performance | Focus::System | Focus::Settings | Focus::SettingsOption
                 ),
                 Header => matches!(
                     focus,
@@ -68,6 +69,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                         | Focus::Sessions
                         | Focus::Network
                 ),
+                ShowChart => focus == Focus::System,
                 ShowOwner => focus == Focus::Network,
                 RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,

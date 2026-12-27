@@ -61,7 +61,7 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
     for tab in Tab::ORDER {
         pages.active = tab;
         pages.show(&mut wide, &ctx);
-        if tab == Tab::Performance {
+        if matches!(tab, Tab::Performance | Tab::System) {
             assert_eq!(pages.shortcut(click(50, 0)), None);
             continue;
         }
@@ -123,7 +123,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                 let mut snapshot = Snapshot::default();
                 match tab {
                     Tab::Processes => set_state(&mut snapshot.processes, state),
-                    Tab::Performance => set_state(&mut snapshot.system, state),
+                    Tab::System | Tab::Performance => set_state(&mut snapshot.system, state),
                     Tab::Services => set_state(&mut snapshot.services, state),
                     Tab::Startup => set_state(&mut snapshot.startup, state),
                     Tab::Network => set_state(&mut snapshot.endpoints, state),
@@ -298,7 +298,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
     let mut data = Snapshot::default();
     data.processes.data = Some(Vec::new().into());
     let ctx = PageCtx::read_only(&data);
-    for (language, width, x) in [("en-US", 100, 13), ("zh-CN", 22, 5)] {
+    for (language, width, x) in [("en-US", 100, 13), ("zh-CN", 27, 5)] {
         crate::i18n::select(language);
         let mut pages = Pages::default();
         let mut term = test_terminal(width, 12);
@@ -307,7 +307,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
         assert!(!pages.mouse(click));
         pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
-        assert!(pages.mouse(click));
+        assert!(pages.mouse(click), "{language} {}", term.backend());
         assert_eq!(pages.active, Tab::Performance);
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Moved, 1, 0)));
@@ -345,7 +345,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         assert_eq!(pages.active, Tab::Processes);
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Down(Left), 0, 0)));
-        assert_eq!(pages.active, Tab::Network);
+        assert_eq!(pages.active, Tab::System);
     }
 
     {

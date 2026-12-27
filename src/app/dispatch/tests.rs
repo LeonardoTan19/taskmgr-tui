@@ -368,7 +368,9 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             (Next, Tab::Startup),
             (Next, Tab::Sessions),
             (Next, Tab::Network),
+            (Next, Tab::System),
             (Next, Tab::Processes),
+            (BackTab, Tab::System),
             (BackTab, Tab::Network),
             (BackTab, Tab::Sessions),
         ] {

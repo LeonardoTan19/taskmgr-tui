@@ -256,6 +256,7 @@ fn draw_rail(
             Tab::Startup => "↗",
             Tab::Sessions => "♙",
             Tab::Network => "⇄",
+            Tab::System => "ⓘ",
         };
         let text = if ctx.sidebar_collapsed {
             format!("{icon} ")

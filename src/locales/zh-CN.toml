@@ -377,6 +377,9 @@ reset = "恢复默认按键"
 detail = "查看启动项详情"
 toggle = "启用或禁用"
 
+[settings.fields.keybindings.system]
+chart = "查看曲线"
+
 [settings.fields.logging]
 dir = "日志目录"
 level = "日志级别"
@@ -410,6 +413,7 @@ keybindings = "快捷键"
 "keybindings.services" = "服务"
 "keybindings.settings" = "设置"
 "keybindings.startup" = "启动项"
+"keybindings.system" = "系统信息"
 logging = "日志"
 record = "录制"
 safety = "安全"
@@ -489,6 +493,18 @@ static = "静态"
 transient = "瞬态"
 unknown = "未知"
 
+[system]
+chart = "查看曲线"
+days = "天"
+empty = "无设备"
+kernel = "内核"
+logical = "逻辑处理器"
+os = "操作系统"
+pending = "暂未采集"
+physical = "物理核心"
+storage = "存储"
+uptime = "运行时间"
+
 [table]
 cannot_toggle = "当前条目不可切换"
 empty = "暂无条目"
@@ -524,3 +540,5 @@ sessions = "登录会话"
 sessions_short = "会"
 startup = "启动项"
 startup_short = "启"
+system = "系统信息"
+system_short = "系"

@@ -31,6 +31,7 @@ pub(crate) fn verified(target: ProcessTarget) -> bool {
     platform::process::Identities::before_refresh().instance(target.key) == Some(target.instance)
 }
 pub use interrupt::interrupt;
+pub(crate) use performance::machine_info;
 pub use performance::{
     DiskSource, GpuSource, NetworkSource, SystemSource, disk_source, gpu_source, network_source,
     system_source,

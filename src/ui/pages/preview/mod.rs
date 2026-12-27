@@ -122,6 +122,7 @@ fn every_page_uses_its_fixture_and_is_independent_of_the_clock() {
             Some(Tab::Sessions) => "Console",
             Some(Tab::Services) => "AudioSrv",
             Some(Tab::Network) => "192.0.2.10",
+            Some(Tab::System) => "Windows 11",
             None => "config.toml",
         };
         let buf = preview.render_at(page, 112, 26, now);
