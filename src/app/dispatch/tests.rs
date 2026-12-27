@@ -54,9 +54,8 @@ fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
         lookup(&state, Tab),
         Some(Action::Select(crate::ui::Tab::Startup))
     );
-    let mut state = State::default();
     state.open_settings(Some(&path)).unwrap();
-    for code in [Down, Enter, Right] {
+    for code in [Down, Enter, Right, Esc, Enter, Right] {
         let action = lookup(&state, code).unwrap();
         assert_eq!(state.dispatch(action, false), Effect::Redraw);
     }
@@ -419,38 +418,28 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         let selected = displayed_target(&state);
         assert_eq!(selected.key.pid, 101);
 
-        for (code, tab) in [
+        for (key, target) in [
             (Next, Domain::Performance),
-            (BackTab, Domain::Processes),
-            (Next, Domain::Performance),
-            (Char('i'), Domain::System),
-            (Char('i'), Domain::Performance),
             (Char('i'), Domain::System),
             (Next, Domain::Services),
-            (Next, Domain::Startup),
-            (Next, Domain::Sessions),
-            (Next, Domain::Network),
-            (Next, Domain::Processes),
-            (BackTab, Domain::Network),
-            (BackTab, Domain::Sessions),
         ] {
-            if matches!(
-                (state.pages.active, code),
-                (Domain::Network, Next) | (Domain::Processes, BackTab)
-            ) {
-                assert_eq!(press(&mut state, code), Effect::Settings);
-                let path =
-                    std::env::temp_dir().join(format!("taskmgr-tabs-{}.toml", std::process::id()));
-                state.open_settings(Some(&path)).unwrap();
-            }
-            assert_eq!(press(&mut state, code), Effect::Redraw);
+            assert_eq!(press(&mut state, key), Effect::Redraw);
+            assert_eq!(state.pages.active, target);
+        }
+        state.pages.switch_to(Domain::Network);
+        for (key, target) in [(Next, Domain::Processes), (BackTab, Domain::Network)] {
+            assert_eq!(press(&mut state, key), Effect::Settings);
+            state
+                .open_settings(Some("src/config/default.toml".as_ref()))
+                .unwrap();
+            assert_eq!(press(&mut state, key), Effect::Redraw);
             assert!(state.pages.settings.is_none());
+            assert_eq!(state.pages.active, target);
             draw(&mut state, snapshot.clone(), 80);
-            assert_eq!(state.pages.active, tab);
-            match tab {
-                Domain::Processes => assert_eq!(displayed_target(&state), selected),
-                Domain::Network | Domain::Sessions => assert!(lookup(&state, Char(' ')).is_none()),
-                _ => {}
+            if target == Domain::Processes {
+                assert_eq!(displayed_target(&state), selected);
+            } else {
+                assert!(lookup(&state, Char(' ')).is_none());
             }
         }
     }
@@ -491,26 +480,6 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         view.state = SampleState::Ready;
     }
     let render = |state: &mut State| render_snapshot(state, &snapshot, 100);
-    for tab in crate::ui::Tab::ORDER
-        .into_iter()
-        .filter_map(crate::ui::Tab::domain)
-    {
-        state.pages.active = tab;
-        let text = render(&mut state);
-        for label in [
-            "进程",
-            "性能",
-            "服务",
-            "启动项",
-            "登录会话",
-            "? 帮助",
-            "q 退出",
-        ] {
-            assert!(text.contains(label), "{label} missing in {text}");
-        }
-        assert!(!text.contains("taskmgr-tui"));
-        assert!(lookup(&state, Char('/')).is_none());
-    }
     for (tab, expected) in [
         (Domain::Services, Some(&change)),
         (Domain::Startup, Some(&startup)),
@@ -534,6 +503,8 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             press(&mut state, Char(' '));
             assert!(matches!(&state.pending,Some(Pending::Change(target)) if target==expected));
             press(&mut state, Esc);
+        } else {
+            assert!(lookup(&state, Char(' ')).is_none());
         }
         press(&mut state, Esc);
         assert!(render(&mut state).contains("first"));

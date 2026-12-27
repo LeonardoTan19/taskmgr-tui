@@ -193,14 +193,21 @@ fn default_process_page_skips_startup_powershell() {
 }
 
 #[test]
-fn tasks_are_read_only_and_keep_account_and_triggers() {
+fn scheduled_tasks_are_read_only_and_searchable_by_field() {
+    use crate::query::Query;
     let mut rows = Vec::new();
     parse(r#"{"name":"测试","path":"\\A\\测试","enabled":false,"command":"cmd /c test","context":"Account=demo State=Disabled Triggers=Logon, Calendar"}"#,&mut rows).unwrap();
-    let task = rows[0].startup_info().unwrap();
-    assert_eq!(task.state, "disabled");
+    let row = &rows[0];
+    let task = row.startup_info().unwrap();
+    assert_eq!(task.source, "TaskScheduler");
     assert!(task.context.contains("Logon, Calendar"));
-    assert!(rows[0].change.is_none());
-    assert_eq!(rows[0].detail, r"\A\测试");
+    assert!(row.change.is_none());
+    assert_eq!(row.detail, r"\A\测试");
+    for query in ["status=disabled", "CMD", "command:cmd", "context:logon"] {
+        assert!(Query::new(query).matches(row), "{query}");
+    }
+    assert!(!Query::new("name:cmd").matches(row));
+    assert!(!Query::new("command:测试").matches(row));
 }
 
 #[test]
@@ -216,29 +223,6 @@ fn missing_scheduler_does_not_hide_user_disabled_package_tasks() {
     assert_eq!(rows[1].startup_info().unwrap().source, "StartupTask");
     assert_eq!(rows[1].status.code(), "disabled");
     assert!(rows[1].change.is_none());
-}
-
-#[test]
-fn command_search_is_independent_of_the_display_name() {
-    use crate::query::Query;
-    let mut rows = Vec::new();
-    parse(
-        r#"{"name":"Backup","path":"Login","enabled":false,"command":"worker.exe --quiet","context":"Logon"}"#,
-        &mut rows,
-    ).unwrap();
-    let row = &rows[0];
-    assert_eq!(row.startup_info().unwrap().source, "TaskScheduler");
-    assert!(row.change.is_none());
-    for query in [
-        "status=disabled",
-        "WORKER",
-        "command:worker.exe",
-        "context:logon",
-    ] {
-        assert!(Query::new(query).matches(row), "{query}");
-    }
-    assert!(!Query::new("name:worker").matches(row));
-    assert!(!Query::new("command:backup").matches(row));
 }
 
 #[test]

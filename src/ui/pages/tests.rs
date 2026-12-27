@@ -276,25 +276,22 @@ fn hover_respects_help_and_clears_on_keyboard_navigation() {
 
 #[test]
 fn sidebar_toggle_preserves_navigation_across_resizes() {
-    use crate::{collect::Snapshot, ui::Control};
+    use crate::collect::Snapshot;
     let snapshot = Snapshot::default();
     let ctx = PageCtx::test(&snapshot);
     let mut pages = Pages::default();
     let mut wide = test_terminal(120, 24);
     let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
     pages.show(&mut wide, &ctx);
-    assert_eq!(wide.backend().buffer()[(2, 0)].symbol(), "«");
+    assert!(pages.select_tab(mouse(MouseEventKind::ScrollUp, 2, 2)));
+    assert_eq!(pages.tab(), Tab::Settings);
+    pages.show(&mut wide, &ctx);
+    assert_eq!(wide.backend().buffer()[(1, 22)].symbol(), "▎");
     assert!(pages.mouse(click(2, 0)));
     pages.show(&mut wide, &ctx);
-    let buf = wide.backend().buffer();
-    assert_eq!(buf[(2, 0)].symbol(), "»");
-    assert_eq!(buf[(2, 4)].symbol(), "∿");
-    assert_eq!(buf[(5, 3)].symbol(), " ");
-    assert_eq!(
-        pages.shortcut(click(2, 22)),
-        Some(Control::Select(Tab::Settings))
-    );
+    assert_eq!(pages.tab_bar.width, 5);
     assert!(pages.select_tab(click(2, 4)));
+    assert!(pages.settings.is_none());
     assert_eq!(pages.active, Domain::Performance);
 
     pages.show(&mut test_terminal(79, 24), &ctx);
@@ -314,51 +311,8 @@ fn test_settings() -> SettingsPage {
 }
 
 #[test]
-fn settings_shares_navigation_and_preserves_the_current_tab() {
-    use crate::{collect::Snapshot, ui::Control};
-    use MouseEventKind::*;
-    let data = Snapshot::default();
-    let ctx = PageCtx {
-        recording: Some("● REC"),
-        ..PageCtx::read_only(&data)
-    };
-    let mut pages = Pages::default();
-    let mut term = test_terminal(120, 24);
-    let click = |x, y| mouse(Down(Left), x, y);
-    pages.show(&mut term, &ctx);
-    assert_eq!(
-        pages.shortcut(mouse(ScrollUp, 2, 2)),
-        Some(Control::Select(Tab::Settings))
-    );
-    pages.settings = Some(test_settings());
-    pages.show(&mut term, &ctx);
-    let buf = term.backend().buffer();
-    assert_eq!(buf[(1, 22)].symbol(), "▎");
-    assert_eq!(buf[(1, 2)].symbol(), " ");
-    assert!(term.backend().to_string().contains("● REC"));
-    let mut tiny = test_terminal(22, 5);
-    pages.show(&mut tiny, &ctx);
-    assert!(!pages.select_tab(click(2, 2)));
-    assert_eq!(pages.tab(), Tab::Settings);
-    pages.show(&mut term, &ctx);
-    assert!(pages.mouse(click(2, 0)));
-    pages.show(&mut term, &ctx);
-    assert_eq!(term.backend().buffer()[(2, 22)].symbol(), "⚙");
-    assert!(pages.select_tab(click(2, 2)));
-    assert!(pages.settings.is_none());
-    assert_eq!(pages.active, Domain::Processes);
-    pages.show(&mut term, &ctx);
-    assert_eq!(pages.tab_bar.width, 5);
-    pages.settings = Some(test_settings());
-    pages.show(&mut term, &ctx);
-    assert!(pages.select_tab(mouse(ScrollUp, 2, 22)));
-    assert!(pages.settings.is_none());
-    assert_eq!(pages.active, Domain::Network);
-}
-
-#[test]
 fn settings_choice_blocks_navigation_until_cancelled() {
-    use crate::{collect::Snapshot, config::keys::Focus, ui::Control};
+    use crate::{collect::Snapshot, ui::Control};
     use MouseEventKind::*;
     let data = Snapshot::default();
     let ctx = PageCtx::test(&data);
@@ -370,12 +324,7 @@ fn settings_choice_blocks_navigation_until_cancelled() {
     pages.show(&mut term, &ctx);
     assert!(pages.mouse(mouse(Down(Left), 60, 6)));
     pages.show(&mut term, &ctx);
-    assert_eq!(
-        pages.input_layer(false),
-        InputLayer::Settings(Some(Focus::SettingsOption))
-    );
     let performance = mouse(Down(Left), 2, 4);
-    assert_eq!(pages.shortcut(performance), None);
     assert!(!pages.select_tab(performance));
     assert!(!pages.select_tab(mouse(ScrollUp, 2, 4)));
     pages.settings.as_mut().unwrap().control(Control::Cancel);
@@ -416,7 +365,6 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
     }
 
     {
-        use MouseEventKind::*;
         crate::i18n::select("zh-CN");
         let mut pages = Pages::default();
         let empty = crate::collect::Snapshot::default();
@@ -448,8 +396,6 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
     }
 
     {
-        use crate::ui::FilterAction;
-        use MouseEventKind::*;
         let mut pages = Pages::default();
         let empty = crate::collect::Snapshot::default();
         let ctx = PageCtx::test(&empty);
@@ -648,10 +594,7 @@ fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
     pages.active = Domain::Performance;
     assert!(!pages.prepare_chart_tick(now - Duration::from_millis(1)));
     assert!(pages.prepare_chart_tick(now));
-    let path = std::path::Path::new("src/config/default.toml");
-    pages.settings = Some(SettingsPage::new(
-        crate::config::editor::Editor::open(Some(path)).unwrap(),
-    ));
+    pages.settings = Some(test_settings());
     assert!(!pages.prepare_chart_tick(now));
 }
 

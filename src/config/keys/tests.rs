@@ -139,7 +139,7 @@ fn swaps_aliases_and_disjoint_scopes() {
 }
 
 #[test]
-fn conflicting_overrides_fall_back_until_unambiguous() {
+fn invalid_and_removed_bindings_preserve_valid_overrides() {
     let invalid = install(
         r#"
         [global]
@@ -147,6 +147,10 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
         refresh=["F7","z"]
         reload="q"
         settings="Ctrl+C"
+        language="F6"
+        [processes]
+        detail="F8"
+        inspect="i"
         [list]
         up=[]
         down=["Down",1]
@@ -156,6 +160,7 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
     "#,
     );
     for field in [
+        "keybindings",
         "global.quit",
         "global.refresh",
         "global.reload",
@@ -171,6 +176,10 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
     assert_eq!(lookup("Up", Focus::Services), Some(Binding::Up));
     assert_eq!(lookup("/", Focus::Services), Some(Binding::Filter));
     assert_eq!(lookup("F7", Focus::Services), None);
+    for key in ["L", "F6", "F8", "Enter"] {
+        assert_eq!(lookup(key, Focus::Processes), None, "{key}");
+    }
+    assert_eq!(lookup("i", Focus::Processes), Some(Binding::Inspect));
     install("");
 }
 
@@ -262,25 +271,4 @@ fn registry_matches_defaults_without_focus_conflicts() {
         }
     }
     assert!(paths.is_empty(), "unregistered shortcuts: {paths:?}");
-}
-
-#[test]
-fn removed_bindings_are_unknown_and_do_not_override_other_shortcuts() {
-    let invalid = install(
-        r#"
-        [global]
-        language = "F6"
-        [processes]
-        detail = "F7"
-        inspect = "i"
-        tree = "F8"
-    "#,
-    );
-    assert!(invalid.contains(&"keybindings"));
-    assert_eq!(lookup("L", Focus::Processes), None);
-    assert_eq!(lookup("F6", Focus::Processes), None);
-    assert_eq!(lookup("F7", Focus::Processes), None);
-    assert_eq!(lookup("Enter", Focus::Processes), None);
-    assert_eq!(lookup("i", Focus::Processes), Some(Binding::Inspect));
-    assert_eq!(lookup("F8", Focus::Processes), Some(Binding::Tree));
 }

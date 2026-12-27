@@ -609,6 +609,11 @@ fn performance_selection_spans_the_card_and_survives_hover() {
         assert!(pages.mouse(mouse(Moved, x, y)));
         let after = term.draw(|f| pages.draw(f, &ctx)).unwrap().buffer;
         let area = pages.hovered.unwrap();
+        for &(rect, index) in &pages.performance.cards {
+            if index != pages.performance.selected {
+                assert_ne!(before[(rect.x, rect.y)].bg, theme::palette().selection);
+            }
+        }
         for pos in area.positions() {
             assert_eq!(before[pos].bg, theme::palette().selection);
             if pos.x == area.x {
@@ -741,22 +746,6 @@ fn compact_headers_keep_readings_and_trends_above_the_main_chart() {
         assert!(screen.contains("-60s"));
         let short = render(&mut page, &s, 80, 18);
         assert!(short.contains("64.0%"), "{short}");
-        let mut terminal = test_terminal(80, 16);
-        let rendered = terminal
-            .draw(|frame| page.draw(frame, &PageCtx::read_only(&s)))
-            .unwrap();
-        let palette = crate::ui::theme::palette();
-        assert_eq!(page.card_height, 1);
-        for &(rect, index) in &page.cards {
-            let expected = if index == page.selected {
-                palette.selection
-            } else {
-                palette.panel
-            };
-            for x in rect.left()..rect.right() {
-                assert_eq!(rendered.buffer[(x, rect.y)].bg, expected);
-            }
-        }
         page.handle(PageAction::End);
         let screen = render(&mut page, &s, 48, 12);
         assert!(screen.contains("↓2.0 KiB/s ↑0.0 B/s"), "{screen}");

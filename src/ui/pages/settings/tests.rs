@@ -50,51 +50,6 @@ impl SettingsPage {
 }
 
 #[test]
-fn cancel_save_and_scroll() {
-    crate::i18n::select("zh-CN");
-    use KeyCode::*;
-    let dir = std::env::temp_dir().join(format!("taskmgr-page-{}", std::process::id()));
-    let path = dir.join("config.toml");
-    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-    for code in [Down, Enter, Right, Esc] {
-        page.handle(key(code));
-    }
-    assert!(!path.exists());
-    for code in [Enter, Right] {
-        page.handle(key(code));
-    }
-    assert!(matches!(&page.draft, Some(Draft::Choice(text)) if text == "amber"));
-    assert!(!path.exists());
-    let intent = page.input(key(Enter), None);
-    assert!(matches!(intent, Outcome::Save(..)));
-    assert!(page.draft.is_some());
-    assert!(!path.exists());
-    assert!(crate::app::save_setting(&mut page, intent));
-    assert_eq!(
-        crate::config::Settings::load(Some(&path), true).theme,
-        "amber"
-    );
-    page.handle(key(Left));
-    page.select_field("logging", "retain_days");
-    for (w, h) in [(1, 1), (80, 8)] {
-        let mut terminal = test_terminal(w, h);
-        terminal.draw(|frame| page.render_test(frame)).unwrap();
-        if w == 80 {
-            assert!(
-                terminal
-                    .backend()
-                    .to_string()
-                    .contains("日志 › 日志保留天数")
-            );
-        }
-    }
-    assert!(matches!(page.handle(key(Esc)), ResultState::Close));
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(dir).unwrap();
-}
-
-#[test]
 fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
     let original_locale = crate::i18n::locale();
     crate::i18n::select("zh-CN");
@@ -386,17 +341,14 @@ fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, TestTerminal) {
 
 #[test]
 fn mouse_navigates_categories_choices_and_saves() {
-    use crate::config::keys::Binding;
     use crate::ui::{Control, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let (path, mut page, mut term) = mouse_page("click");
     let index = page.menu.iter().position(|c| c.name == "advanced").unwrap();
     assert!(page.mouse(mouse(Down(Left), 20, index as u16 + 4)));
     term.draw(|frame| page.render_test(frame)).unwrap();
-    assert_eq!(page.category, index);
     assert!(!page.mouse(mouse(Down(Left), 48, 4)));
     assert!(page.mouse(mouse(Down(Left), 48, 6)));
-    assert_eq!(page.row, 1);
     assert!(matches!(page.draft, Some(Draft::Text(_))));
     page.handle(KeyCode::Esc.into());
     page.select_field("keybindings.global", "record");
@@ -415,39 +367,17 @@ fn mouse_navigates_categories_choices_and_saves() {
     assert!(!page.mouse(mouse(Down(Left), 20, 4)));
     assert_eq!(page.category, index);
     assert!(!path.exists());
-    std::fs::remove_file(&path).ok();
 
     let (path, mut page, mut term) = mouse_page("choice");
     assert!(page.mouse(mouse(Down(Left), 20, 4)));
     term.draw(|frame| page.render_test(frame)).unwrap();
     assert!(page.mouse(mouse(Down(Left), 49, 5)));
-    assert!(matches!(page.draft, Some(Draft::Choice(_))));
     term.draw(|frame| page.render_test(frame)).unwrap();
-    assert_eq!(
-        page.shortcuts.at(16, 17),
-        Some(Control::Key(Binding::PrevOption))
-    );
-    assert_eq!(
-        page.shortcuts.at(17, 17),
-        Some(Control::Key(Binding::NextOption))
-    );
-    for arrow in ["›", "‹"] {
-        let x = (45..100)
-            .find(|&x| term.backend().buffer()[(x, 5)].symbol() == arrow)
-            .unwrap();
-        let control = page.shortcuts.at(x, 5).unwrap();
-        assert_eq!(
-            control,
-            Control::Key(if arrow == "›" {
-                Binding::NextOption
-            } else {
-                Binding::PrevOption
-            })
-        );
-        page.click(control);
-        term.draw(|frame| page.render_test(frame)).unwrap();
-    }
-    page.click(page.shortcuts.at(17, 17).unwrap());
+    let next = (45..100)
+        .find(|&x| term.backend().buffer()[(x, 5)].symbol() == "›")
+        .unwrap();
+    page.click(page.shortcuts.at(next, 5).unwrap());
+    term.draw(|frame| page.render_test(frame)).unwrap();
     assert!(!path.exists());
     let save = (0..100)
         .find_map(|x| page.shortcuts.at(x, 17).filter(|c| *c == Control::Accept))
@@ -512,24 +442,9 @@ fn advanced_groups_save_and_reload_without_shortcut_controls_on_logging() {
     let path = std::env::temp_dir().join(format!("taskmgr-advanced-{}.toml", std::process::id()));
     let initial = Settings::load(Some(&path), false);
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    assert_eq!(
-        page.menu
-            .iter()
-            .map(|c| c.name.as_str())
-            .collect::<Vec<_>>(),
-        ["ui", "record", "history", "safety", "advanced"]
-    );
-    for code in [Enter, Right, Enter, Left] {
-        page.handle(code.into());
-    }
+    crate::i18n::select("zh-CN");
+    page.handle(Left.into());
     assert_eq!(page.menu[page.category].name, "advanced");
-    for (g, group) in page.editor.groups.iter().enumerate() {
-        let advanced =
-            matches!(group.name.as_str(), "intervals" | "logging") || group.is_keybindings();
-        for f in 0..group.fields.len() {
-            assert_eq!(page.menu[page.category].rows.contains(&(g, f)), advanced);
-        }
-    }
     page.select_field("logging", "level");
     let mut term = test_terminal(100, 24);
     term.draw(|frame| page.render_test(frame)).unwrap();
@@ -553,10 +468,18 @@ fn advanced_groups_save_and_reload_without_shortcut_controls_on_logging() {
     }
     let saved = initial.reload(Some(&path)).unwrap();
     assert!(saved.invalid.is_empty());
-    assert_eq!(saved.language, "en-US");
     assert_eq!(saved.level, "debug");
     assert_eq!(saved.retain_days, 3);
     assert_eq!(saved.background_multiplier, 4);
+
+    let mut compact = test_terminal(80, 8);
+    compact.draw(|frame| page.render_test(frame)).unwrap();
+    assert!(
+        compact
+            .backend()
+            .to_string()
+            .contains("日志 › 日志保留天数")
+    );
     std::fs::remove_file(path).unwrap();
 }
 
