@@ -74,8 +74,9 @@ fn every_default_alias_resolves_in_its_own_context() {
                 ShowOwner => focus == Focus::Network,
                 RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,
-                ShowNetwork | Inspect | Tree | Descendants | Kill | KillTree | Detail | Fold
-                | FoldAll => focus == Focus::Processes,
+                ShowNetwork | Inspect | Tree | Descendants | Kill | KillTree | Fold | FoldAll => {
+                    focus == Focus::Processes
+                }
                 ColumnLeft | ColumnRight | Sort => focus == Focus::Header,
                 Left | Right | Toggle | CpuGrid => focus == Focus::Performance,
                 Service => focus == Focus::Services,
@@ -125,7 +126,7 @@ fn swaps_aliases_and_disjoint_scopes() {
         ("f", Focus::Startup, Filter),
         ("Enter", Focus::Startup, Startup),
         ("Enter", Focus::Services, Service),
-        ("Enter", Focus::Processes, Detail),
+        ("Enter", Focus::Processes, Inspect),
     ] {
         assert_eq!(lookup(key, focus), Some(id))
     }
@@ -262,4 +263,21 @@ fn registry_matches_defaults_without_focus_conflicts() {
         }
     }
     assert!(paths.is_empty(), "unregistered shortcuts: {paths:?}");
+}
+
+#[test]
+fn retired_quick_view_does_not_override_inspector_or_other_shortcuts() {
+    let invalid = install(
+        r#"
+        [processes]
+        detail = "F7"
+        inspect = "i"
+        tree = "F8"
+    "#,
+    );
+    assert!(invalid.is_empty());
+    assert_eq!(lookup("F7", Focus::Processes), None);
+    assert_eq!(lookup("Enter", Focus::Processes), None);
+    assert_eq!(lookup("i", Focus::Processes), Some(Binding::Inspect));
+    assert_eq!(lookup("F8", Focus::Processes), Some(Binding::Tree));
 }

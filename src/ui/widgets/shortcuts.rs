@@ -124,12 +124,7 @@ impl Shortcuts {
                     .any(|(_, control)| *control == Control::Key(key))
                 || matches!(
                     key,
-                    B::PageUp
-                        | B::RecordProcess
-                        | B::KillTree
-                        | B::ShowNetwork
-                        | B::FoldAll
-                        | B::Detail
+                    B::PageUp | B::RecordProcess | B::KillTree | B::ShowNetwork | B::FoldAll
                 )
             {
                 continue;

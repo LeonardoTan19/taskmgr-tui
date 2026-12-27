@@ -1,4 +1,4 @@
-use crate::common::{bytes, clean_name, local_time};
+use crate::common::{bytes, clean_name};
 use crate::config::keys::Binding as B;
 use crate::i18n::tr;
 use crate::query::field::{Unit, Value};
@@ -21,8 +21,8 @@ use ratatui::{
         Layout, Rect,
     },
     style::Stylize,
-    text::{Line, Span},
-    widgets::{Cell, Paragraph, Row},
+    text::Line,
+    widgets::{Cell, Row},
 };
 
 use super::{
@@ -48,11 +48,6 @@ impl ProcessPage {
             page.draw(frame, ctx, &mut self.shortcuts);
             return;
         }
-        let detail_height = if self.detail && area.height >= 8 {
-            3
-        } else {
-            0
-        };
         let warning = status_bar::health(&ctx.snapshot.processes).filter(|status| {
             !self.visible.is_empty() || !matches!(status, status_bar::Status::Loading)
         });
@@ -63,11 +58,10 @@ impl ProcessPage {
             || ctx.message.is_some()
             || self.table_input.focused.is_some()
             || (current.is_none() && !self.on_group() && !self.visible.is_empty());
-        let [title, body, status, keys] =
+        let [title, outer, status, keys] =
             self.view
                 .filter
                 .regions(area, show_status, ctx.sidebar_collapsed);
-        let [outer, detail] = Layout::vertical([Fill(1), Length(detail_height)]).areas(body);
         let rows = ctx
             .snapshot
             .processes
@@ -143,37 +137,6 @@ impl ProcessPage {
             self.table_input
                 .draw_summary(frame, area, |key| system_summary(ctx.snapshot, key));
         }
-        if detail_height > 0
-            && let Some(r) = self.selected(ctx.snapshot)
-        {
-            let mut lines = vec![
-                Line::from(format!(
-                    " PID {}  {} {}  {}",
-                    r.key.pid,
-                    tr("table.columns.user"),
-                    clean_name(r.user.as_deref().unwrap_or("—")),
-                    clean_name(&r.name)
-                )),
-                Line::from(msg!(
-                    "processes.started",
-                    parent = r.parent.map_or_else(|| "—".into(), |p| p.to_string()),
-                    start = local_time(r.key.start_time).unwrap_or_else(|| "—".into())
-                )),
-                Line::from(msg!(
-                    "processes.detail",
-                    bytes = r.memory_bytes,
-                    cpu = r
-                        .cpu_percent
-                        .map_or_else(|| "—".into(), |v| format!("{v:.2}%"))
-                )),
-            ];
-            if ctx.readonly || r.target().is_none() {
-                lines[2].push_span(
-                    Span::from(format!("  {}", tr("processes.view_only"))).fg(palette().secondary),
-                );
-            }
-            frame.render_widget(Paragraph::new(lines).fg(palette().accent), detail);
-        }
         if self.visible.is_empty() {
             let text = match ctx.snapshot.processes.state {
                 SampleState::Pending => tr("processes.loading"),
@@ -243,18 +206,17 @@ impl ProcessPage {
                 if !filtered && self.view.mode != ProcessMode::List {
                     hints.push((B::FoldAll, tr("actions.fold_all")));
                 }
-                if let Some(row) = current {
-                    hints.push((B::Detail, tr("processes.actions.quick_view")));
-                    if !row.exited {
-                        hints.push((B::ShowNetwork, tr("processes.actions.network")));
-                        hints.push((B::RecordProcess, tr("processes.actions.record_process")));
-                        if !ctx.readonly
-                            && row.target().is_some()
-                            && ctx.snapshot.processes.state == SampleState::Ready
-                        {
-                            hints.push((B::Kill, tr("processes.actions.kill")));
-                            hints.push((B::KillTree, tr("processes.actions.kill_tree")));
-                        }
+                if let Some(row) = current
+                    && !row.exited
+                {
+                    hints.push((B::ShowNetwork, tr("processes.actions.network")));
+                    hints.push((B::RecordProcess, tr("processes.actions.record_process")));
+                    if !ctx.readonly
+                        && row.target().is_some()
+                        && ctx.snapshot.processes.state == SampleState::Ready
+                    {
+                        hints.push((B::Kill, tr("processes.actions.kill")));
+                        hints.push((B::KillTree, tr("processes.actions.kill_tree")));
                     }
                 }
             },

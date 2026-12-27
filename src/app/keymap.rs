@@ -166,7 +166,6 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         CopyField => Action::Navigate(Processes(ProcessAction::Copy)),
         SectionPrevious => Action::Navigate(Processes(ProcessAction::SectionPrevious)),
         SectionNext => Action::Navigate(Processes(ProcessAction::SectionNext)),
-        Detail => Action::Navigate(Processes(ProcessAction::Detail)),
         Fold => Action::Navigate(Processes(ProcessAction::Fold)),
         FoldAll => Action::Navigate(Processes(ProcessAction::FoldAll)),
         ColumnLeft => Action::Navigate(PageAction::ColumnLeft),

@@ -97,7 +97,6 @@ registry! {
     CopyField => "inspector.copy", INSPECT;
     SectionPrevious => "inspector.previous", INSPECT => SectionNext;
     SectionNext => "inspector.next", INSPECT;
-    Detail => "processes.detail", ROWS;
     ShowNetwork => "processes.network", ROWS;
     SystemToggle => "system.toggle", Focus::System as u16;
     ShowChart => "system.chart", Focus::System as u16;
@@ -180,6 +179,10 @@ impl Keys {
                 continue;
             }
             for (name, value) in fields {
+                // Retired quick-view shortcuts never redirect to the inspector.
+                if group == "processes" && name == "detail" {
+                    continue;
+                }
                 let Some(&(id, path, mask)) = REGISTRY
                     .iter()
                     .find(|(_, path, _)| path.split_once('.') == Some((group, name)))

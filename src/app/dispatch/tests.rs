@@ -707,3 +707,22 @@ fn help_is_modal_and_runs_only_the_selected_action() {
         assert_eq!(state.pages.active, crate::ui::Tab::Network);
     }
 }
+
+#[test]
+fn enter_inspects_and_escape_restores_selection_across_refresh() {
+    use crossterm::event::KeyCode::{Down, Enter, Esc};
+    let mut state = State::default();
+    draw(&mut state, family(2), 80);
+    press(&mut state, Down);
+    let selected = displayed_target(&state);
+    press(&mut state, Enter);
+    assert!(state.pages.processes.inspecting());
+    assert_eq!(state.pages.processes.inspection().0, Some(selected));
+    let mut next = family(2);
+    std::sync::Arc::make_mut(next.processes.data.as_mut().unwrap()).remove(0);
+    draw(&mut state, next.clone(), 48);
+    press(&mut state, Esc);
+    draw(&mut state, next, 80);
+    assert!(!state.pages.processes.inspecting());
+    assert_eq!(displayed_target(&state), selected);
+}

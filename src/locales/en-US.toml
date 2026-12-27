@@ -177,18 +177,15 @@ traffic = "%{name}\nRx %{received}  Tx %{sent}"
 
 [processes]
 apps = "Apps  "
-detail = " Memory %{bytes} B  CPU %{cpu}"
 empty = "No processes"
 loading = "Loading processes…"
 no_data = "No process data"
 no_match = "No matching processes"
 reselect_hint = " %{keys} Select a process"
 selection_required = "Select a process first"
-started = " PPID %{parent}  Started %{start}"
 system_stale = "System stale"
 system_unavailable = "System N/A"
 tree = "Tree  "
-view_only = "View only"
 wait_for_refresh = "Wait for a successful process refresh"
 
 [processes.actions]
@@ -198,7 +195,6 @@ kill = "End"
 kill_tree = "End tree"
 list = "List"
 network = "Network"
-quick_view = "Quick view"
 record_process = "Record PID"
 tree = "Tree"
 
@@ -354,7 +350,6 @@ toggle = "Toggle details"
 
 [settings.fields.keybindings.processes]
 descendants = "Descendants"
-detail = "Details"
 fold = "Toggle fold"
 fold_all = "Toggle all folds"
 inspect = "Full details"

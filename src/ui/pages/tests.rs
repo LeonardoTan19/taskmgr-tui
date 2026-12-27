@@ -486,7 +486,7 @@ fn footer_and_help_route_visible_actions_without_readonly_writes() {
     for key in [B::Filter, B::Tree, B::Help, B::Quit] {
         assert!(actions.contains(&crate::ui::Control::Key(key)), "{key:?}");
     }
-    for key in [B::Record, B::Reload, B::Settings, B::Detail, B::Kill] {
+    for key in [B::Record, B::Reload, B::Settings, B::Inspect, B::Kill] {
         assert!(!actions.contains(&crate::ui::Control::Key(key)));
     }
     pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);

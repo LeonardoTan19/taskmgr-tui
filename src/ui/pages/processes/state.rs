@@ -19,7 +19,6 @@ pub enum ProcessAction {
     SectionNext,
     Fold,
     FoldAll,
-    Detail,
     Inspect,
     Reveal,
     Copy,
@@ -48,7 +47,6 @@ pub struct ProcessPage {
     pub(super) table_input: crate::ui::widgets::data_table::DataTable<super::tree::Sort>,
     pub(super) visible: Vec<Visible>,
     pub(super) matches: usize,
-    pub(super) detail: bool,
     pub(super) inspector: Option<Box<super::inspector::Inspector>>,
     pub history_points: Option<usize>,
     pub(super) returning: bool,
@@ -149,8 +147,10 @@ impl ProcessPage {
             self.selection = None;
             if let Some(index) = self.visible.iter().position(|v| !rows[v.index].exited) {
                 self.select(index, rows);
+                self.inspector = Some(Box::new(super::inspector::Inspector::new(
+                    &rows[self.visible[index].index],
+                )));
             }
-            self.detail = self.selection.is_some();
         }
     }
 
@@ -166,7 +166,6 @@ impl ProcessPage {
             // Ancestors are shown for context and may be unrelated to the query.
             self.cursor = self.visible.iter().position(|v| v.matched).unwrap_or(0);
             self.selection = self.visible.get(self.cursor).map(|v| v.selection(rows));
-            self.detail &= self.selection.is_some();
         } else if let Some(selected) = self.selection {
             match self
                 .visible
@@ -174,10 +173,7 @@ impl ProcessPage {
                 .position(|v| v.selection(rows) == selected)
             {
                 Some(i) => self.cursor = i,
-                None => {
-                    self.selection = None;
-                    self.detail = false;
-                }
+                None => self.selection = None,
             }
         }
     }
@@ -226,7 +222,7 @@ impl ProcessPage {
 
     fn apply_table(&mut self, event: TableEvent) {
         match event {
-            TableEvent::Focus => self.detail = false,
+            TableEvent::Focus => {}
             TableEvent::Sort => {
                 let Some(order) = self.table_input.order else {
                     return;
@@ -292,7 +288,6 @@ impl ProcessPage {
                     self.rebuild(&rows, true);
                 } else {
                     self.selection = None;
-                    self.detail = false;
                 }
             }
             return;
@@ -300,7 +295,6 @@ impl ProcessPage {
         let Some(rows) = rows else {
             if action == PageAction::Processes(ProcessAction::Clear) {
                 self.view.filter.update(crate::ui::FilterAction::Clear);
-                self.detail = false;
             }
             return;
         };
@@ -379,13 +373,8 @@ impl ProcessPage {
                     return;
                 }
                 Copy | Reveal => return,
-                Detail => {
-                    self.detail = !self.detail && self.selection.is_some() && !self.on_group();
-                    return;
-                }
                 Clear => {
                     self.view.filter.update(crate::ui::FilterAction::Clear);
-                    self.detail = false;
                 }
                 Kill | KillTree => return,
             }
@@ -395,9 +384,6 @@ impl ProcessPage {
 
     fn select(&mut self, index: usize, rows: &[ProcessRow]) {
         self.cursor = index;
-        if self.visible.get(index).is_some_and(|v| v.group.is_some()) {
-            self.detail = false;
-        }
         self.selection = self.visible.get(self.cursor).map(|v| v.selection(rows));
     }
 

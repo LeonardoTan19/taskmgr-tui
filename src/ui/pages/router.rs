@@ -168,7 +168,10 @@ impl Pages {
 
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         use crate::ui::{FilterAction, ProcessAction};
-        if self.active == Tab::Processes && self.processes.inspecting() {
+        if self.active == Tab::Processes
+            && self.processes.inspecting()
+            && self.router.saved.is_none()
+        {
             return Page::handle(&mut self.processes, action, ctx);
         }
         if self.router.saved.is_some()

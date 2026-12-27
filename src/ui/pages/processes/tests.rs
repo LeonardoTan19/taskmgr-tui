@@ -293,7 +293,7 @@ fn selected_process_metrics_are_not_repeated_below_table() {
     let text = draw(&mut page, &data, 120, 12, None);
     assert_eq!(text.matches("进程-2").count(), 1);
     assert_eq!(text.matches("12.5%").count(), 1);
-    assert!(text.lines().last().unwrap().contains("i 完整详情"));
+    assert!(text.lines().last().unwrap().contains("Enter 完整详情"));
 }
 
 #[test]
@@ -332,11 +332,16 @@ fn sibling_sort_filter_detail_and_reused_fold() {
     for action in filter_actions("2") {
         page.handle(action);
     }
-    page.handle(PageAction::Processes(Detail));
+    let sort = (page.view.sort, page.view.reversed);
+    page.handle(PageAction::Processes(Inspect));
     assert_eq!(order(&page), [(0, 0), (1, 1)]);
     assert_eq!(page.selected(&data).unwrap().key.pid, 20);
     let detail = draw(&mut page, &data, 80, 12, None);
-    assert!(detail.contains("PPID"));
+    assert!(page.inspecting());
+    page.handle(PageAction::Processes(Clear));
+    assert_eq!((page.view.sort, page.view.reversed), sort);
+    assert_eq!(page.view.filter.text(), "2");
+    assert_eq!(page.selected(&data).unwrap().key.pid, 20);
     assert!(!detail.contains("Unix"), "{detail}");
     page.handle(PageAction::Processes(Descendants));
     assert_eq!(order(&page), [(0, 0), (1, 1), (3, 2)]);
@@ -475,10 +480,10 @@ fn user_column_sorts_filters_and_survives_in_narrow_details() {
     }
     assert_eq!(order(&page), [1]);
     assert!(!draw(&mut page, &data, 55, 12, None).contains("Alice"));
-    page.handle(PageAction::Processes(Detail));
+    page.handle(PageAction::Processes(Inspect));
     let narrow = draw(&mut page, &data, 55, 12, None);
     assert!(
-        narrow.contains("用户 Alice") && narrow.contains("仅供查看"),
+        narrow.contains("用户") && narrow.contains("Alice"),
         "{narrow}"
     );
 }
@@ -588,8 +593,8 @@ fn groups_are_not_targets_and_filter_expansion_is_temporary() {
     assert!(page.selected(&data).is_none());
     assert!(page.targets(&data, true).is_none());
     assert!(page.targets(&data, false).is_none());
-    page.handle(PageAction::Processes(Detail));
-    assert!(!page.detail);
+    page.handle(PageAction::Processes(Inspect));
+    assert!(!page.inspecting());
     page.handle(PageAction::Processes(Fold));
     assert_eq!(page.visible.len(), 1);
     page.view.filter.draft = Some("11".into());
@@ -806,7 +811,6 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     pages.show(&mut term, &ctx);
     filter(&mut pages, "进程");
     pages.handle(PageAction::Down, &ctx);
-    pages.handle(PageAction::Processes(ProcessAction::Detail), &ctx);
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 8);
     pages.switch_to(Tab::Network);
     pages.show(&mut term, &ctx);
@@ -824,7 +828,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     let pending = PageCtx::read_only(&empty);
     pages.show(&mut term, &pending);
     pages.show(&mut term, &ctx);
-    assert!(pages.processes.detail);
+    assert!(pages.processes.inspecting());
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 7);
     assert_eq!(pages.processes.visible.len(), 1);
 
@@ -878,7 +882,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     assert_eq!(pages.active, Tab::Processes);
     assert_eq!(pages.processes.view.filter.text(), "进程");
     assert_eq!(pages.processes.selected(&refreshed).unwrap().key.pid, 8);
-    assert!(pages.processes.detail);
+    assert!(!pages.processes.inspecting());
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
 
     pages.handle(PageAction::Related, &next);
@@ -914,7 +918,6 @@ fn inspector_hides_arguments_and_copies_whole_wrapped_field() {
     let data = snapshot(vec![item]);
     let mut page = ProcessPage::default();
     page.on_snapshot(&data);
-    page.handle(Processes(Detail));
     page.handle(Processes(Inspect));
     let text = draw(&mut page, &data, 90, 19, None);
     assert!(text.contains("/opt/demo") && text.contains("/tmp"));
@@ -931,7 +934,7 @@ fn inspector_hides_arguments_and_copies_whole_wrapped_field() {
     page.handle(Processes(SectionPrevious));
     assert!(!draw(&mut page, &data, 90, 19, None).contains("secret"));
     page.handle(Processes(Clear));
-    assert!(page.detail && !page.inspecting());
+    assert!(!page.inspecting());
     assert_eq!(page.selected(&data).unwrap().instance, Some(77));
 }
 
