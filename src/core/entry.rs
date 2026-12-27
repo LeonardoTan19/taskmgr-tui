@@ -155,5 +155,13 @@ impl Searchable for Entry {
             Accessor::Text(|r| Some(r.startup_info()?.scope.into())),
         ),
         ("detail", Accessor::Text(|r| Some(r.detail.as_str().into()))),
+        (
+            "command",
+            Accessor::Text(|r| Some(r.startup_info()?.command.as_str().into())),
+        ),
+        (
+            "context",
+            Accessor::Text(|r| Some(r.startup_info()?.context.as_str().into())),
+        ),
     ];
 }

@@ -3,7 +3,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{ErrorKind, Write},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -76,6 +76,21 @@ fn list(dirs: &[PathBuf]) -> Entries {
     Ok(rows)
 }
 
+// Include the directory entry's identity so replacing a file with identical
+// text (but different ownership or permissions) invalidates the old action.
+fn file_revision(home: &Path, path: &Path, meta: &fs::Metadata, text: &str) -> u64 {
+    revision((
+        home,
+        path,
+        meta.dev(),
+        meta.ino(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+        meta.mode(),
+        text,
+    ))
+}
+
 fn entry(dirs: &[PathBuf], index: usize, id: String, complete: bool) -> Entry {
     let path = dirs[index].join(&id);
     let read = || {
@@ -121,7 +136,7 @@ fn entry(dirs: &[PathBuf], index: usize, id: String, complete: bool) -> Entry {
         change: reason.is_none().then(|| Change::Startup {
             id,
             enable: hidden,
-            revision: revision((&dirs[0], &path, &text)),
+            revision: file_revision(&dirs[0], &path, &meta, &text),
         }),
     }
 }
@@ -186,63 +201,103 @@ fn updated(text: &str, enable: bool) -> String {
     out
 }
 
+fn checked_file(
+    dirs: &[PathBuf],
+    id: &str,
+    expected: u64,
+) -> Result<(String, Option<fs::Permissions>), SourceError> {
+    for (index, dir) in dirs.iter().enumerate() {
+        let path = dir.join(id);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_error(e)),
+        };
+        let permissions = if index == 0 {
+            if !meta.is_file() {
+                return Err(SourceError::Changed);
+            }
+            if meta.permissions().readonly() {
+                return Err(SourceError::Denied);
+            }
+            Some(meta.permissions())
+        } else {
+            if !path.is_file() {
+                return Err(SourceError::Changed);
+            }
+            None
+        };
+        let text = fs::read_to_string(&path).map_err(io_error)?;
+        if file_revision(&dirs[0], &path, &meta, &text) != expected {
+            return Err(SourceError::Changed);
+        }
+        return Ok((text, permissions));
+    }
+    Err(SourceError::Changed)
+}
+
+// A new override must never replace a file created by another writer.
+// Both names are in the same directory and link() publishes the complete file.
+fn create_override(temp: &Path, target: &Path) -> Result<(), SourceError> {
+    fs::hard_link(temp, target).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => SourceError::Changed,
+        _ => io_error(e),
+    })
+}
+
 fn replace(
-    path: &Path,
+    dirs: &[PathBuf],
+    id: &str,
     text: &str,
     permissions: Option<fs::Permissions>,
+    expected: u64,
 ) -> Result<(), SourceError> {
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let target = dirs[0].join(id);
+    let temp = target.with_extension(format!("tmp-{}", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(&temp)
         .map_err(io_error)?;
-    let result = permissions
-        .map_or(Ok(()), |mode| file.set_permissions(mode))
-        .and_then(|_| file.write_all(text.as_bytes()))
-        .and_then(|_| file.sync_all())
-        .and_then(|_| fs::rename(&temp, path));
-    if result.is_err() {
+    let result = (|| {
+        file.write_all(text.as_bytes()).map_err(io_error)?;
+        if let Some(mode) = &permissions {
+            file.set_permissions(mode.clone()).map_err(io_error)?;
+        }
+        file.sync_all().map_err(io_error)?;
+
+        // Re-resolve XDG precedence after the slow write and sync. The lock
+        // serializes taskmgr writers, but external editors may ignore it.
+        checked_file(dirs, id, expected)?;
+        if permissions.is_some() {
+            fs::rename(&temp, &target).map_err(io_error)
+        } else {
+            create_override(&temp, &target)
+        }
+    })();
+    if result.is_err() || permissions.is_none() {
         let _ = fs::remove_file(&temp);
     }
-    result.map_err(io_error)
+    result
 }
+
 fn toggle(dirs: &[PathBuf], id: &str, enable: bool, expected: u64) -> Result<(), SourceError> {
     if !id.ends_with(".desktop") || id.contains('/') {
         return Err(SourceError::Changed);
     }
-    let path = dirs
-        .iter()
-        .map(|dir| dir.join(id))
-        .find(|p| p.is_file())
-        .ok_or(SourceError::Changed)?;
-    let text = fs::read_to_string(&path).map_err(io_error)?;
-    if revision((&dirs[0], &path, &text)) != expected {
-        return Err(SourceError::Changed);
-    }
     fs::create_dir_all(&dirs[0]).map_err(io_error)?;
-    let target = dirs[0].join(id);
-    if path != target {
-        match fs::symlink_metadata(&target) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            _ => return Err(SourceError::Changed),
-        }
-    }
-    let permissions = if path == target {
-        let meta = fs::symlink_metadata(&path).map_err(io_error)?;
-        if !meta.is_file() {
-            return Err(SourceError::Changed);
-        }
-        if meta.permissions().readonly() {
-            return Err(SourceError::Denied);
-        }
-        Some(meta.permissions())
-    } else {
-        None
-    };
-    replace(&target, &updated(&text, enable), permissions)
+    // Lock a stable inode across atomic replacements. Never wait past the
+    // action deadline for a concurrent taskmgr operation.
+    let directory = fs::File::open(&dirs[0]).map_err(io_error)?;
+    directory.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => SourceError::Changed,
+        fs::TryLockError::Error(e) => io_error(e),
+    })?;
+    let (text, permissions) = checked_file(dirs, id, expected)?;
+    replace(dirs, id, &updated(&text, enable), permissions, expected)
 }
+
 pub(in crate::sources) fn set(
     id: &str,
     enable: bool,
@@ -258,6 +313,68 @@ pub(in crate::sources) fn set(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_override_never_clobbers_a_concurrent_creation() {
+        let dir = env::temp_dir().join(format!(
+            "taskmgr-create-{}-{}",
+            std::process::id(),
+            revision(std::time::SystemTime::now())
+        ));
+        fs::create_dir(&dir).unwrap();
+        let temp = dir.join("staged");
+        let target = dir.join("demo.desktop");
+        fs::write(&temp, "ours").unwrap();
+        fs::write(&target, "theirs").unwrap();
+        assert_eq!(create_override(&temp, &target), Err(SourceError::Changed));
+        assert_eq!(fs::read_to_string(target).unwrap(), "theirs");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn staged_edit_rechecks_identity_content_and_lock() {
+        let dir = env::temp_dir().join(format!(
+            "taskmgr-edit-{}-{}",
+            std::process::id(),
+            revision(std::time::SystemTime::now())
+        ));
+        fs::create_dir(&dir).unwrap();
+        let dirs = std::slice::from_ref(&dir);
+        let id = "demo.desktop";
+        let path = dir.join(id);
+        let original = include_str!("../../../tests/fixtures/demo.desktop");
+        fs::write(&path, original).unwrap();
+        let version = || match lookup(dirs, id).unwrap()[0].change {
+            Some(Change::Startup { revision, .. }) => revision,
+            _ => panic!(),
+        };
+        let expected = version();
+        let lock = fs::File::open(&dir).unwrap();
+        lock.try_lock().unwrap();
+        assert_eq!(toggle(dirs, id, false, expected), Err(SourceError::Changed));
+        drop(lock);
+        let (text, mode) = checked_file(dirs, id, expected).unwrap();
+        let other = dir.join("replacement");
+        fs::write(&other, original).unwrap();
+        fs::rename(other, &path).unwrap();
+        assert_eq!(
+            replace(dirs, id, &updated(&text, false), mode, expected),
+            Err(SourceError::Changed)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        let expected = version();
+        let (text, mode) = checked_file(dirs, id, expected).unwrap();
+        let external = format!("{original}\n# concurrent edit");
+        fs::write(&path, &external).unwrap();
+        assert_eq!(
+            replace(dirs, id, &updated(&text, false), mode, expected),
+            Err(SourceError::Changed)
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), external);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn broken_override_does_not_expose_lower_priority_item_or_hide_neighbors() {
         let base = env::temp_dir().join(format!(

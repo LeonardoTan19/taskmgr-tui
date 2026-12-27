@@ -24,6 +24,10 @@ mod windows_link;
 #[path = "windows/startup/tasks.rs"]
 mod windows_tasks;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "windows/startup/approval.rs"]
+mod windows_approval;
+
 pub use change::apply;
 pub(crate) use process::Inspector;
 
