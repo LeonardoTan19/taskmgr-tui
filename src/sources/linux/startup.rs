@@ -62,80 +62,90 @@ fn list(dirs: &[PathBuf]) -> Entries {
                     continue;
                 }
             };
-            let path = file.path();
+
             let Ok(id) = file.file_name().into_string() else {
                 continue;
             };
             if !id.ends_with(".desktop") || !seen.insert(id.clone()) {
                 continue;
             }
-            if let Ok(meta) = fs::metadata(&path)
-                && !meta.is_file()
-            {
-                rows.push(Entry::missing(
-                    format!("XDG {}", path.display()),
-                    SourceError::Io,
-                ));
-                continue;
-            }
-            let (meta, text) = match fs::symlink_metadata(&path)
-                .and_then(|m| Ok((m, fs::read_to_string(&path)?)))
-            {
-                Ok(pair) => pair,
-                Err(e) => {
-                    rows.push(Entry::missing(
-                        format!("XDG {}", path.display()),
-                        io_error(e),
-                    ));
-                    continue;
-                }
-            };
-            let fields: BTreeMap<_, _> = desktop(&text).filter_map(property).collect();
-            let hidden = fields.get("Hidden") == Some(&"true")
-                || fields.get("X-GNOME-Autostart-enabled") == Some(&"false");
-            let reason = if !complete {
-                Some("startup.reason.incomplete")
-            } else if index == 0 && (meta.is_symlink() || meta.permissions().readonly()) {
-                Some("startup.reason.protected")
-            } else if fields.get("Exec").is_none_or(|s| s.is_empty())
-                && fields.get("DBusActivatable") != Some(&"true")
-            {
-                Some("startup.reason.exec")
-            } else {
-                None
-            };
-            rows.push(Entry {
-                name: fields.get("Name").copied().unwrap_or(&id).into(),
-                status: crate::core::EntryStatus::Startup(Box::new(crate::core::StartupInfo {
-                    source: "xdg",
-                    scope: if index == 0 { "user" } else { "system" },
-                    state: crate::core::StartupInfo::state(complete.then_some(!hidden)),
-                    command: fields.get("Exec").copied().unwrap_or_default().into(),
-                    context: ["DBusActivatable", "OnlyShowIn", "NotShowIn", "TryExec"]
-                        .iter()
-                        .filter_map(|key| fields.get(key).map(|v| format!("{key}={v}")))
-                        .collect::<Vec<_>>()
-                        .join("  "),
-                    reason,
-                })),
-                detail: path.display().to_string(),
-                change: reason.is_none().then(|| Change::Startup {
-                    id,
-                    enable: hidden,
-                    revision: revision((&dirs[0], &path, &text)),
-                }),
-            });
+            rows.push(entry(dirs, index, id, complete));
         }
     }
     rows.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(rows)
 }
 
+fn entry(dirs: &[PathBuf], index: usize, id: String, complete: bool) -> Entry {
+    let path = dirs[index].join(&id);
+    let read = || {
+        let meta = fs::symlink_metadata(&path)?;
+        if !(meta.is_file() || meta.is_symlink() && fs::metadata(&path)?.is_file()) {
+            return Err(std::io::Error::from(ErrorKind::InvalidData));
+        }
+        Ok((meta, fs::read_to_string(&path)?))
+    };
+    let (meta, text) = match read() {
+        Ok(pair) => pair,
+        Err(e) => return Entry::missing(format!("XDG {}", path.display()), io_error(e)),
+    };
+    let fields: BTreeMap<_, _> = desktop(&text).filter_map(property).collect();
+    let hidden = fields.get("Hidden") == Some(&"true")
+        || fields.get("X-GNOME-Autostart-enabled") == Some(&"false");
+    let reason = if !complete {
+        Some("startup.reason.incomplete")
+    } else if index == 0 && (meta.is_symlink() || meta.permissions().readonly()) {
+        Some("startup.reason.protected")
+    } else if fields.get("Exec").is_none_or(|s| s.is_empty())
+        && fields.get("DBusActivatable") != Some(&"true")
+    {
+        Some("startup.reason.exec")
+    } else {
+        None
+    };
+    Entry {
+        name: fields.get("Name").copied().unwrap_or(&id).into(),
+        status: crate::core::EntryStatus::Startup(Box::new(crate::core::StartupInfo {
+            source: "xdg",
+            scope: if index == 0 { "user" } else { "system" },
+            state: crate::core::StartupInfo::state(complete.then_some(!hidden)),
+            command: fields.get("Exec").copied().unwrap_or_default().into(),
+            context: ["DBusActivatable", "OnlyShowIn", "NotShowIn", "TryExec"]
+                .iter()
+                .filter_map(|key| fields.get(key).map(|v| format!("{key}={v}")))
+                .collect::<Vec<_>>()
+                .join("  "),
+            reason,
+        })),
+        detail: path.display().to_string(),
+        change: reason.is_none().then(|| Change::Startup {
+            id,
+            enable: hidden,
+            revision: revision((&dirs[0], &path, &text)),
+        }),
+    }
+}
+
+fn lookup(dirs: &[PathBuf], id: &str) -> Entries {
+    if !id.ends_with(".desktop") || id.contains('/') {
+        return Err(SourceError::Changed);
+    }
+    for (index, dir) in dirs.iter().enumerate() {
+        // A broken override still masks lower-priority files.
+        match fs::symlink_metadata(dir.join(id)) {
+            Ok(_) => return Ok(vec![entry(dirs, index, id.into(), true)]),
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+    Ok(Vec::new())
+}
+
 pub fn writable(id: &str, deadline: std::time::Instant) -> Entries {
     if let Some(unit) = id.strip_prefix(super::user_units::PREFIX) {
         return super::user_units::current(unit, deadline);
     }
-    list(&dirs()?)
+    lookup(&dirs()?, id)
 }
 
 pub fn startup() -> Entries {
@@ -269,6 +279,9 @@ mod tests {
             rows.iter()
                 .any(|row| matches!(row.status, crate::core::EntryStatus::Missing(_)))
         );
+        assert!(lookup(&dirs, "bad.desktop").unwrap()[0].change.is_none());
+        assert!(lookup(&dirs, "missing.desktop").unwrap().is_empty());
+        assert!(lookup(&dirs, "../good.desktop").is_err());
         let item = rows.iter().find_map(Entry::startup_info).unwrap();
         assert_eq!(
             (item.source, item.scope, item.command.as_str()),
@@ -293,6 +306,7 @@ mod tests {
         for desired in [false, true] {
             let rows = list(&dirs).unwrap();
             assert_eq!(rows.len(), 1);
+            assert_eq!(lookup(&dirs, id).unwrap()[0].change, rows[0].change);
             let Some(Change::Startup {
                 enable, revision, ..
             }) = rows[0].change

@@ -93,6 +93,7 @@ pub(super) fn system_info(s: &sysinfo::System) -> Result<SystemInfo, SourceError
     })
 }
 
+#[cfg(windows)]
 pub(super) fn network_rows(s: &sysinfo::Networks) -> Vec<NetworkCounters> {
     let mut rows: Vec<_> = s
         .iter()

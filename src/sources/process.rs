@@ -242,7 +242,10 @@ impl Details {
                 })
             }),
             application: None,
-            exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
+            exe: p
+                .exe()
+                .filter(|_| !inspect)
+                .map(|v| v.to_string_lossy().into_owned()),
             read_bps,
             write_bps,
             ..Default::default()

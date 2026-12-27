@@ -84,6 +84,7 @@ impl ListRates {
             .map(|t| now.duration_since(t))
             .filter(|dt| super::diff::continuous(*dt, interval));
         let disk = sources::disk_reader();
+        let verified = sources::verifier();
         let mut next = HashMap::with_capacity(rows.len());
         for row in rows {
             let Some(instance) = row.instance.filter(|_| !row.exited) else {
@@ -99,7 +100,7 @@ impl ListRates {
                 tcp: tcp.remove(&pid).and_then(Result::ok),
             };
             // The pid must still refer to the instance from the list scan.
-            if !sources::verified(target) {
+            if !verified(target) {
                 continue;
             }
             if let (Some(old), Some(dt)) = (self.previous.get(&target), elapsed) {

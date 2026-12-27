@@ -1,11 +1,11 @@
-use super::storage::{DiskStats, Layout};
+use super::storage::{DiskStats, LayoutCache};
 use crate::core::{
     DiskCounters, DiskLayout, GpuInfo, LinkSpeed, NetworkCounters, SourceError, SystemInfo,
 };
 use crate::sources::io_error;
 use crate::sources::{
     DiskSource, GpuSource, NetworkSource, SystemSource,
-    performance::{gpu_rows, init, network_rows, system_info},
+    performance::{gpu_rows, init, system_info},
     storage::volume,
 };
 
@@ -13,10 +13,13 @@ use crate::sources::{
 pub(in crate::sources) struct System(Option<sysinfo::System>);
 
 #[derive(Default)]
-pub(in crate::sources) struct Disks(Option<sysinfo::Disks>);
+pub(in crate::sources) struct Disks(Option<sysinfo::Disks>, LayoutCache);
 
 #[derive(Default)]
-pub(in crate::sources) struct Networks(Option<sysinfo::Networks>);
+pub(in crate::sources) struct Networks {
+    links: std::collections::HashMap<String, Option<LinkSpeed>>,
+    refreshed: Option<std::time::Instant>,
+}
 
 #[derive(Default)]
 pub(in crate::sources) struct Gpus(Option<sysinfo::Gpus>);
@@ -34,23 +37,72 @@ impl SystemSource for System {
 
 impl NetworkSource for Networks {
     fn sample(&mut self) -> Result<Vec<NetworkCounters>, SourceError> {
-        for entry in std::fs::read_dir("/sys/class/net").map_err(io_error)? {
-            let p = entry.map_err(io_error)?.path();
-            for field in ["rx_bytes", "tx_bytes"] {
-                std::fs::File::open(p.join("statistics").join(field)).map_err(io_error)?;
-            }
+        self.read(std::path::Path::new("/sys/class/net"))
+    }
+}
+
+impl Networks {
+    fn read(&mut self, root: &std::path::Path) -> Result<Vec<NetworkCounters>, SourceError> {
+        use std::{
+            fs, io,
+            time::{Duration, Instant},
+        };
+        if self
+            .refreshed
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+        {
+            self.links.clear();
+            self.refreshed = Some(Instant::now());
         }
-        let s = init(&mut self.0, sysinfo::Networks::new)?;
-        s.refresh(true);
-        let mut rows = network_rows(s);
-        for row in &mut rows {
-            let path = std::path::Path::new("/sys/class/net").join(&row.name);
-            if !path.join("device").exists() {
-                continue;
-            }
-            let speed = std::fs::read_to_string(path.join("speed")).ok();
-            let duplex = std::fs::read_to_string(path.join("duplex")).ok();
-            row.link = link(speed.as_deref(), duplex.as_deref());
+        let mut rows = Vec::new();
+        for entry in fs::read_dir(root).map_err(io_error)? {
+            let entry = entry.map_err(io_error)?;
+            let path = entry.path();
+            let read = || -> io::Result<_> {
+                let counter = |field: &str| {
+                    fs::read_to_string(path.join("statistics").join(field))?
+                        .trim()
+                        .parse::<u64>()
+                        .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
+                };
+                Ok((
+                    fs::read_to_string(path.join("address"))?,
+                    counter("rx_bytes")?,
+                    counter("tx_bytes")?,
+                ))
+            };
+            let (mac, rx_bytes, tx_bytes) = match read() {
+                Ok(data) => data,
+                Err(e)
+                    if e.kind() == io::ErrorKind::NotFound
+                        && matches!(path.try_exists(), Ok(false)) =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(io_error(e)),
+            };
+            let name = entry.file_name();
+            let id = format!("{name:?}:{}", mac.trim());
+            let speed = *self.links.entry(id.clone()).or_insert_with(|| {
+                if !path.join("device").exists() {
+                    return None;
+                }
+                let speed = fs::read_to_string(path.join("speed")).ok();
+                let duplex = fs::read_to_string(path.join("duplex")).ok();
+                link(speed.as_deref(), duplex.as_deref())
+            });
+            rows.push(NetworkCounters {
+                id,
+                name: name.to_string_lossy().into_owned(),
+                rx_bytes,
+                tx_bytes,
+                link: speed,
+            });
+        }
+        rows.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        if self.links.len() != rows.len() {
+            self.links
+                .retain(|id, _| rows.binary_search_by(|r| r.id.cmp(id)).is_ok());
         }
         Ok(rows)
     }
@@ -83,7 +135,7 @@ impl DiskSource for Disks {
         let s = init(&mut self.0, sysinfo::Disks::new)?;
         s.refresh(true);
         let stats = disk_stats(&std::fs::read_to_string("/proc/diskstats").unwrap_or_default());
-        let layout = Layout::read();
+        let layout = self.1.refresh();
         let rows = s
             .iter()
             .map(|d| {
@@ -137,6 +189,49 @@ mod tests {
         let row = stats[&libc::makedev(8, 1)];
         assert_eq!(row.bytes, (1536, 3584));
         assert_eq!(row.busy_ms, Some(10));
+    }
+
+    #[test]
+    fn counters_remain_live_and_links_expire_or_disappear() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!(
+            "taskmgr-links-{}-{}",
+            std::process::id(),
+            crate::sources::revision(std::time::SystemTime::now())
+        ));
+        let path = root.join("eth0");
+        fs::create_dir_all(path.join("statistics")).unwrap();
+        fs::create_dir(path.join("device")).unwrap();
+        for (name, value) in [
+            ("address", "00:11:22:33:44:55"),
+            ("statistics/rx_bytes", "10"),
+            ("statistics/tx_bytes", "20"),
+            ("duplex", "half"),
+            ("speed", "100"),
+        ] {
+            fs::write(path.join(name), value).unwrap();
+        }
+        let mut networks = Networks::default();
+        let first = networks.read(&root).unwrap().remove(0);
+        assert_eq!(first.link, Some(LinkSpeed::Shared(100_000_000)));
+        fs::write(path.join("speed"), "1000").unwrap();
+        fs::write(path.join("statistics/rx_bytes"), "42").unwrap();
+        let next = networks.read(&root).unwrap().remove(0);
+        assert_eq!(
+            (next.rx_bytes, next.tx_bytes, next.link),
+            (42, 20, first.link)
+        );
+        networks.refreshed = None;
+        assert_eq!(
+            networks.read(&root).unwrap()[0].link,
+            Some(LinkSpeed::Shared(1_000_000_000))
+        );
+        fs::write(path.join("statistics/rx_bytes"), "invalid").unwrap();
+        assert!(matches!(networks.read(&root), Err(SourceError::Io)));
+        fs::remove_dir_all(path).unwrap();
+        assert!(networks.read(&root).unwrap().is_empty());
+        assert!(networks.links.is_empty());
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

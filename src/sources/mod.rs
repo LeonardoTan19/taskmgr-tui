@@ -27,8 +27,13 @@ mod windows_tasks;
 pub use change::apply;
 pub(crate) use process::Inspector;
 
+pub(crate) fn verifier() -> impl Fn(ProcessTarget) -> bool {
+    let ids = platform::process::Identities::before_refresh();
+    move |target| ids.instance(target.key) == Some(target.instance)
+}
+
 pub(crate) fn verified(target: ProcessTarget) -> bool {
-    platform::process::Identities::before_refresh().instance(target.key) == Some(target.instance)
+    verifier()(target)
 }
 pub use interrupt::interrupt;
 pub(crate) use performance::machine_info;

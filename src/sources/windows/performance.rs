@@ -10,7 +10,7 @@ use crate::sources::{
 pub(in crate::sources) struct System(Option<sysinfo::System>);
 
 #[derive(Default)]
-pub(in crate::sources) struct Disks(Option<sysinfo::Disks>);
+pub(in crate::sources) struct Disks(Option<sysinfo::Disks>, Layout);
 
 #[derive(Default)]
 pub(in crate::sources) struct Networks(Option<sysinfo::Networks>);
@@ -51,7 +51,8 @@ impl DiskSource for Disks {
     fn sample(&mut self) -> Result<Vec<DiskCounters>, SourceError> {
         let s = init(&mut self.0, sysinfo::Disks::new)?;
         s.refresh(true);
-        let mut layout = Layout::read();
+        let layout = &mut self.1;
+        layout.refresh();
         let rows = s
             .iter()
             .map(|d| {

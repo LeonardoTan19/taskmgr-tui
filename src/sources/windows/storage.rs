@@ -21,6 +21,8 @@ struct Partition {
 }
 
 struct Drive {
+    #[cfg(windows)]
+    identity: Option<(u128, std::time::Instant)>,
     row: DiskCounters,
     parts: Vec<Partition>,
 }
@@ -75,9 +77,9 @@ impl Layout {
         (None, targets.into_keys().collect())
     }
 
-    pub fn combine(self, volumes: Vec<DiskCounters>) -> Vec<DiskCounters> {
+    pub fn combine(&mut self, volumes: Vec<DiskCounters>) -> Vec<DiskCounters> {
         let mut rows = Vec::new();
-        for mut drive in self.0.into_values() {
+        for drive in self.0.values_mut() {
             drive.parts.sort_by_key(|p| p.start);
             drive.row.layout.unallocated = crate::sources::storage::gaps(
                 drive.row.total,
@@ -98,7 +100,7 @@ impl Layout {
                     ..Default::default()
                 })
                 .collect::<Vec<_>>();
-            rows.push(drive.row);
+            rows.push(drive.row.clone());
             rows.extend(partitions);
         }
         rows.extend(volumes);
@@ -116,6 +118,8 @@ mod tests {
             l.0.insert(
                 disk,
                 Drive {
+                    #[cfg(windows)]
+                    identity: None,
                     row: DiskCounters {
                         id: format!("disk{disk}"),
                         total: 100,
@@ -138,7 +142,7 @@ mod tests {
 
     #[test]
     fn multiple_mounts_share_a_partition_but_keep_their_own_rows() {
-        let l = layout();
+        let mut l = layout();
         let (parent, backing) = l.links(&[Extent {
             disk: 7,
             start: 10,
@@ -216,7 +220,8 @@ mod tests {
     #[test]
     fn storage_queries_keep_system_volume_links_resolvable() {
         let drive = std::env::var("SystemDrive").expect("Windows system drive");
-        let mut layout = Layout::read();
+        let mut layout = Layout::default();
+        layout.refresh();
         let (parent, links) = layout.mount(std::path::Path::new(&format!("{drive}\\")));
         let rows = layout.combine(Vec::new());
         if let Some(parent) = parent {

@@ -2,9 +2,11 @@
 use crate::core::{DiskCounters, DiskKind, DiskLayout, DiskTime};
 use crate::sources::storage::gaps;
 use std::{
+    cell::OnceCell,
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -104,9 +106,36 @@ impl Block {
     }
 }
 
+// Kernel device events invalidate the snapshot even when a device number
+// is reused. Without an event sequence, keep the uncached behavior.
+#[derive(Default)]
+pub(super) struct LayoutCache(Option<(Option<u64>, Instant, Layout)>);
+
+impl LayoutCache {
+    pub fn refresh(&mut self) -> &Layout {
+        let seq = fs::read_to_string("/sys/kernel/uevent_seqnum")
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+        self.get(seq, Instant::now(), Layout::read)
+    }
+
+    fn get(&mut self, seq: Option<u64>, now: Instant, read: impl FnOnce() -> Layout) -> &Layout {
+        if self.0.as_ref().is_none_or(|(old, time, _)| {
+            seq.is_none() || *old != seq || now.duration_since(*time) >= Duration::from_secs(10)
+        }) {
+            self.0 = Some((seq, now, read()));
+        }
+        let layout = &mut self.0.as_mut().unwrap().2;
+        // Mount changes need not emit a device event. Re-read the fallback
+        // mapping once per sample, only if sysinfo has no device id.
+        layout.mounts.take();
+        layout
+    }
+}
+
 pub(super) struct Layout {
     blocks: Vec<Block>,
-    mounts: HashMap<PathBuf, u64>,
+    mounts: OnceCell<HashMap<PathBuf, u64>>,
 }
 
 impl Layout {
@@ -120,20 +149,25 @@ impl Layout {
         blocks.sort_by_key(|b| b.dev);
         Self {
             blocks,
-            mounts: mounts(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()),
+            mounts: OnceCell::new(),
         }
     }
 
     pub fn parent(&self, path: &Path, dev: Option<u64>) -> Option<String> {
-        let dev = dev.or_else(|| self.mounts.get(path).copied());
-        self.blocks
-            .iter()
-            .find(|b| Some(b.dev) == dev)
-            .map(|b| b.id.clone())
+        let dev = dev.or_else(|| {
+            self.mounts
+                .get_or_init(|| {
+                    mounts(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default())
+                })
+                .get(path)
+                .copied()
+        })?;
+        let index = self.blocks.binary_search_by_key(&dev, |b| b.dev).ok()?;
+        Some(self.blocks[index].id.clone())
     }
 
     pub fn combine(
-        self,
+        &self,
         volumes: Vec<DiskCounters>,
         stats: &HashMap<u64, DiskStats>,
     ) -> Vec<DiskCounters> {
@@ -180,6 +214,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cache_refreshes_on_events_expiry_or_missing_sequence() {
+        let mut cache = LayoutCache::default();
+        let mut reads = 0;
+        let start = Instant::now();
+        for (seconds, seq, expected) in [
+            (0, Some(1), 1),
+            (1, Some(1), 1),
+            (2, Some(2), 2),
+            (12, Some(2), 3),
+            (13, None, 4),
+            (14, None, 5),
+        ] {
+            cache.get(seq, start + Duration::from_secs(seconds), || {
+                reads += 1;
+                Layout {
+                    blocks: vec![],
+                    mounts: OnceCell::new(),
+                }
+            });
+            assert_eq!(reads, expected);
+        }
+    }
+
+    #[test]
     fn mount_aliases_and_stacked_devices_keep_their_links() {
         let block = |name: &str, dev: &str| Block {
             dev: number(dev).unwrap(),
@@ -214,7 +272,7 @@ mod tests {
             ],
             mounts: mounts(
                 "1 0 253:0 / /data rw - ext4 /dev/dm-0 rw\n2 0 253:0 / /my\\040data rw - ext4 /dev/dm-0 rw\nbad",
-            ),
+            ).into(),
         };
         for path in ["/data", "/my data"] {
             assert_eq!(

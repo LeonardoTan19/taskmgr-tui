@@ -109,14 +109,39 @@ fn disks() -> Vec<u32> {
     }
 }
 
-fn drive(index: u32) -> Option<Drive> {
+fn drive(index: u32, previous: Option<Drive>) -> Option<Drive> {
     let file = open(&format!(r"\\.\PhysicalDrive{index}"))?;
-    let geometry = query(&file, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX)?;
+    // Drive indices are reusable. Only carry metadata across samples
+    // with a matching, nonzero device GUID from the same open handle.
+    let guid = query(&file, IOCTL_STORAGE_GET_DEVICE_NUMBER_EX).and_then(|data| {
+        let offset = offset_of!(STORAGE_DEVICE_NUMBER_EX, DeviceGuid);
+        let id = u128::from_le_bytes(data.get(offset..offset + 16)?.try_into().ok()?);
+        (id != 0).then_some(id)
+    });
+    let mut drive = match previous {
+        Some(d)
+            if d.identity.is_some_and(|(id, when)| {
+                Some(id) == guid && when.elapsed() < std::time::Duration::from_secs(10)
+            }) =>
+        {
+            d
+        }
+        _ => metadata(&file, index, guid)?,
+    };
+    let io = query(&file, IOCTL_DISK_PERFORMANCE).unwrap_or_default();
+    drive.row.time = parse::disk_time(&io);
+    drive.row.read_bytes = bytes(&io, offset_of!(DISK_PERFORMANCE, BytesRead));
+    drive.row.write_bytes = bytes(&io, offset_of!(DISK_PERFORMANCE, BytesWritten));
+    Some(drive)
+}
+
+fn metadata(file: &File, index: u32, guid: Option<u128>) -> Option<Drive> {
+    let geometry = query(file, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX)?;
     let total = bytes(&geometry, offset_of!(DISK_GEOMETRY_EX, DiskSize))?;
     if total == 0 {
         return None;
     }
-    let info = query(&file, IOCTL_STORAGE_QUERY_PROPERTY).unwrap_or_default();
+    let info = query(file, IOCTL_STORAGE_QUERY_PROPERTY).unwrap_or_default();
     let model = number(
         &info,
         offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset),
@@ -134,9 +159,9 @@ fn drive(index: u32) -> Option<Drive> {
     } else {
         DiskKind::Device
     };
-    let io = query(&file, IOCTL_DISK_PERFORMANCE).unwrap_or_default();
-    let layout = query(&file, IOCTL_DISK_GET_DRIVE_LAYOUT_EX).unwrap_or_default();
+    let layout = query(file, IOCTL_DISK_GET_DRIVE_LAYOUT_EX).unwrap_or_default();
     Some(Drive {
+        identity: guid.map(|id| (id, std::time::Instant::now())),
         row: DiskCounters {
             id: format!(
                 "physical:{index}:{total}:{}",
@@ -148,9 +173,6 @@ fn drive(index: u32) -> Option<Drive> {
                 kind,
                 ..Default::default()
             },
-            time: parse::disk_time(&io),
-            read_bytes: bytes(&io, offset_of!(DISK_PERFORMANCE, BytesRead)),
-            write_bytes: bytes(&io, offset_of!(DISK_PERFORMANCE, BytesWritten)),
             ..Default::default()
         },
         parts: partitions(&layout).unwrap_or_default(),
@@ -158,13 +180,12 @@ fn drive(index: u32) -> Option<Drive> {
 }
 
 impl Layout {
-    pub fn read() -> Self {
-        Self(
-            disks()
-                .into_iter()
-                .filter_map(|n| Some((n, drive(n)?)))
-                .collect(),
-        )
+    pub fn refresh(&mut self) {
+        let mut previous = std::mem::take(&mut self.0);
+        self.0 = disks()
+            .into_iter()
+            .filter_map(|n| Some((n, drive(n, previous.remove(&n))?)))
+            .collect();
     }
 
     pub fn mount(&mut self, path: &Path) -> (Option<String>, Vec<String>) {
@@ -174,7 +195,7 @@ impl Layout {
             .unwrap_or_default();
         for e in &ranges {
             if let std::collections::btree_map::Entry::Vacant(slot) = self.0.entry(e.disk)
-                && let Some(d) = drive(e.disk)
+                && let Some(d) = drive(e.disk, None)
             {
                 slot.insert(d);
             }
