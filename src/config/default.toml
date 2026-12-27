@@ -25,6 +25,7 @@ language = "auto"
 theme = "default"
 process_view = "list"
 heatmap = true
+hide_unknown_connections = false
 
 [logging]
 level = "info"
@@ -83,6 +84,7 @@ toggle = "Space"
 
 [keybindings.network]
 detail = "Enter"
+hide_unknown_connections = "u"
 
 [keybindings.performance]
 info = "i"

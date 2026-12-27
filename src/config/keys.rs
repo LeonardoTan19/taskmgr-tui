@@ -95,6 +95,7 @@ registry! {
     SystemCopy => "system.copy", Focus::System as u16;
     SystemToggle => "system.toggle", Focus::System as u16;
     ShowChart => "system.chart", Focus::System as u16;
+    ToggleUnknownConnections => "network.hide_unknown_connections", Focus::Network as u16;
     ShowOwner => "network.detail", Focus::Network as u16;
     Fold => "processes.fold", ROWS;
     FoldAll => "processes.fold_all", ROWS;

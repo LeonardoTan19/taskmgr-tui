@@ -36,6 +36,11 @@ pub(super) fn reload(
             if settings.process_view != next.process_view {
                 state.pages.set_process_mode(next.process_view);
             }
+            if settings.hide_unknown_connections != next.hide_unknown_connections {
+                state
+                    .pages
+                    .set_hide_unknown_connections(next.hide_unknown_connections);
+            }
             let restart =
                 settings.log_dir != next.log_dir || settings.retain_days != next.retain_days;
             next.log_dir.clone_from(&settings.log_dir);

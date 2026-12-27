@@ -166,7 +166,9 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         CpuGrid => Action::Navigate(Performance(PerformanceAction::Grid)),
         Toggle => Action::Navigate(Performance(PerformanceAction::Toggle)),
         StartupDetail => Action::Navigate(PageAction::StartupDetail),
-        SystemToggle | Service | Startup => Action::Navigate(PageAction::Toggle),
+        ToggleUnknownConnections | SystemToggle | Service | Startup => {
+            Action::Navigate(PageAction::Toggle)
+        }
         PrevCategory | NextCategory | EditSetting | BackSetting | PrevOption | NextOption
         | AddShortcut | ResetShortcut => return None,
     })

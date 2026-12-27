@@ -68,7 +68,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 ),
                 ToggleSystem => matches!(focus, Focus::Performance | Focus::System),
                 SystemCopy | SystemToggle | ShowChart => focus == Focus::System,
-                ShowOwner => focus == Focus::Network,
+                ShowOwner | ToggleUnknownConnections => focus == Focus::Network,
                 RecordProcess => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,
                 ShowNetwork | Inspect | Tree | Descendants | Kill | KillTree | Fold | FoldAll => {

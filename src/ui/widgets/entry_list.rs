@@ -69,6 +69,7 @@ pub struct EntryList<T: ListRow = Entry> {
     pub filter: FilterState<T>,
     pub returning: bool,
     visible: Vec<usize>,
+    row_filter: Option<fn(&T) -> bool>,
     locale: &'static str,
     cached: Option<std::sync::Weak<Vec<T>>>,
     index: usize,
@@ -82,6 +83,7 @@ impl<T: ListRow> Default for EntryList<T> {
             filter: Default::default(),
             returning: false,
             visible: Vec::new(),
+            row_filter: None,
             locale: "",
             cached: None,
             index: 0,
@@ -93,6 +95,15 @@ impl<T: ListRow> Default for EntryList<T> {
 }
 
 impl<T: ListRow> EntryList<T> {
+    pub fn set_row_filter(&mut self, filter: Option<fn(&T) -> bool>) {
+        self.row_filter = filter;
+        self.cached = None;
+    }
+
+    pub fn has_row_filter(&self) -> bool {
+        self.row_filter.is_some()
+    }
+
     pub fn position(&self) -> (usize, usize) {
         (
             self.visible.get(self.index).map_or(0, |_| self.index + 1),
@@ -139,7 +150,11 @@ impl<T: ListRow> EntryList<T> {
         self.visible = rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.is_item() && self.filter.matches(row))
+            .filter(|(_, row)| {
+                row.is_item()
+                    && self.row_filter.is_none_or(|keep| keep(row))
+                    && self.filter.matches(row)
+            })
             .map(|(i, _)| i)
             .collect();
         self.sort_and_restore(rows);

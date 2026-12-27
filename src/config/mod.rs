@@ -35,6 +35,7 @@ pub struct Settings {
     pub process_view: ProcessMode,
     pub theme: String,
     pub heatmap: bool,
+    pub hide_unknown_connections: bool,
     pub keys: keys::Keys,
     pub level: String,
     pub record_interval: Duration,
@@ -171,6 +172,9 @@ impl Settings {
             Some("apps") => ProcessMode::Apps,
             _ => ProcessMode::List,
         };
+        let hide_unknown_connections = get("ui", "hide_unknown_connections", Value::is_bool)
+            .as_bool()
+            .unwrap();
         let heatmap = get("ui", "heatmap", Value::is_bool).as_bool().unwrap();
         let theme = get("ui", "theme", |v| {
             v.as_str().is_some_and(|s| THEMES.contains(&s))
@@ -208,6 +212,7 @@ impl Settings {
             language,
             theme,
             heatmap,
+            hide_unknown_connections,
             process_view,
             level,
             record_interval,

@@ -1,5 +1,5 @@
 use crate::{
-    config::keys::Focus,
+    config::keys::{Binding, Focus},
     core::EndpointRow,
     i18n::tr,
     ui::{Page, PageAction, PageCtx, PageIntent, widgets::entry_list::EntryList},
@@ -8,6 +8,16 @@ use crate::{
 #[derive(Default)]
 pub(super) struct NetworkPage {
     pub(super) list: EntryList<EndpointRow>,
+}
+
+impl NetworkPage {
+    pub(super) fn set_hide_unknown_connections(&mut self, hide: bool) {
+        self.list.set_row_filter(if hide {
+            Some(|row| row.owner.is_some())
+        } else {
+            None
+        });
+    }
 }
 
 impl Page for NetworkPage {
@@ -23,24 +33,29 @@ impl Page for NetworkPage {
     fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         let view = &ctx.snapshot.endpoints;
 
-        self.list.handle(action, view);
+        if action == PageAction::Toggle {
+            self.set_hide_unknown_connections(!self.list.has_row_filter());
+            self.list.update(view);
+        } else {
+            self.list.handle(action, view);
+        }
         None
     }
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
-        let action = self.list.selected(&ctx.snapshot.endpoints).map(|_| {
-            (
-                crate::config::keys::Binding::ShowOwner,
-                tr("actions.detail"),
-            )
-        });
-        self.list.draw(
-            frame,
-            ctx,
-            &ctx.snapshot.endpoints,
-            (),
-            action.as_slice(),
-            None,
-        );
+        let mut actions = Vec::with_capacity(2);
+        if self.list.selected(&ctx.snapshot.endpoints).is_some() {
+            actions.push((Binding::ShowOwner, tr("actions.detail")));
+        }
+        actions.push((
+            Binding::ToggleUnknownConnections,
+            tr(if self.list.has_row_filter() {
+                "network.show_unknown_connections"
+            } else {
+                "network.hide_unknown_connections"
+            }),
+        ));
+        self.list
+            .draw(frame, ctx, &ctx.snapshot.endpoints, (), &actions, None);
     }
 }
 
@@ -53,6 +68,48 @@ mod tests {
         core::{Owner, Protocol},
         ui::testing::filter_actions,
     };
+
+    #[test]
+    fn hide_unknown_connections_combines_with_search_and_refresh() {
+        let row = |protocol, pid: Option<u32>| EndpointRow {
+            protocol,
+            local: "127.0.0.1:80".parse().unwrap(),
+            remote: None,
+            tcp_state: None,
+            owner: pid.map(|pid| Owner { pid, name: None }),
+        };
+        let mut snapshot = Snapshot::default();
+        snapshot.endpoints.data = Some(
+            vec![
+                row(Protocol::Tcp, None),
+                row(Protocol::Udp, None),
+                row(Protocol::Tcp, Some(1)),
+                row(Protocol::Udp, Some(2)),
+            ]
+            .into(),
+        );
+        let mut page = NetworkPage::default();
+        let ctx = PageCtx::read_only(&snapshot);
+        page.on_snapshot(&ctx);
+        assert_eq!(page.list.position(), (1, 4));
+        page.handle(PageAction::Toggle, &ctx);
+        assert_eq!(page.list.position(), (1, 2));
+        assert_eq!(page.list.selected(&snapshot.endpoints).unwrap().pid(), "1");
+        for action in filter_actions("protocol:udp") {
+            page.handle(action, &ctx);
+        }
+        assert_eq!(page.list.position(), (1, 1));
+        assert_eq!(page.list.selected(&snapshot.endpoints).unwrap().pid(), "2");
+
+        snapshot.endpoints.data =
+            Some(vec![row(Protocol::Udp, None), row(Protocol::Tcp, Some(1))].into());
+        let ctx = PageCtx::read_only(&snapshot);
+        page.on_snapshot(&ctx);
+        assert_eq!(page.list.position(), (0, 0));
+        page.handle(PageAction::Toggle, &ctx);
+        assert_eq!(page.list.position(), (1, 1));
+        assert_eq!(page.list.filter.text(), "protocol:udp");
+    }
 
     #[test]
     fn pid_sort_tracks_the_field_across_resize_and_refresh() {

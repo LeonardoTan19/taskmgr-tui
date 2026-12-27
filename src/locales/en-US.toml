@@ -108,6 +108,8 @@ tcp_send = "TCP send"
 title = "Full details"
 
 [network]
+hide_unknown_connections = "Hide unknown connections"
+show_unknown_connections = "Show unknown connections"
 unknown_owner = "No known owner for this endpoint"
 
 [network.columns]
@@ -326,6 +328,7 @@ page_up = "Page up"
 up = "Move up"
 
 [settings.fields.keybindings.network]
+hide_unknown_connections = "Toggle connections without a known PID"
 detail = "Process details"
 
 [settings.fields.keybindings.performance]
@@ -382,6 +385,7 @@ confirm_dangerous = "Confirm dangerous actions"
 readonly = "Read-only mode"
 
 [settings.fields.ui]
+hide_unknown_connections = "Hide connections without a known PID by default"
 heatmap = "Process resource heatmap"
 language = "Language"
 process_view = "Default process view"

@@ -129,6 +129,8 @@
 
 ### 网络页
 
+按 `u`（`network.hide_unknown_connections`）隐藏或显示没有归属 PID 的 TCP 和 UDP 连接。有 PID 但缺少进程名的连接仍会显示。默认显示全部，在 `[ui]` 中设置 `hide_unknown_connections = true` 可改为默认隐藏。
+
 按 `Enter`（`network.detail`）打开所选端点所属进程的详情，归属未知时留在网络页。按 `Esc` 返回来源列表。
 
 ### 设置页

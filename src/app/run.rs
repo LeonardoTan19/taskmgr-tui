@@ -66,6 +66,9 @@ fn run_loop(
     let mut state = State::default();
     apply_ui(&mut state, &settings);
     state.pages.set_process_mode(settings.process_view);
+    state
+        .pages
+        .set_hide_unknown_connections(settings.hide_unknown_connections);
     let invalid = settings.invalid.join(", ");
     let mut warnings = Vec::new();
     if let Some(key) = settings.warning {

@@ -64,6 +64,13 @@ impl Pages {
         }
     }
 
+    pub(crate) fn set_hide_unknown_connections(&mut self, hide: bool) {
+        self.network.set_hide_unknown_connections(hide);
+        if let Some(SavedPage::Network(page)) = self.router.saved.as_deref_mut() {
+            page.set_hide_unknown_connections(hide);
+        }
+    }
+
     fn origin(&self) -> Domain {
         match self.router.saved.as_deref() {
             Some(SavedPage::Processes(_)) => Domain::Network,
