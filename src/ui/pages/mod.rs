@@ -51,7 +51,7 @@ macro_rules! register_pages {
         }
 
         impl Tab {
-            pub const ORDER: [Self; [$(Self::$tab),+].len()] = [$(Self::$tab),+];
+            const VIEWS: [Self; [$(Self::$tab),+].len()] = [$(Self::$tab),+];
 
             fn id(self) -> &'static str {
                 match self { $(Self::$tab => stringify!($field),)+ }

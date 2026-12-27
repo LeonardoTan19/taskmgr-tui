@@ -138,6 +138,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Reload => Action::Reload,
         Language => Action::Language,
         Settings => Action::Settings,
+        ToggleSystem => Action::Route(Route::ToggleSystem),
         NextTab => Action::Route(Route::Next),
         PrevTab => Action::Route(Route::Previous),
         HistoryBack => Action::Route(Route::Back),

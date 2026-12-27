@@ -123,7 +123,7 @@ fn displayed_target(state: &State) -> ProcessTarget {
 fn click_control(state: &mut State, expected: crate::ui::Control, readonly: bool) -> Effect {
     use crate::ui::testing::mouse;
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
-    let control = (0..16)
+    let control = (0..26)
         .flat_map(|y| (0..220).map(move |x| mouse(Down(Left), x, y)))
         .filter_map(|event| state.pages.shortcut(event))
         .find(|&control| control == expected)
@@ -346,6 +346,43 @@ fn listing_actions_require_ready_data_and_visible_frozen_target() {
 }
 
 #[test]
+fn system_info_shares_performance_navigation_across_layouts() {
+    use crate::{
+        config::keys::Binding,
+        ui::{Control, Route, testing::mouse},
+    };
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    crate::i18n::select("zh-CN");
+    let mut state = State::default();
+    state.pages.route(Route::Next);
+    for (width, height) in [(112, 26), (48, 12)] {
+        let mut term = test_terminal(width, height);
+        for target in [Tab::System, Tab::Performance] {
+            state
+                .pages
+                .show(&mut term, &PageCtx::test(&state.displayed));
+            click_control(&mut state, Control::Key(Binding::ToggleSystem), false);
+            assert_eq!(state.pages.active, target);
+        }
+        assert!(state.pages.route(Route::Back));
+        assert_eq!(state.pages.active, Tab::System);
+        let mut small = test_terminal(22, 5);
+        state.pages.show(
+            &mut small,
+            &PageCtx {
+                recording: Some("● REC"),
+                ..PageCtx::read_only(&state.displayed)
+            },
+        );
+        let buf = small.backend().buffer();
+        let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "‹").unwrap();
+        assert!(state.pages.mouse(mouse(Down(Left), x, 0)));
+        assert_eq!(state.pages.active, Tab::Processes);
+        assert!(state.pages.route(Route::Next));
+    }
+}
+
+#[test]
 fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
     crate::i18n::select("zh-CN");
     use crate::core::Entry;
@@ -364,13 +401,14 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             (Next, Tab::Performance),
             (BackTab, Tab::Processes),
             (Next, Tab::Performance),
+            (Char('i'), Tab::System),
+            (Char('i'), Tab::Performance),
+            (Char('i'), Tab::System),
             (Next, Tab::Services),
             (Next, Tab::Startup),
             (Next, Tab::Sessions),
             (Next, Tab::Network),
-            (Next, Tab::System),
             (Next, Tab::Processes),
-            (BackTab, Tab::System),
             (BackTab, Tab::Network),
             (BackTab, Tab::Sessions),
         ] {

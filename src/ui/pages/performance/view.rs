@@ -104,6 +104,7 @@ impl PerformancePage {
             &mut self.shortcuts,
             String::new,
             &[
+                (B::ToggleSystem, tr("tabs.system")),
                 (
                     B::Toggle,
                     if self.rows[self.selected].count > 0 {

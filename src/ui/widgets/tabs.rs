@@ -24,6 +24,7 @@ fn tab_labels(
     readonly: bool,
     active: Tab,
 ) -> [(Tab, Span<'static>); Tab::ORDER.len()] {
+    let active = active.main_tab();
     let badge = read_badge(width, readonly);
     let labels = Tab::ORDER.map(Tab::labels);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
@@ -172,6 +173,7 @@ pub fn draw_underlined_title(
 }
 
 pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, info: String) {
+    let active = active.main_tab();
     if let Some(rail) = layout::navigation(frame.area(), ctx.sidebar_collapsed) {
         draw_rail(frame, rail, active, ctx, area, info);
         return;
@@ -180,6 +182,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, i
     let readonly = ctx.readonly;
     let (width, recording) = split_recording(area.width, ctx);
     let width = usize::from(width);
+    let active = active.main_tab();
     let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     for (tab, span) in tab_labels(width, readonly, active) {

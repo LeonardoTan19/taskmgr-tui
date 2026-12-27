@@ -293,7 +293,13 @@ impl Page for SystemPage {
             ctx.message.is_some() || warning.is_some(),
             ctx.sidebar_collapsed,
         );
-        tabs::draw_underlined_title(frame, title, Tab::System, ctx, String::new());
+        tabs::draw_underlined_title(
+            frame,
+            title,
+            Tab::System,
+            ctx,
+            format!(" / {}", tr("tabs.system")),
+        );
         let next = rows(ctx.snapshot, &mut self.expanded, self.topology_open);
         if self
             .rows
@@ -350,6 +356,7 @@ impl Page for SystemPage {
             &mut self.shortcuts,
             String::new,
             &[
+                (Binding::ToggleSystem, tr("performance.actions.charts")),
                 (
                     Binding::ShowChart,
                     if can_jump { tr("system.chart") } else { "" },

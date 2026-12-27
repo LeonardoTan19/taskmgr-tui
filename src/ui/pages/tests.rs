@@ -58,7 +58,7 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
     let mut compact = test_terminal(79, 24);
     let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
     let filter = Some(Control::Key(B::Filter));
-    for tab in Tab::ORDER {
+    for tab in Tab::VIEWS {
         pages.active = tab;
         pages.show(&mut wide, &ctx);
         if matches!(tab, Tab::Performance | Tab::System) {
@@ -118,7 +118,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
     ] {
         crate::i18n::select(locale);
         for state in [SampleState::Ready, SampleState::Failed(SourceError::Denied)] {
-            for tab in Tab::ORDER {
+            for tab in Tab::VIEWS {
                 // Leave every other domain pending so a wrong source is observable.
                 let mut snapshot = Snapshot::default();
                 match tab {
@@ -345,7 +345,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         assert_eq!(pages.active, Tab::Processes);
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Down(Left), 0, 0)));
-        assert_eq!(pages.active, Tab::System);
+        assert_eq!(pages.active, Tab::Network);
     }
 
     {

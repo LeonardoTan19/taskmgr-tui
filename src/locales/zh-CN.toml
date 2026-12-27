@@ -128,6 +128,7 @@ now = "现在"
 [performance.actions]
 category = "类别"
 chart = "单图"
+charts = "性能曲线"
 grid = "核心网格"
 level = "层级"
 
@@ -346,6 +347,7 @@ detail = "进程详情"
 
 [settings.fields.keybindings.performance]
 grid = "切换 CPU 核心网格"
+info = "切换系统信息与性能曲线"
 left = "左移"
 right = "右移"
 toggle = "展开或收起"

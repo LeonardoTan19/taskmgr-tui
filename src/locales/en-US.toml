@@ -128,6 +128,7 @@ now = "Now"
 [performance.actions]
 category = "Group"
 chart = "Chart"
+charts = "Charts"
 grid = "CPU grid"
 level = "Level"
 
@@ -346,6 +347,7 @@ detail = "Process details"
 
 [settings.fields.keybindings.performance]
 grid = "Toggle logical CPU grid"
+info = "Toggle system info and charts"
 left = "Move left"
 right = "Move right"
 toggle = "Toggle details"

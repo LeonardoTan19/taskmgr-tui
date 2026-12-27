@@ -26,7 +26,7 @@ pub struct Page(Option<Tab>);
 
 impl Page {
     pub fn all() -> impl Iterator<Item = Self> {
-        Tab::ORDER
+        Tab::VIEWS
             .into_iter()
             .map(|tab| Self(Some(tab)))
             .chain([Self(None)])

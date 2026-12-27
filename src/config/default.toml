@@ -87,6 +87,7 @@ toggle = "Space"
 detail = "Enter"
 
 [keybindings.performance]
+info = "i"
 grid = "v"
 left = "Left"
 right = "Right"

@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 pub(crate) enum Route {
     Next,
     Previous,
+    ToggleSystem,
     Back,
     Forward,
 }
@@ -23,9 +24,29 @@ pub(super) struct Router {
 }
 
 impl Tab {
+    pub const ORDER: [Self; 6] = [
+        Self::Processes,
+        Self::Performance,
+        Self::Services,
+        Self::Startup,
+        Self::Sessions,
+        Self::Network,
+    ];
+
+    // System keeps its own sampling domain and navigation history.
+    pub(in crate::ui) fn main_tab(self) -> Self {
+        match self {
+            Self::System => Self::Performance,
+            tab => tab,
+        }
+    }
+
     pub(in crate::ui) fn adjacent(self, backwards: bool) -> Self {
         let order = Self::ORDER;
-        let i = order.iter().position(|&tab| tab == self).unwrap();
+        let i = order
+            .iter()
+            .position(|&tab| tab == self.main_tab())
+            .unwrap();
         order[(i + if backwards { order.len() - 1 } else { 1 }) % order.len()]
     }
 }
@@ -74,6 +95,13 @@ impl Pages {
         use Route::*;
         let history = &mut self.router;
         let (from, to) = match route {
+            ToggleSystem => {
+                return match self.active {
+                    Tab::Performance => self.switch_to(Tab::System),
+                    Tab::System => self.switch_to(Tab::Performance),
+                    _ => false,
+                };
+            }
             Next | Previous => return self.switch_to(self.active.adjacent(route == Previous)),
             Back if history.saved.is_some() => return self.activate(self.origin()),
             Forward if history.saved.is_some() => return false,
@@ -184,7 +212,7 @@ mod tests {
         assert_eq!(pages.active, Tab::Services);
         pages.route(Route::Back);
         pages.route(Route::Next);
-        assert_eq!(pages.active, Tab::System);
+        assert_eq!(pages.active, Tab::Processes);
         assert!(!pages.route(Route::Forward));
         pages.route(Route::Previous);
         assert_eq!(pages.active, Tab::Network);

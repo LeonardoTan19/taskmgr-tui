@@ -110,6 +110,7 @@ registry! {
     Left => "performance.left", PERF => Right;
     Right => "performance.right", PERF;
     Toggle => "performance.toggle", PERF;
+    ToggleSystem => "performance.info", PERF | Focus::System as u16;
     CpuGrid => "performance.grid", PERF;
     Service => "services.toggle", Focus::Services as u16;
     Startup => "startup.toggle", Focus::Startup as u16;
