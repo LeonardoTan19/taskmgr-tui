@@ -30,6 +30,20 @@ fn wide_glyphs_keep_their_background_and_svg_is_escaped() {
 }
 
 #[test]
+fn underlines_use_their_own_color_and_fall_back_to_foreground() {
+    use ratatui::style::{Modifier, Style};
+    let mut buf = Buffer::empty(Rect::new(0, 0, 2, 1));
+    let underlined = Style::new()
+        .fg(Color::Rgb(255, 0, 0))
+        .add_modifier(Modifier::UNDERLINED);
+    buf.set_string(0, 0, "ab", underlined);
+    buf[(1, 0)].underline_color = Color::Rgb(0, 0, 255);
+    let svg = svg::encode(&buf, "underline");
+    assert!(svg.contains(r##"<rect x="0" y="22" width="10" height="1" fill="#ff0000"/>"##));
+    assert!(svg.contains(r##"<rect x="10" y="22" width="10" height="1" fill="#0000ff"/>"##));
+}
+
+#[test]
 fn check_compares_the_full_matrix_without_overwriting() {
     let mut opts = Options::parse_from([
         "preview",

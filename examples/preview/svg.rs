@@ -103,7 +103,9 @@ pub fn encode(buf: &Buffer, title: &str) -> String {
                 continue;
             }
             if has(Modifier::UNDERLINED) {
-                rect(&mut ink, x, y + H - 2, columns * W, 1, fg);
+                // SGR 58 overrides the foreground color for the underline only.
+                let color = rgb(cell.underline_color, fg);
+                rect(&mut ink, x, y + H - 2, columns * W, 1, color);
             }
             if glyph.trim().is_empty() || fg == bg {
                 continue;
