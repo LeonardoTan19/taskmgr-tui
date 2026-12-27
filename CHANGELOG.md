@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.8](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.7...v0.3.8) - 2026-12-27
+
+### Added
+
+- *(network)* 添加隐藏未知连接的选项和快捷键
+
+### Fixed
+
+- *(i18n)* 显式引用高级设置翻译键并整理中英文条目顺序
+- *(terminal)* 退出时清理鼠标输入并在收到终止信号后恢复终端
+- *(preview)* SVG 预览使用单元格下划线颜色并重新生成 README 截图
+- *(startup)* 加强启动项并发写入保护，补全 Windows 启动项枚举和搜索
+
+### Other
+
+- *(ui)* 简化设置页布局并隐藏系统页连续重复的标签
+- 移除登录会话页及其数据采集和配置
+- 合并重复用例，精简导航、设置和启动项测试
+- *(ui)* 统一页签导航和小窗口布局处理
+- *(ui)* 将设置页融入公共布局，分离页面导航与数据采集
+- *(sources)* 减少进程、磁盘和网络采样开销，优化启动项查询与服务轮询
+
 ## [0.3.7](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.6...v0.3.7) - 2026-12-27
 
 ### Added
