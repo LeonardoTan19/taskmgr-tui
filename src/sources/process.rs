@@ -156,6 +156,7 @@ struct Details {
     pid: u32,
     system: System,
     last: Option<(u64, Instant)>,
+    last_disk: Option<[u64; 2]>,
 }
 
 impl Details {
@@ -164,6 +165,7 @@ impl Details {
             pid,
             system: System::new().ok()?,
             last: None,
+            last_disk: None,
         })
     }
 
@@ -174,15 +176,17 @@ impl Details {
         inspect: bool,
     ) -> Option<ProcessMetrics> {
         let previous = self.last.take();
+        let previous_disk = self.last_disk.take();
         let pid = sysinfo::Pid::from_u32(self.pid);
         let mut kind = ProcessRefreshKind::nothing()
             .without_tasks()
-            .with_exe(sysinfo::UpdateKind::Always)
-            .with_disk_usage();
+            .with_exe(sysinfo::UpdateKind::Always);
         if inspect {
             kind = kind
                 .with_cmd(sysinfo::UpdateKind::Always)
                 .with_cwd(sysinfo::UpdateKind::Always);
+        } else {
+            kind = kind.with_disk_usage();
         }
         let count =
             self.system
@@ -191,6 +195,9 @@ impl Details {
             return None;
         }
         let p = self.system.process(pid)?;
+        // Read before the final instance check. Generic Windows I/O includes
+        // non-disk operations and must not feed the interactive disk graph.
+        let disk = inspect.then(|| super::disk_reader()(self.pid));
         let instance = identify(ProcessKey {
             pid: self.pid,
             start_time: p.start_time(),
@@ -204,12 +211,22 @@ impl Details {
             .filter(|(id, _)| *id == instance)
             .map(|(_, t)| now.duration_since(t));
         let rate = |bytes: u64| crate::common::bytes_per_second(bytes.into(), elapsed?);
-        let io = p.disk_usage();
-        let read_bps = rate(io.read_bytes);
-        let write_bps = rate(io.written_bytes);
+        let (read_bps, write_bps, disk_error) = match disk {
+            Some(Ok(current)) => {
+                self.last_disk = Some(current);
+                let direction = |i: usize| rate(current[i].checked_sub(previous_disk?[i])?);
+                (direction(0), direction(1), None)
+            }
+            Some(Err(error)) => (None, None, Some(error)),
+            None => {
+                let io = p.disk_usage();
+                (rate(io.read_bytes), rate(io.written_bytes), None)
+            }
+        };
         Some(ProcessMetrics {
             profile: inspect.then(|| {
                 Box::new(crate::core::Profile {
+                    disk_error,
                     exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
                     read_bps,
                     write_bps,

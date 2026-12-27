@@ -114,17 +114,24 @@ fn open(pid: u32, access: u32) -> Result<OwnedHandle, u32> {
 
 // Generic process I/O also includes sockets and devices. Only publish disk
 // counters from the full process snapshot when the OS grants access.
-pub(crate) fn disk_reader() -> impl Fn(u32) -> Option<[u64; 2]> {
-    let rows = disk_snapshot().unwrap_or_default();
-    move |pid| rows.get(&pid).copied()
+pub(crate) fn disk_reader() -> impl Fn(u32) -> Result<[u64; 2], SourceError> {
+    let rows = disk_snapshot();
+    move |pid| {
+        rows.as_ref()
+            .map_err(|e| *e)?
+            .get(&pid)
+            .copied()
+            .ok_or(SourceError::Unavailable)
+    }
 }
 
-fn disk_snapshot() -> Option<std::collections::HashMap<u32, [u64; 2]>> {
+fn disk_snapshot() -> Result<std::collections::HashMap<u32, [u64; 2]>, SourceError> {
     use ntapi::ntexapi::{NtQuerySystemInformation, SystemFullProcessInformation};
+    use windows_sys::Win32::Foundation::{STATUS_ACCESS_DENIED, STATUS_PRIVILEGE_NOT_HELD};
     let mut buf = Vec::<u64>::new();
     for _ in 0..5 {
         let mut used = 0;
-        let bytes = u32::try_from(buf.len() * 8).ok()?;
+        let bytes = u32::try_from(buf.len() * 8).map_err(|_| SourceError::Io)?;
         let ptr = if bytes == 0 {
             std::ptr::null_mut()
         } else {
@@ -138,14 +145,17 @@ fn disk_snapshot() -> Option<std::collections::HashMap<u32, [u64; 2]>> {
             buf.resize((used as usize).div_ceil(8) + 8192, 0);
             continue;
         }
+        if matches!(status, STATUS_ACCESS_DENIED | STATUS_PRIVILEGE_NOT_HELD) {
+            return Err(SourceError::Denied);
+        }
         if status != 0 || used > bytes {
-            return None;
+            return Err(SourceError::Unavailable);
         }
         // SAFETY: used is bounded by the initialized allocation. Only read bytes.
         let data = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), used as usize) };
-        return parse_disks(data);
+        return parse_disks(data).ok_or(SourceError::Io);
     }
-    None
+    Err(SourceError::Unavailable)
 }
 
 fn parse_disks(mut data: &[u8]) -> Option<std::collections::HashMap<u32, [u64; 2]>> {

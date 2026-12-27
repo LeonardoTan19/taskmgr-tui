@@ -906,6 +906,7 @@ fn inspector_hides_arguments_and_copies_whole_wrapped_field() {
     let command = format!("demo --token=secret {}", "中文".repeat(48));
     item.metrics = Some(Box::new(crate::core::ProcessMetrics {
         profile: Some(Box::new(crate::core::Profile {
+            disk_error: None,
             exe: Some("/opt/demo".into()),
             cwd: Some("/tmp".into()),
             command: Some(command.clone()),
@@ -936,6 +937,26 @@ fn inspector_hides_arguments_and_copies_whole_wrapped_field() {
     page.handle(Processes(Clear));
     assert!(!page.inspecting());
     assert_eq!(page.selected(&data).unwrap().instance, Some(77));
+}
+
+#[test]
+fn inspector_reports_denied_disk_access_in_both_directions() {
+    use super::ProcessAction::*;
+    let mut item = row(42, 77);
+    item.metrics = Some(Box::new(crate::core::ProcessMetrics {
+        profile: Some(Box::new(crate::core::Profile {
+            disk_error: Some(SourceError::Denied),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }));
+    let data = snapshot(vec![item]);
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&data);
+    page.handle(PageAction::Processes(Inspect));
+    page.handle(PageAction::Processes(SectionNext));
+    let text = draw(&mut page, &data, 80, 15, None);
+    assert_eq!(text.matches(&SourceError::Denied.to_string()).count(), 2);
 }
 
 #[test]
@@ -1060,7 +1081,7 @@ fn inspector_buttons_follow_rendered_labels_and_resize() {
 #[test]
 fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
     use super::ProcessAction::*;
-    use crate::collect::traffic::Traffic;
+    use crate::collect::traffic::{TcpRates, Traffic};
     use PageAction::Processes;
     crate::i18n::select("en-US");
     let mut data = snapshot(vec![row(9, 77)]);
@@ -1070,6 +1091,7 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
     page.handle(Processes(SectionNext));
     let target = page.inspection().0.unwrap();
     let start = Instant::now();
+    let sample = |bps, partial| Ok(Some(TcpRates { bps, partial }));
     let mut show = |n, instance, rates| {
         data.traffic.state = SampleState::Ready;
         data.traffic.sampled_instant = Some(start + std::time::Duration::from_secs(n));
@@ -1081,11 +1103,16 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
         draw(&mut page, &data, 100, 15, None)
     };
     assert!(show(1, 77, Ok(None)).contains("TCP receive  —"));
-    let read = show(2, 77, Ok(Some([1024, 2048])));
+    let read = show(2, 77, sample([1024, 2048], false));
     assert!(read.contains("TCP receive  1.0 KiB/s") && read.contains("TCP send  2.0 KiB/s"));
-    assert!(show(3, 78, Ok(Some([8192, 1024]))).contains("TCP receive  1.0 KiB/s"));
-    assert!(show(4, 77, Ok(Some([2048, 4096]))).contains("TCP receive  2.0 KiB/s"));
+    assert!(show(3, 78, sample([8192, 1024], false)).contains("TCP receive  1.0 KiB/s"));
+    assert!(show(4, 77, sample([2048, 4096], false)).contains("TCP receive  2.0 KiB/s"));
     let failed = show(5, 77, Err(SourceError::Denied));
+    let partial = show(6, 77, sample([0, 2048], true));
+    assert!(
+        partial.contains("TCP receive  ~0.0 B/s") && partial.contains("TCP send  ~2.0 KiB/s"),
+        "{partial}"
+    );
     assert!(failed.contains("TCP receive  —") && failed.contains(&SourceError::Denied.to_string()));
 }
 
@@ -1304,6 +1331,45 @@ fn group_navigation_keeps_viewport_and_marks_partial_rates_independently() {
 }
 
 #[test]
+fn app_network_scope_survives_folding_and_filtering() {
+    use super::ProcessAction::Fold;
+    for (child_rate, partial, expected) in [
+        (None, false, "~0.0 B/s"),
+        (Some(1024), true, "~1.0 KiB/s"),
+        (Some(1024), false, "1.0 KiB/s"),
+    ] {
+        let mut parent = app_row(10, 10, None, true, None, "u");
+        let mut child = app_row(11, 11, Some(10), false, None, "u");
+        parent.metrics.as_mut().unwrap().network_bps = Some(0);
+        let metrics = child.metrics.as_mut().unwrap();
+        metrics.network_bps = child_rate;
+        metrics.network_partial = partial;
+        let data = snapshot(vec![parent, child]);
+        let mut page = ProcessPage::default();
+        page.set_mode(crate::config::ProcessMode::Apps);
+        page.on_snapshot(&data);
+        page.handle(PageAction::Home);
+        page.handle(PageAction::Processes(Fold));
+        assert_eq!(page.visible.len(), 1);
+        let check = |page: &mut ProcessPage| {
+            let text = draw(page, &data, 132, 22, None);
+            assert!(text.contains(expected), "{text}");
+            assert_eq!(text.contains('~'), expected.starts_with('~'));
+            assert_eq!(
+                page.rates.network,
+                u128::from(child_rate.unwrap_or_default())
+            );
+        };
+        check(&mut page);
+        for action in filter_actions("pid=10") {
+            page.handle(action);
+        }
+        assert_eq!(page.visible.len(), 2);
+        check(&mut page);
+    }
+}
+
+#[test]
 fn rate_sort_keeps_missing_last_and_filter_uses_bytes_per_second() {
     use super::tree::Sort;
     let mut a = row(1, 1);
@@ -1339,7 +1405,10 @@ fn io_headers_use_physical_device_peaks_and_expire_independently() {
     use crate::core::{DiskInfo, DiskKind, DiskLayout, NetworkInfo};
     use std::time::Duration;
     let mut page = ProcessPage::default();
-    let mut data = snapshot(vec![row(1, 1)]);
+    let mut data = snapshot(vec![
+        app_row(10, 10, None, true, None, "u"),
+        app_row(11, 11, Some(10), false, None, "u"),
+    ]);
     let disk = |kind, active_percent| DiskInfo {
         layout: DiskLayout {
             kind,
@@ -1371,6 +1440,12 @@ fn io_headers_use_physical_device_peaks_and_expire_independently() {
             .unwrap()
             .to_owned()
     };
+    let expanded = header(&mut page, &data);
+    page.set_mode(crate::config::ProcessMode::Apps);
+    page.handle(PageAction::Home);
+    page.handle(PageAction::Processes(super::ProcessAction::Fold));
+    assert_eq!(page.visible.len(), 1);
+    assert_eq!(expanded, header(&mut page, &data));
     for filter in ["", "missing"] {
         if !filter.is_empty() {
             for action in filter_actions(filter) {

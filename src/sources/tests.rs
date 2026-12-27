@@ -249,7 +249,7 @@ fn interactive_profile_is_targeted_and_independent_of_recording() {
         .unwrap();
     let profile = metrics.profile.as_ref().unwrap();
     assert!(profile.exe.is_some() && profile.command.is_some());
-    assert!(profile.read_bps.is_some());
+    assert_eq!(profile.read_bps.is_some(), profile.disk_error.is_none());
     assert!(metrics.read_bps.is_none());
     assert!(
         rows.iter()

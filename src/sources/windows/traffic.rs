@@ -1,5 +1,5 @@
 //! Query existing per-connection TCP statistics without enabling collection.
-use crate::core::SourceError;
+use crate::{core::SourceError, sources::TcpCounters};
 use std::{collections::HashMap, mem::offset_of, net::SocketAddr};
 use windows_sys::Win32::{
     Foundation::{ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_NOT_SUPPORTED},
@@ -7,7 +7,7 @@ use windows_sys::Win32::{
     Networking::WinSock::{AF_INET, AF_INET6, IN6_ADDR, IN6_ADDR_0},
 };
 
-pub(crate) type Counters = HashMap<(SocketAddr, SocketAddr, i64), [u64; 2]>;
+pub(crate) type SocketId = (SocketAddr, SocketAddr, i64);
 
 fn error(code: u32) -> SourceError {
     match code {
@@ -46,18 +46,18 @@ fn table(family: u16) -> Result<Vec<u64>, SourceError> {
     Err(SourceError::Unavailable)
 }
 
-pub(crate) fn sample(pid: u32) -> Result<Counters, SourceError> {
+pub(crate) fn sample(pid: u32) -> Result<TcpCounters, SourceError> {
     let mut out = sample_many([pid])?;
     out.remove(&pid).ok_or(SourceError::Unavailable)?
 }
 
 pub(crate) fn sample_many(
     pids: impl IntoIterator<Item = u32>,
-) -> Result<HashMap<u32, Result<Counters, SourceError>>, SourceError> {
+) -> Result<HashMap<u32, Result<TcpCounters, SourceError>>, SourceError> {
     use super::endpoints::{v4, v6};
     let mut out: HashMap<_, _> = pids
         .into_iter()
-        .map(|pid| (pid, Ok(Counters::new())))
+        .map(|pid| (pid, Ok(TcpCounters::default())))
         .collect();
     macro_rules! collect {
         ($family:ident,$table:ty,$ty:ty,$get:ident,$r:ident,$convert:expr) => {{
@@ -108,7 +108,7 @@ pub(crate) fn sample_many(
                     *result = Err(SourceError::Unavailable);
                     continue;
                 }
-                counters.insert(
+                counters.sockets.insert(
                     (local, remote, $r.liCreateTimestamp),
                     [rod.DataBytesIn, rod.DataBytesOut],
                 );
@@ -168,7 +168,8 @@ fn loopback_reports_existing_estats_or_explicit_unavailability() {
     let result = sample(std::process::id());
     match result {
         Ok(rows) => assert!(
-            rows.keys()
+            rows.sockets
+                .keys()
                 .any(|(local, remote, _)| *local == client.local_addr().unwrap()
                     && *remote == client.peer_addr().unwrap())
         ),

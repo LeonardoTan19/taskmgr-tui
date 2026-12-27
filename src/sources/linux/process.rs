@@ -87,9 +87,9 @@ fn boot_ticks() -> Option<u64> {
     Some(ts.tv_sec as u64 * hz as u64 + ts.tv_nsec as u64 * hz as u64 / 1_000_000_000)
 }
 
-pub(crate) fn disk_reader() -> impl Fn(u32) -> Option<[u64; 2]> {
+pub(crate) fn disk_reader() -> impl Fn(u32) -> Result<[u64; 2], SourceError> {
     |pid| {
-        let io = fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+        let io = fs::read_to_string(format!("/proc/{pid}/io")).map_err(crate::sources::io_error)?;
         let counter = |key: &str| {
             io.lines()
                 .find_map(|line| line.strip_prefix(key))?
@@ -97,7 +97,10 @@ pub(crate) fn disk_reader() -> impl Fn(u32) -> Option<[u64; 2]> {
                 .parse::<u64>()
                 .ok()
         };
-        Some([counter("read_bytes:")?, counter("write_bytes:")?])
+        Ok([
+            counter("read_bytes:").ok_or(SourceError::Io)?,
+            counter("write_bytes:").ok_or(SourceError::Io)?,
+        ])
     }
 }
 

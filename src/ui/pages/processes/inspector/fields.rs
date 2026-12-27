@@ -40,6 +40,12 @@ impl Inspector {
     }
 
     pub(super) fn performance(&self, width: usize) -> Vec<(&'static str, Option<String>)> {
+        let disk_error = self
+            .row
+            .metrics
+            .as_ref()
+            .and_then(|m| m.profile.as_ref()?.disk_error);
+        let partial_tcp = matches!(self.traffic.back(), Some((_, Some(sample))) if sample.partial);
         let labels = [
             "CPU",
             tr("table.columns.memory"),
@@ -62,17 +68,18 @@ impl Inspector {
                     self.traffic
                         .iter()
                         .skip(self.traffic.len().saturating_sub(width))
-                        .map(|(_, p)| p.map(|pair| pair[i - 4]))
+                        .map(|(_, p)| p.map(|sample| sample.bps[i - 4]))
                         .collect()
                 };
-                let latest = samples.last().copied().flatten().map_or_else(
-                    || "—".to_owned(),
-                    |v| match i {
-                        0 => format!("{:.2}%", v as f64 / 100.),
-                        1 => bytes(v),
-                        _ => crate::ui::text::rate(Some(v)),
-                    },
-                );
+                let mut latest = match (i, samples.last().copied().flatten()) {
+                    (0, Some(v)) => format!("{:.2}%", v as f64 / 100.),
+                    (1, Some(v)) => bytes(v),
+                    (2 | 3, None) => disk_error.map_or_else(|| "—".into(), |e| e.to_string()),
+                    (_, value) => crate::ui::text::rate(value),
+                };
+                if i >= 4 && partial_tcp {
+                    latest.insert(0, '~');
+                }
                 let plot = sparkline(&samples);
                 (label, Some(format!("{latest}  {plot}")))
             })

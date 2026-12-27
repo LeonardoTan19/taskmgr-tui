@@ -40,10 +40,18 @@ pub use platform::config_path;
 pub(crate) use platform::endpoints;
 pub(crate) use platform::process::disk_reader;
 pub(crate) use platform::traffic;
+
 use platform::{service, session, startup};
 
 use crate::core::{Change, Entry, ProcessRow, ProcessTarget, SourceError, Termination};
 use std::time::Instant;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TcpCounters {
+    pub sockets: std::collections::HashMap<traffic::SocketId, [u64; 2]>,
+    // Only a batch covering multiple processes can detect shared ownership.
+    pub shared: bool,
+}
 
 #[derive(Clone, Copy, Default)]
 pub enum ProcessDemand {

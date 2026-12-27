@@ -1,7 +1,7 @@
 use super::store::Inspection;
 use crate::{
     core::{ProcessTarget, SourceError},
-    sources::{self, traffic::Counters},
+    sources::{self, TcpCounters},
 };
 use std::{
     collections::HashMap,
@@ -14,7 +14,13 @@ use std::{
 pub struct Traffic {
     pub target: ProcessTarget,
     pub generation: u64,
-    pub rates: Result<Option<[u64; 2]>, SourceError>,
+    pub rates: Result<Option<TcpRates>, SourceError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcpRates {
+    pub bps: [u64; 2],
+    pub partial: bool,
 }
 
 impl super::worker::SampleSize for Traffic {
@@ -32,21 +38,24 @@ fn rates<K: Eq + Hash>(
     old: &HashMap<K, [u64; 2]>,
     new: &HashMap<K, [u64; 2]>,
     elapsed: Duration,
-) -> Option<[u64; 2]> {
+) -> Option<TcpRates> {
     let mut total = [0u128; 2];
-    let mut matched = old.is_empty() && new.is_empty();
+    let mut matched = 0;
     for (id, now) in new {
         let Some(last) = old.get(id) else { continue };
-        matched = true;
+        matched += 1;
         for i in 0..2 {
             total[i] += u128::from(now[i].checked_sub(last[i])?);
         }
     }
-    if !matched {
+    if matched == 0 && !(old.is_empty() && new.is_empty()) {
         return None;
     }
     let rate = |bytes| crate::common::bytes_per_second(bytes, elapsed);
-    Some([rate(total[0])?, rate(total[1])?])
+    Some(TcpRates {
+        bps: [rate(total[0])?, rate(total[1])?],
+        partial: matched != old.len() || matched != new.len(),
+    })
 }
 
 #[derive(Default)]
@@ -57,7 +66,7 @@ pub(super) struct ListRates {
 
 struct ListCounters {
     disk: Option<[u64; 2]>,
-    tcp: Option<Counters>,
+    tcp: Option<TcpCounters>,
 }
 
 impl ListRates {
@@ -86,7 +95,7 @@ impl ListRates {
             };
             let pid = row.key.pid;
             let current = ListCounters {
-                disk: disk(pid),
+                disk: disk(pid).ok(),
                 tcp: tcp.remove(&pid).and_then(Result::ok),
             };
             // The pid must still refer to the instance from the list scan.
@@ -104,13 +113,15 @@ impl ListRates {
                     .as_ref()
                     .zip(current.tcp.as_ref())
                     .and_then(|(a, b)| {
-                        let [rx, tx] = rates(a, b, dt)?;
-                        rx.checked_add(tx)
+                        let sample = rates(&a.sockets, &b.sockets, dt)?;
+                        let [rx, tx] = sample.bps;
+                        Some((rx.checked_add(tx)?, sample.partial || a.shared || b.shared))
                     });
                 if disk.is_some() || net.is_some() {
                     let m = row.metrics.get_or_insert_with(Default::default);
                     m.disk_bps = disk;
-                    m.network_bps = net;
+                    m.network_bps = net.map(|(bps, _)| bps);
+                    m.network_partial = net.is_some_and(|(_, partial)| partial);
                 }
             }
             next.insert(target, current);
@@ -122,7 +133,7 @@ impl ListRates {
 pub(super) fn sampler(
     request: Arc<Mutex<Inspection>>,
 ) -> impl FnMut(Duration) -> Result<Traffic, SourceError> {
-    let mut previous: Option<(u64, Instant, Counters)> = None;
+    let mut previous: Option<(u64, Instant, TcpCounters)> = None;
     move |interval| {
         let (target, generation) = {
             let r = request.lock().unwrap();
@@ -143,7 +154,7 @@ pub(super) fn sampler(
                 if id != generation || !super::diff::continuous(dt, interval) {
                     return None;
                 }
-                rates(&old, &counters, dt)
+                rates(&old.sockets, &counters.sockets, dt)
             });
             previous = Some((generation, now, counters));
             Ok(result)
@@ -201,14 +212,54 @@ mod tests {
     }
 
     #[test]
+    fn short_connections_do_not_turn_an_unknown_delta_into_zero() {
+        let dt = Duration::from_secs(1);
+        let empty = HashMap::new();
+        let one = HashMap::from([(1, [100, 200])]);
+        let other = HashMap::from([(2, [100, 200])]);
+        let both = HashMap::from([(1, [100, 200]), (2, [100, 200])]);
+        for (a, b) in [(&empty, &one), (&one, &empty), (&one, &other)] {
+            assert_eq!(rates(a, b, dt), None);
+        }
+        for (a, b) in [(&one, &both), (&both, &one)] {
+            assert_eq!(
+                rates(a, b, dt),
+                Some(TcpRates {
+                    bps: [0, 0],
+                    partial: true
+                })
+            );
+        }
+        assert_eq!(
+            rates(&empty, &empty, dt),
+            Some(TcpRates {
+                bps: [0, 0],
+                partial: false
+            })
+        );
+    }
+
+    #[test]
     fn only_surviving_sockets_contribute_and_resets_leave_gaps() {
         let old = HashMap::from([(1, [10, 90]), (2, [5000, 6000]), (3, [1, 1])]);
         let new = HashMap::from([(1, [50, 100]), (4, [9999, 9999]), (3, [5, 1])]);
         let dt = Duration::from_millis(500);
-        assert_eq!(rates(&old, &new, dt), Some([88, 20]));
+        assert_eq!(
+            rates(&old, &new, dt),
+            Some(TcpRates {
+                bps: [88, 20],
+                partial: true
+            })
+        );
         assert_eq!(rates(&new, &old, dt), None);
         assert_eq!(rates(&old, &HashMap::new(), dt), None);
-        assert_eq!(rates(&new, &new, dt), Some([0, 0]));
+        assert_eq!(
+            rates(&new, &new, dt),
+            Some(TcpRates {
+                bps: [0, 0],
+                partial: false
+            })
+        );
         assert_eq!(rates(&new, &new, Duration::ZERO), None);
     }
 }

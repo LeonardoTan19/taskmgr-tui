@@ -41,6 +41,7 @@ pub struct ProcessMetrics {
     // List rates have a separate baseline from inspection and recording.
     pub disk_bps: Option<u64>,
     pub network_bps: Option<u64>,
+    pub network_partial: bool,
     pub profile: Option<Box<Profile>>,
     pub application: Option<Application>,
     pub exe: Option<String>,
@@ -49,8 +50,9 @@ pub struct ProcessMetrics {
     pub write_bps: Option<u64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Profile {
+    pub disk_error: Option<super::SourceError>,
     pub exe: Option<String>,
     pub read_bps: Option<u64>,
     pub write_bps: Option<u64>,

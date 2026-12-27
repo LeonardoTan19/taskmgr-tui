@@ -294,7 +294,10 @@ fn process_row(
     let mut cells = vec![Cell::from(name)];
     for column in &columns[1..] {
         let value = column.field.value(row);
-        let partial = value.is_some() && group.is_some_and(|g| g.partial.contains(&column.field));
+        let partial = value.is_some()
+            && (group.is_some_and(|g| g.partial.contains(&column.field))
+                || (column.field == Sort::Network
+                    && row.metrics.as_ref().is_some_and(|m| m.network_partial)));
         let muted = ratatui::style::Style::new().fg(MUTED);
         let share =
             |v: u64, total: u128| palette().resource(Some(100. * v as f32 / total.max(1) as f32));

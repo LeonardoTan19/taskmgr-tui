@@ -1,6 +1,6 @@
 //! TCP payload counters in the current network namespace. Join socket
 //! inodes to one SOCK_DIAG dump for the requested processes.
-use crate::core::SourceError;
+use crate::{core::SourceError, sources::TcpCounters};
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) type Counters = HashMap<u64, [u64; 2]>;
+pub(crate) type SocketId = u64;
 
 fn sockets(pid: u32) -> Result<HashSet<u64>, SourceError> {
     let mut ids = HashSet::new();
@@ -31,14 +31,14 @@ fn sockets(pid: u32) -> Result<HashSet<u64>, SourceError> {
     Ok(ids)
 }
 
-pub(crate) fn sample(pid: u32) -> Result<Counters, SourceError> {
+pub(crate) fn sample(pid: u32) -> Result<TcpCounters, SourceError> {
     let mut out = sample_many([pid])?;
     out.remove(&pid).ok_or(SourceError::Unavailable)?
 }
 
 pub(crate) fn sample_many(
     pids: impl IntoIterator<Item = u32>,
-) -> Result<HashMap<u32, Result<Counters, SourceError>>, SourceError> {
+) -> Result<HashMap<u32, Result<TcpCounters, SourceError>>, SourceError> {
     let ns = fs::read_link("/proc/self/ns/net").map_err(crate::sources::io_error)?;
     let mut owned = HashMap::<u64, Vec<u32>>::new();
     let mut out = HashMap::new();
@@ -57,7 +57,7 @@ pub(crate) fn sample_many(
                 for id in ids {
                     owned.entry(id).or_default().push(pid);
                 }
-                Counters::new()
+                TcpCounters::default()
             }),
         );
     }
@@ -138,7 +138,7 @@ fn parse(
     mut data: &[u8],
     seq: i32,
     owned: &HashMap<u64, Vec<u32>>,
-    out: &mut HashMap<u32, Result<Counters, SourceError>>,
+    out: &mut HashMap<u32, Result<TcpCounters, SourceError>>,
 ) -> Result<bool, SourceError> {
     while !data.is_empty() {
         let len = u32::from_ne_bytes(read(data, 0)?) as usize;
@@ -199,7 +199,8 @@ fn parse(
             };
             if let Some(bytes) = counters {
                 if let Ok(rows) = result {
-                    rows.insert(cookie, bytes);
+                    rows.shared |= owners.len() > 1;
+                    rows.sockets.insert(cookie, bytes);
                 }
             } else {
                 *result = Err(SourceError::Unsupported);
@@ -230,9 +231,10 @@ mod tests {
         client.read_exact(&mut [0; 123]).unwrap();
         let after = sample(std::process::id()).unwrap();
         let deltas: Vec<_> = after
+            .sockets
             .iter()
             .filter_map(|(cookie, now)| {
-                let old = before.get(cookie)?;
+                let old = before.sockets.get(cookie)?;
                 Some([now[0].checked_sub(old[0])?, now[1].checked_sub(old[1])?])
             })
             .collect();
@@ -240,13 +242,50 @@ mod tests {
         assert!(deltas.contains(&[123, 4096]), "{deltas:?}");
     }
     #[test]
+    fn inherited_tcp_socket_marks_both_processes_without_splitting_bytes() {
+        use std::process::{Command, Stdio};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let mut child = Command::new("sleep")
+            .arg("15")
+            .stdin(Stdio::from(OwnedFd::from(client.try_clone().unwrap())))
+            .spawn()
+            .unwrap();
+        let pid = std::process::id();
+        let child_pid = child.id();
+        let before = sample_many([pid, child_pid]);
+        client.write_all(&[1; 1024]).unwrap();
+        server.read_exact(&mut [0; 1024]).unwrap();
+        let after = sample_many([pid, child_pid]);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let before = before.unwrap();
+        let after = after.unwrap();
+        let child = after[&child_pid].as_ref().unwrap();
+        let parent = after[&pid].as_ref().unwrap();
+        assert!(parent.shared && child.shared);
+        assert_eq!(child.sockets.len(), 1);
+        let (cookie, bytes) = child.sockets.iter().next().unwrap();
+        assert_eq!(parent.sockets[cookie], *bytes);
+        assert_eq!(
+            bytes[1] - before[&child_pid].as_ref().unwrap().sockets[cookie][1],
+            1024
+        );
+        assert!(sample(pid).unwrap().sockets.contains_key(cookie));
+    }
+
+    #[test]
     fn closed_sockets_and_missing_tcp_info_do_not_invalidate_other_processes() {
         let mut frame = [0u8; 88];
         frame[..4].copy_from_slice(&88u32.to_ne_bytes());
         frame[4..6].copy_from_slice(&20u16.to_ne_bytes());
         frame[84..].copy_from_slice(&42u32.to_ne_bytes());
         let owners = HashMap::from([(42, vec![1])]);
-        let mut out = HashMap::from([(1, Ok(Counters::new())), (2, Ok(Counters::new()))]);
+        let mut out = HashMap::from([
+            (1, Ok(TcpCounters::default())),
+            (2, Ok(TcpCounters::default())),
+        ]);
         frame[17] = 7;
         parse(&frame, 0, &owners, &mut out).unwrap();
         assert!(out[&1].is_ok());

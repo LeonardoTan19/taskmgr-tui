@@ -106,6 +106,7 @@ impl View {
                         partial.push(field);
                     }
                 }
+                metrics.network_partial |= row.metrics.as_ref().is_some_and(|m| m.network_partial);
                 total.memory_bytes = total.memory_bytes.saturating_add(row.memory_bytes);
             }
             total.metrics = Some(Box::new(metrics));

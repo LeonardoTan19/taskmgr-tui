@@ -157,6 +157,10 @@ mod tests {
         assert_eq!(row.local, "[::1]:8080".parse().unwrap());
         assert_eq!(row.remote, None);
         assert!(row.owners.is_empty());
+        let mut visible = row.into_rows();
+        let endpoint = visible.next().unwrap();
+        assert_eq!(endpoint.local, "[::1]:8080".parse().unwrap());
+        assert!(endpoint.owner.is_none() && visible.next().is_none());
         assert!(parse("0: incomplete", Protocol::Tcp).is_none());
     }
 }

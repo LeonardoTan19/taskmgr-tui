@@ -36,7 +36,7 @@ pub(super) struct Inspector {
     tabs: Vec<(Rect, Section)>,
     revealed: bool,
     history: VecDeque<(Instant, [Option<u64>; 4])>,
-    traffic: VecDeque<(Instant, Option<[u64; 2]>)>,
+    traffic: VecDeque<(Instant, Option<crate::collect::traffic::TcpRates>)>,
     traffic_error: Option<crate::core::SourceError>,
     connections: DomainView<Vec<EndpointRow>>,
     endpoints: EntryList<EndpointRow>,

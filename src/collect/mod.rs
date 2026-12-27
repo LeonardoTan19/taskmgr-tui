@@ -9,3 +9,6 @@ mod worker;
 pub use sampler::{Sampler, SamplingConfig};
 pub(crate) use store::same_data;
 pub use store::{DomainView, SampleState, Snapshot, Store};
+
+#[cfg(test)]
+mod io_experiment;
