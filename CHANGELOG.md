@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.7](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.6...v0.3.7) - 2026-12-27
+
+### Added
+
+- *(ui)* unify text editing and improve navigation and compact charts
+- *(collect)* 支持 GPU 按需采样并在恢复时重建利用率基线
+- *(collect)* 支持为服务、登录会话和启动项配置按需刷新
+- *(system)* 显示虚拟化环境和 CPU 插槽，支持展开核心拓扑
+- *(ui)* 统一性能页与系统信息页的存储分组，默认折叠分区和辅助挂载
+- *(ui)* 新增系统信息页，缓存静态信息并支持跳转到设备性能曲线
+- *(ui)* 性能页新增逻辑处理器网格，紧凑布局显示资源读数与趋势
+- *(ui)* 优化性能页磁盘层级与资源读数，平滑采样间曲线并统一页面分隔线
+- *(processes)* 在 Linux 和 Windows 显示磁盘与网络利用率并为进程速率着色
+- *(processes)* 增加磁盘与网络速率列，稳定分组滚动并恢复性能图点阵
+
+### Fixed
+
+- *(processes)* 统一进程磁盘计数来源并标记 TCP 统计不全和共享归属
+
+### Other
+
+- *(ui)* 修正彩色模式下图表网格的行号并排序翻译键
+- 精简 README 和按键手册，梳理产品方向与架构设计
+- *(ui)* 将采样、日志和快捷键收进高级设置并移除全局语言切换键
+- *(ui)* 进程详情与网络页共用端点表格并复核订阅版本
+- *(ui)* 移除进程快速查看面板，默认按 Enter 打开完整详情
+- *(ui)* 将系统信息并入性能页并精简主导航
+- *(windows)* 验证默认进程页不触发启动项 PowerShell 枚举
+- 明确实时监控精简计划与按需采样架构
+- *(metrics)* 统一资源指标计算与显示，保留性能曲线中的缺失读数
+
 ## [0.3.6](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.5...v0.3.6) - 2026-12-26
 
 ### Added
