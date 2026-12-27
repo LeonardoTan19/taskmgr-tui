@@ -1,4 +1,4 @@
-use super::{Inspector, Section};
+use super::Inspector;
 use crate::{
     common::{bytes, local_time},
     i18n::tr,
@@ -6,30 +6,7 @@ use crate::{
 };
 
 impl Inspector {
-    pub(super) fn section_fields(&self, width: usize) -> Vec<(&'static str, Option<String>)> {
-        match self.section {
-            Section::Overview => self.overview(),
-            Section::Performance => self.performance(width.saturating_sub(24).max(4)),
-            Section::Connections => self
-                .connections
-                .iter()
-                .flat_map(|rows| rows.iter())
-                .map(|r| {
-                    (
-                        r.protocol_label(),
-                        Some(format!(
-                            "{}  {}  {}",
-                            r.local,
-                            r.remote.map(|a| a.to_string()).unwrap_or_default(),
-                            r.tcp_state.unwrap_or_default()
-                        )),
-                    )
-                })
-                .collect(),
-        }
-    }
-
-    fn overview(&self) -> Vec<(&'static str, Option<String>)> {
+    pub(super) fn overview(&self) -> Vec<(&'static str, Option<String>)> {
         let r = &self.row;
         let metrics = r.metrics.as_deref();
         let profile = metrics.and_then(|m| m.profile.as_deref());
@@ -62,7 +39,7 @@ impl Inspector {
         ]
     }
 
-    fn performance(&self, width: usize) -> Vec<(&'static str, Option<String>)> {
+    pub(super) fn performance(&self, width: usize) -> Vec<(&'static str, Option<String>)> {
         let labels = [
             "CPU",
             tr("table.columns.memory"),

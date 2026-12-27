@@ -1,3 +1,4 @@
+mod endpoint;
 mod entry;
 use super::data_table::{DataTable, Heading, Order, TableEvent};
 use super::{
@@ -196,6 +197,10 @@ impl<T: ListRow> EntryList<T> {
             confirming,
         )
     }
+    pub fn header_at(&self, x: u16, y: u16) -> Option<Rect> {
+        super::input::Regions::at(&self.table, x, y)
+    }
+
     fn apply(&mut self, event: TableEvent, rows: &[T]) {
         match event {
             TableEvent::Sort => self.sort_and_restore(rows),
@@ -212,6 +217,31 @@ impl<T: ListRow> EntryList<T> {
             self.apply(event, &rows);
         }
         true
+    }
+
+    /// Render only the table so an embedded list can keep its own page controls.
+    pub fn draw_table(
+        &mut self,
+        frame: &mut Frame<'_>,
+        body: Rect,
+        rows: &[T],
+        columns: T::Layout,
+    ) {
+        let count = self.visible.len();
+        let (area, range, selected) =
+            self.table
+                .viewport(frame, body, count, self.index, self.selected.is_some());
+        let columns = T::columns(columns, area.width);
+        let lines = self.visible[range]
+            .iter()
+            .map(|&i| Row::new(columns.iter().map(|c| (c.cell)(&rows[i], c.heading.width))));
+        self.table.draw(
+            frame,
+            area,
+            columns.iter().map(|c| c.heading),
+            lines,
+            selected,
+        );
     }
 
     /// Return the footer for page-specific overlays unless the editor owns it.
@@ -252,20 +282,7 @@ impl<T: ListRow> EntryList<T> {
             body.y += 1;
             body.height -= 1;
         }
-        let (area, range, selected) =
-            self.table
-                .viewport(frame, body, count, self.index, self.selected.is_some());
-        let columns = T::columns(columns, area.width);
-        let lines = self.visible[range]
-            .iter()
-            .map(|&i| Row::new(columns.iter().map(|c| (c.cell)(&rows[i], c.heading.width))));
-        self.table.draw(
-            frame,
-            area,
-            columns.iter().map(|c| c.heading),
-            lines,
-            selected,
-        );
+        self.draw_table(frame, body, rows, columns);
         let selected = self.selected_row(rows);
         Footer {
             status,

@@ -3,15 +3,17 @@ mod view;
 
 use super::ProcessAction;
 use crate::{
-    collect::{SampleState, Snapshot},
+    collect::{DomainView, SampleState, Snapshot},
     core::{EndpointRow, ProcessRow, ProcessTarget},
     ui::{
         PageAction,
-        widgets::{scroll::ScrollArea, selection, shortcuts},
+        widgets::{
+            entry_list::EntryList, input::Regions, scroll::ScrollArea, selection, shortcuts,
+        },
     },
 };
 use ratatui::layout::Rect;
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{collections::VecDeque, time::Instant};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Section {
@@ -36,7 +38,8 @@ pub(super) struct Inspector {
     history: VecDeque<(Instant, [Option<u64>; 4])>,
     traffic: VecDeque<(Instant, Option<[u64; 2]>)>,
     traffic_error: Option<crate::core::SourceError>,
-    connections: Option<Arc<Vec<EndpointRow>>>,
+    connections: DomainView<Vec<EndpointRow>>,
+    endpoints: EntryList<EndpointRow>,
     cursor: usize,
     offset: usize,
     height: usize,
@@ -61,7 +64,8 @@ impl Inspector {
             tabs: Vec::with_capacity(3),
             revealed: false,
             history: Default::default(),
-            connections: None,
+            connections: Default::default(),
+            endpoints: Default::default(),
             traffic: Default::default(),
             traffic_error: None,
             cursor: 0,
@@ -135,7 +139,8 @@ impl Inspector {
         }
         self.state = State::Live;
         if self.section == Section::Connections && snapshot.endpoints.state == SampleState::Ready {
-            self.connections.clone_from(&snapshot.endpoints.data);
+            self.connections.clone_from(&snapshot.endpoints);
+            self.endpoints.update(&self.connections);
         }
         // Network and process workers have independent sample clocks.
         if let Some(sample) = &snapshot.traffic.data
@@ -172,6 +177,12 @@ impl Inspector {
     }
 
     pub fn copy(&self) -> Option<String> {
+        if self.section == Section::Connections {
+            return self
+                .endpoints
+                .selected(&self.connections)
+                .map(EndpointRow::search_summary);
+        }
         self.fields.get(*self.lines.get(self.cursor)?)?.clone()
     }
 
@@ -189,6 +200,15 @@ impl Inspector {
     }
 
     pub fn input<'a>(&'a self, shortcuts: &'a shortcuts::Shortcuts) -> crate::ui::PageInput<'a> {
+        if self.section == Section::Connections && self.endpoints.position().1 > 0 {
+            return crate::ui::PageInput {
+                shortcuts,
+                regions: Some(self),
+                ..self
+                    .endpoints
+                    .input(crate::config::keys::Focus::Inspector, false)
+            };
+        }
         crate::ui::PageInput {
             scroll: Some(&self.scroll),
             regions: Some(&self.tabs),
@@ -204,6 +224,9 @@ impl Inspector {
         {
             self.switch_section(self.tabs[i].1);
             return true;
+        }
+        if self.section == Section::Connections {
+            return self.endpoints.position().1 > 0 && self.endpoints.mouse(event);
         }
         let Some(hit) = self.scroll.hit(event, self.cursor) else {
             return false;
@@ -229,6 +252,12 @@ impl Inspector {
                 self.revealed = !self.revealed;
                 self.fields.clear();
             }
+            _ if self.section == Connections => {
+                // Keep left/right for section switching even at the first row.
+                if action != PageAction::Up || self.endpoints.position().0 > 1 {
+                    self.endpoints.handle(action, &self.connections);
+                }
+            }
             _ => {
                 if let Some(index) =
                     selection::navigate(action, self.cursor, true, self.lines.len(), self.height)
@@ -237,5 +266,13 @@ impl Inspector {
                 }
             }
         }
+    }
+}
+
+impl Regions for Inspector {
+    fn at(&self, x: u16, y: u16) -> Option<Rect> {
+        self.tabs
+            .at(x, y)
+            .or_else(|| self.endpoints.header_at(x, y))
     }
 }

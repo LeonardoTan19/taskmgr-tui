@@ -159,7 +159,25 @@ impl Inspector {
     /// Return the clickable part of the command label when it is on screen.
     fn draw_fields(&mut self, frame: &mut Frame<'_>, area: Rect) -> Option<Rect> {
         let width = usize::from(area.width.saturating_sub(2));
-        let fields = self.section_fields(width);
+        let fields = match self.section {
+            Section::Overview => self.overview(),
+            Section::Performance => self.performance(width.saturating_sub(24).max(4)),
+            Section::Connections => {
+                let rows = self
+                    .connections
+                    .data
+                    .as_deref()
+                    .map_or(&[][..], Vec::as_slice);
+                if rows.is_empty() {
+                    if self.connections.data.is_some() || self.state != State::Live {
+                        frame.render_widget(tr("table.empty"), area);
+                    }
+                } else {
+                    self.endpoints.draw_table(frame, area, rows, ());
+                }
+                return None;
+            }
+        };
         self.fields.clear();
         self.lines.clear();
         let mut lines = Vec::new();
@@ -195,14 +213,6 @@ impl Inspector {
         self.offset = selection::offset(self.offset, self.cursor, lines.len(), self.height);
         if let Some(line) = lines.get_mut(self.cursor) {
             *line = std::mem::take(line).bg(palette().selection);
-        } else {
-            lines.push(Line::from(
-                if self.connections.is_some() || self.state != State::Live {
-                    tr("table.empty")
-                } else {
-                    tr("sampling.loading")
-                },
-            ));
         }
         frame.render_widget(
             Paragraph::new(

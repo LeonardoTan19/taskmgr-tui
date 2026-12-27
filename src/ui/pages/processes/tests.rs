@@ -1464,3 +1464,73 @@ fn resource_columns_keep_their_order_and_width_at_breakpoints() {
         }
     }
 }
+
+#[test]
+fn connection_table_matches_network_tracks_selection_and_freezes_on_reuse() {
+    use super::ProcessAction::{Inspect, SectionNext, SectionPrevious};
+    use crate::{
+        core::{EndpointRow, Owner, Protocol},
+        ui::{Pages, Tab, testing::mouse},
+    };
+    use PageAction::Processes;
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    crate::i18n::select("en-US");
+    let endpoint = |port| EndpointRow {
+        protocol: Protocol::Tcp,
+        local: ([127, 0, 0, 1], port).into(),
+        remote: Some("[2001:db8:abcd:ffff::1]:65535".parse().unwrap()),
+        tcp_state: Some("ESTABLISHED"),
+        owner: Some(Owner {
+            pid: 42,
+            name: Some("demo".into()),
+        }),
+    };
+    let mut data = snapshot(vec![row(42, 7)]);
+    data.endpoints.state = SampleState::Ready;
+    data.endpoints.data = Some(vec![endpoint(8081), endpoint(8080)].into());
+    let mut page = ProcessPage::default();
+    page.on_snapshot(&data);
+    page.handle(Processes(Inspect));
+    page.handle(Processes(SectionPrevious));
+    let mut network = Pages::default();
+    network.switch_to(Tab::Network);
+    for width in [120, 65, 48, 26] {
+        let mut term = test_terminal(width, 12);
+        network.show(&mut term, &PageCtx::read_only(&data));
+        let detail = render_terminal(&mut page, &data, width, 12, None);
+        for y in 1..=3 {
+            for x in 0..width {
+                assert_eq!(
+                    term.backend().buffer()[(x, y)].symbol(),
+                    detail.backend().buffer()[(x, y + 1)].symbol(),
+                    "{width} at {x},{y}"
+                );
+            }
+        }
+    }
+    let copy = |p: &ProcessPage| p.inspector.as_ref().unwrap().copy().unwrap();
+    assert_eq!(copy(&page), endpoint(8081).search_summary());
+    let text = draw(&mut page, &data, 120, 12, None);
+    assert!(text.contains("ESTABLISHED") && text.contains("demo") && text.contains("65535"));
+    assert!(page.input().body(9, 2).is_some());
+    assert!(page.mouse(mouse(Down(Left), 9, 2)));
+    let sorted = draw(&mut page, &data, 120, 12, None);
+    assert!(sorted.find("8080").unwrap() < sorted.find("8081").unwrap());
+    assert_eq!(copy(&page), endpoint(8081).search_summary());
+    page.handle(PageAction::Up);
+    page.handle(PageAction::Up);
+    assert_eq!(copy(&page), endpoint(8080).search_summary());
+    page.handle(Processes(SectionNext));
+    assert!(!page.inspection().1);
+    page.handle(Processes(SectionPrevious));
+    data.endpoints.data = Some(vec![endpoint(8080), endpoint(8081)].into());
+    assert!(draw(&mut page, &data, 22, 5, None).contains("8080"));
+    assert_eq!(copy(&page), endpoint(8080).search_summary());
+    let mut reused = snapshot(vec![row(42, 8)]);
+    reused.endpoints.state = SampleState::Ready;
+    reused.endpoints.data = Some(vec![endpoint(9999)].into());
+    let frozen = draw(&mut page, &reused, 120, 12, None);
+    assert!(frozen.contains("8080") && !frozen.contains("9999"));
+    assert_eq!(page.inspection(), (None, false));
+    assert_eq!(copy(&page), endpoint(8080).search_summary());
+}

@@ -15,9 +15,12 @@ pub(super) fn sample() -> Result<Vec<EndpointRow>, SourceError> {
 pub(super) fn sample_with_inspection(
     inspection: &std::sync::Mutex<super::store::Inspection>,
 ) -> Result<Vec<EndpointRow>, SourceError> {
-    let target = {
+    let (target, generation) = {
         let request = inspection.lock().unwrap();
-        request.target.filter(|_| request.connections)
+        (
+            request.target.filter(|_| request.connections),
+            request.generation,
+        )
     };
     let Some(target) = target else {
         return sample();
@@ -37,7 +40,7 @@ pub(super) fn sample_with_inspection(
         Err(error) => Err(*error),
     };
     let mut request = inspection.lock().unwrap();
-    if request.target == Some(target) && request.connections {
+    if request.generation == generation && request.target == Some(target) && request.connections {
         let view = &mut request.endpoints;
         match filtered {
             Ok(rows) => {
