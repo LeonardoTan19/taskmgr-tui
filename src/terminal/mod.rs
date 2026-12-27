@@ -2,10 +2,11 @@
 use std::{
     io::{self, IsTerminal, stdout},
     ops::{Deref, DerefMut},
+    time::{Duration, Instant},
 };
 
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{self, DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{
         EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -17,7 +18,8 @@ use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
 pub struct Session {
     // Drop the terminal first so ratatui restores its cursor on the alternate screen.
     terminal: DefaultTerminal,
-    _guard: Restore,
+    guard: Restore,
+    interrupted: Box<dyn Fn() -> bool>,
 }
 
 struct Restore {
@@ -30,6 +32,8 @@ pub fn init(mouse: bool) -> io::Result<Session> {
         return Err(io::Error::other("请在交互式终端中启动 taskmgr-tui"));
     }
 
+    // Register before changing terminal modes so signals during setup are safe.
+    let interrupted = Box::new(crate::sources::interrupt()?);
     let disable_raw = !is_raw_mode_enabled()?;
     if disable_raw {
         enable_raw_mode()?;
@@ -44,15 +48,52 @@ pub fn init(mouse: bool) -> io::Result<Session> {
     let terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
     Ok(Session {
         terminal,
-        _guard: guard,
+        guard,
+        interrupted,
     })
+}
+
+impl Session {
+    pub(crate) fn interrupted(&self) -> bool {
+        (self.interrupted)()
+    }
+
+    pub(crate) fn stop_mouse(&mut self) {
+        self.guard.stop_mouse();
+    }
+}
+
+impl Restore {
+    fn stop_mouse(&mut self) {
+        if !self.mouse {
+            return;
+        }
+        if execute!(stdout(), DisableMouseCapture).is_ok() {
+            self.mouse = false;
+        }
+
+        // Reports already in flight can otherwise reach the shell. Allow a
+        // short quiet period, with a deadline even if input keeps arriving.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(50)
+            && matches!(event::poll(Duration::from_millis(10)), Ok(true))
+        {
+            if event::read().is_err() {
+                break;
+            }
+        }
+        // An edge-triggered poll can miss bytes left behind a full read buffer.
+        #[cfg(target_os = "linux")]
+        // SAFETY: stdin is the terminal checked in init, still in raw mode.
+        unsafe {
+            libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
+        }
+    }
 }
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        if self.mouse {
-            let _ = execute!(stdout(), DisableMouseCapture);
-        }
+        self.stop_mouse();
         let _ = execute!(stdout(), LeaveAlternateScreen);
         if self.disable_raw {
             let _ = disable_raw_mode();

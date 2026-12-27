@@ -5,8 +5,12 @@ use std::{
 
 #[cfg(target_os = "linux")]
 pub fn interrupt() -> io::Result<impl Fn() -> bool> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+
     let stop = std::sync::Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone())?;
+    for signal in [SIGINT, SIGTERM, SIGHUP, SIGQUIT] {
+        signal_hook::flag::register(signal, stop.clone())?;
+    }
     Ok(move || stop.load(Ordering::Relaxed))
 }
 #[cfg(windows)]

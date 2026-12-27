@@ -1,8 +1,7 @@
 use super::{Playback, analysis, reader::Frame};
-use crate::i18n::tr;
+use crate::{i18n::tr, terminal::Session};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
-    DefaultTerminal,
     layout::{Constraint, Layout},
     style::Stylize,
     widgets::Paragraph,
@@ -27,7 +26,7 @@ fn details(frame: &Frame) -> Vec<String> {
 }
 
 impl Playback {
-    pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+    pub fn run(&mut self, terminal: &mut Session) -> io::Result<()> {
         let rec = &mut self.primary;
         let last = rec.count - 1;
         let mut index = rec.lower_bound(*self.range.start())?.min(last);
@@ -41,7 +40,7 @@ impl Playback {
         let mut position = frame.ms as f64;
         let mut updated = Instant::now();
         let mut upcoming = None;
-        loop {
+        while !terminal.interrupted() {
             let status = self.primary.status("A");
             let title = format!(
                 "{}  {}/{}  {} ms  {} {speed}×  [{}–{} ms] {}",
@@ -96,6 +95,12 @@ impl Playback {
                         playing = index < last;
                     }
                     continue;
+                }
+            } else {
+                while !event::poll(Duration::from_millis(100))? {
+                    if terminal.interrupted() {
+                        return Ok(());
+                    }
                 }
             }
             let Event::Key(key) = event::read()? else {

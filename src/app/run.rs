@@ -10,10 +10,10 @@ use crate::{
     commands::Executor,
     config::Settings,
     events::{self, Input},
+    terminal::Session,
     ui::PageCtx,
 };
 use crossterm::event::MouseEventKind;
-use ratatui::DefaultTerminal;
 
 use super::{
     dispatch::{Effect, State},
@@ -23,7 +23,7 @@ use super::{
 };
 
 pub fn run(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Session,
     settings: Settings,
     cli: &crate::cli::Cli,
     path: Option<&std::path::Path>,
@@ -55,7 +55,7 @@ pub fn run(
 }
 
 fn run_loop(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut Session,
     sampler: &Sampler,
     executor: &Executor,
     cli: &crate::cli::Cli,
@@ -96,7 +96,7 @@ fn run_loop(
     let mut applications = None;
     let mut inspection = (None, false);
     let mut pending_input: Option<(&str, Instant)> = None;
-    loop {
+    while !terminal.interrupted() {
         let now = Instant::now();
         if notice.as_ref().is_some_and(|(_, end)| *end <= now) {
             notice = None;
@@ -236,13 +236,7 @@ fn run_loop(
         pending_input = Some((input.kind(), received));
         dirty = true;
         let message = match state.dispatch(action, executor.is_readonly()) {
-            Effect::Quit => {
-                executor.set_readonly(true);
-                if let Some(mut recording) = state.recording.take() {
-                    recording.stop()?;
-                }
-                return Ok(());
-            }
+            Effect::Quit => break,
             Effect::Record { process } => state.toggle_recording(process, sampler, &settings),
             Effect::Copy(text) => {
                 use crossterm::clipboard::CopyToClipboard;
@@ -281,4 +275,11 @@ fn run_loop(
         };
         notice = Some((message, Instant::now() + Duration::from_secs(3)));
     }
+
+    executor.set_readonly(true);
+    terminal.stop_mouse();
+    if let Some(mut recording) = state.recording.take() {
+        recording.stop()?;
+    }
+    Ok(())
 }
