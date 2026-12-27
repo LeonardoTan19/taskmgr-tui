@@ -736,9 +736,33 @@ fn compact_headers_keep_readings_and_trends_above_the_main_chart() {
         assert!(screen.contains("-60s"));
         let short = render(&mut page, &s, 80, 18);
         assert!(short.contains("64.0%"), "{short}");
+        let mut terminal = test_terminal(80, 16);
+        let rendered = terminal
+            .draw(|frame| page.draw(frame, &PageCtx::read_only(&s)))
+            .unwrap();
+        let palette = crate::ui::theme::palette();
+        assert_eq!(page.card_height, 1);
+        for &(rect, index) in &page.cards {
+            let expected = if index == page.selected {
+                palette.selection
+            } else {
+                palette.panel
+            };
+            for x in rect.left()..rect.right() {
+                assert_eq!(rendered.buffer[(x, rect.y)].bg, expected);
+            }
+        }
         page.handle(PageAction::End);
         let screen = render(&mut page, &s, 48, 12);
         assert!(screen.contains("↓2.0 KiB/s ↑0.0 B/s"), "{screen}");
+        page.handle(PageAction::Up);
+        let narrow = render(&mut page, &s, 22, 15);
+        assert!(
+            narrow.contains("↓ 2.0 KiB/s")
+                && narrow.contains("↑ 0.0 B/s")
+                && narrow.contains("-60s"),
+            "{narrow}"
+        );
     }
 }
 
@@ -799,6 +823,11 @@ fn cpu_grid_tracks_selection_resizes_and_core_removal() {
     assert_eq!(ptr, page.grid_metrics[&13].series[0].values.as_ptr());
     assert!(render(&mut page, &s, 48, 12).contains("Logical core 12"));
     assert!(page.grid_metrics.is_empty());
+    let narrow = render(&mut page, &s, 22, 18);
+    assert!(
+        narrow.contains("▎#12") && narrow.contains("/ 256  60s"),
+        "{narrow}"
+    );
     assert!(render(&mut page, &s, 160, 50).contains("▎#12"));
     assert_eq!(page.grid_metrics.len(), 56);
     page.handle(grid);

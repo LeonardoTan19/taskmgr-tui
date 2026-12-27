@@ -19,5 +19,6 @@ pub(crate) mod testing;
 mod text;
 pub mod theme;
 mod widgets;
+pub use widgets::editor::TextEdit;
 pub use widgets::input::PageInput;
 pub use widgets::shortcuts::Control;

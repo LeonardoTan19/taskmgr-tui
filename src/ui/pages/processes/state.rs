@@ -21,7 +21,6 @@ pub enum ProcessAction {
     FoldAll,
     Inspect,
     Reveal,
-    Copy,
     Descendants,
     Clear,
     Kill,
@@ -372,7 +371,7 @@ impl ProcessPage {
                     }
                     return;
                 }
-                Copy | Reveal => return,
+                Reveal => return,
                 Clear => {
                     self.view.filter.update(crate::ui::FilterAction::Clear);
                 }

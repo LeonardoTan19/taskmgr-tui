@@ -157,7 +157,7 @@ impl PerformancePage {
                         .set_symbol("▎")
                         .set_fg(row.category.color());
                 }
-            } else if row.item.is_some() {
+            } else if visible < 3 {
                 frame
                     .buffer_mut()
                     .set_style(rect, Style::new().bg(theme::palette().panel));
@@ -183,6 +183,11 @@ fn draw_child(
 ) {
     let color = row.category.color();
     let mut label = Line::from(vec!["  ".into(), row.label.as_str().into()]);
+    if let Item::Core(index) = item
+        && label.width() + 8 > usize::from(rect.width)
+    {
+        label = Line::from(format!("  #{index}"));
+    }
     let width = label.width();
     if selected {
         label = label.bold().fg(color);

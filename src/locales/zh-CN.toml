@@ -80,7 +80,7 @@ resize_or_cancel = "请放大终端或 Esc 取消"
 title = " 确认操作 "
 
 [filter]
-edit = " 过滤 %{input}▏"
+edit = " 过滤 %{input}"
 list = "过滤 %{filter}  (%{count})"
 
 [inspector]
@@ -374,6 +374,7 @@ detail = "查看启动项详情"
 toggle = "启用或禁用"
 
 [settings.fields.keybindings.system]
+copy = "复制字段值"
 chart = "查看曲线"
 toggle = "展开/折叠 CPU 拓扑或存储"
 

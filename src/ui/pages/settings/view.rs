@@ -92,6 +92,7 @@ impl SettingsPage {
         };
         let width = (rows.width as usize / 2).min(30);
         let mut arrows = None;
+        let mut editor_width = None;
         self.field_lines.clear();
         let mut sections = Vec::new();
         let mut items = Vec::with_capacity(category.rows.len());
@@ -129,9 +130,11 @@ impl SettingsPage {
                 Keep::Start,
             ));
             let pad = width.saturating_sub(label.width()).max(1);
+            let available = (rows.width as usize).saturating_sub(label.width() + pad + 2);
             let text = match &self.draft {
                 Some(Draft::Text(input)) if i == self.row => {
-                    format!("{input}▏")
+                    editor_width = Some(available as u16);
+                    input.render(available)
                 }
                 Some(Draft::Choice(input)) if i == self.row => format!("‹ {input} ›"),
                 _ => field.text.clone(),
@@ -140,12 +143,6 @@ impl SettingsPage {
                 "—".into()
             } else {
                 clean_name(&text).into_owned()
-            };
-            let available = (rows.width as usize).saturating_sub(label.width() + pad + 2);
-            let value = if i == self.row && matches!(self.draft, Some(Draft::Text(_))) {
-                clip(value, available, Keep::End)
-            } else {
-                value
             };
             let mut line = Line::from(vec![
                 Span::raw(if i == self.row {
@@ -281,10 +278,17 @@ impl SettingsPage {
             status,
         );
         self.shortcuts.render(frame, hints, &actions, &[]);
-        if let Some((left, right)) = arrows
-            && let Some(y) = self.field_lines[self.row].checked_sub(self.list.offset())
-            && y < usize::from(rows.height)
-        {
+        let Some(y) = self.field_lines[self.row]
+            .checked_sub(self.list.offset())
+            .filter(|&y| y < usize::from(rows.height))
+        else {
+            return;
+        };
+        if let Some(width) = editor_width {
+            self.shortcuts.editor_area =
+                Rect::new(rows.right() - width, rows.y + y as u16, width, 1);
+        }
+        if let Some((left, right)) = arrows {
             for (x, binding) in [(left, Binding::PrevOption), (right, Binding::NextOption)] {
                 if x < usize::from(rows.width) {
                     self.shortcuts.add(

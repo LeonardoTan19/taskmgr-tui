@@ -1146,7 +1146,10 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
     pages.show(&mut term, &PageCtx::read_only(&data));
     assert!(!controls(&pages, 2).contains(&Key(B::Kill)));
     pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
-    pages.handle(PageAction::Filter(FilterAction::Input('x')), &ctx);
+    pages.handle(
+        PageAction::Filter(FilterAction::Edit(crate::ui::TextEdit::Insert('x'))),
+        &ctx,
+    );
     pages.show(&mut term, &ctx);
     assert!(
         term.backend()
@@ -1157,8 +1160,11 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
             .contains("x▏")
     );
     assert!(!pages.mouse(click(4, 4)));
-    assert!(controls(&pages, 2).is_empty());
-    assert_eq!(pages.shortcut(click(5, 28)), None);
+    assert_eq!(controls(&pages, 2), vec![crate::ui::Control::Accept; 120]);
+    assert_eq!(
+        pages.shortcut(click(5, 28)),
+        Some(crate::ui::Control::Accept)
+    );
     pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
     pages.show(&mut term, &ctx);
     assert!(pages.mouse(click(4, 4)));

@@ -186,7 +186,6 @@ impl SettingsPage {
         }
         let category = &self.menu[self.category];
         let (group, field_index) = category.rows[self.row];
-        let field = &self.editor.groups[group].fields[field_index];
 
         if let Some(Draft::Capture(mode) | Draft::ConfirmEsc(mode)) = self.draft {
             if !press || matches!(key.code, KeyCode::Modifier(_)) {
@@ -213,25 +212,27 @@ impl SettingsPage {
             return Outcome::Capture(group, field_index, chord, mode);
         }
         self.error = None;
-        if let Some(Draft::Text(input) | Draft::Choice(input)) = &mut self.draft {
+        if let Some(draft) = &mut self.draft {
             let plain = key.modifiers.is_empty();
             if plain && key.code == KeyCode::Esc {
                 self.draft = None;
                 return Outcome::Stay;
             }
-            let choices = field.choices();
-            if plain && key.code == KeyCode::Enter && press {
-                return Outcome::Save(group, field_index, input.clone());
-            } else if !choices.is_empty() {
-                self.choose(binding);
-            } else if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
-                match key.code {
-                    KeyCode::Backspace => {
-                        input.pop();
-                    }
-                    KeyCode::Char(c) if !c.is_control() => input.push(c),
-                    _ => {}
+            let save = plain && key.code == KeyCode::Enter && press;
+            match draft {
+                Draft::Text(input) if save => {
+                    return Outcome::Save(group, field_index, input.text().to_owned());
                 }
+                Draft::Choice(value) if save => {
+                    return Outcome::Save(group, field_index, value.clone());
+                }
+                Draft::Text(input) => {
+                    if let Some(edit) = crate::ui::TextEdit::from_key(key) {
+                        input.edit(edit);
+                    }
+                }
+                Draft::Choice(_) => self.choose(binding),
+                Draft::Capture(_) | Draft::ConfirmEsc(_) => unreachable!(),
             }
             return Outcome::Stay;
         }
@@ -271,16 +272,16 @@ impl SettingsPage {
                 return Outcome::Reset(group, field_index);
             }
             Some(BackSetting | Settings | Quit) if press => return Outcome::Close,
-            Some(action @ (PrevCategory | NextCategory | PrevTab | NextTab)) if press => {
+            Some(action @ (PrevCategory | NextCategory)) if press => {
                 let len = self.menu.len();
-                let back = matches!(action, PrevCategory | PrevTab);
+                let back = action == PrevCategory;
                 self.select_category((self.category + if back { len - 1 } else { 1 }) % len);
             }
             Some(EditSetting) if press => {
                 self.draft = Some(if shortcut {
                     Draft::Capture(CaptureMode::Replace)
                 } else if field.choices().is_empty() {
-                    Draft::Text(field.text.clone())
+                    Draft::Text(field.text.clone().into())
                 } else {
                     Draft::Choice(field.text.clone())
                 });

@@ -71,7 +71,7 @@ impl PerformancePage {
                 .data
                 .as_ref()
                 .is_some_and(|s| s.cores.len() > 1)
-            && detail.width >= 36
+            && detail.width >= 22
             && detail.height >= 9;
         self.next_column = if self.cpu_grid && can_grid {
             cpu::draw_grid(

@@ -18,7 +18,7 @@ fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
     let action = lookup(&state, F(3)).unwrap();
     assert_eq!(state.dispatch(action, false), Effect::Settings);
     state.open_settings(Some(&path)).unwrap();
-    for code in [Tab, Enter, Char('q'), Esc] {
+    for code in [Right, Enter, Char('q'), Esc] {
         let action = lookup(&state, code).unwrap();
         assert_eq!(state.dispatch(action, false), Effect::Redraw);
         assert!(state.pages.settings.is_some());
@@ -412,7 +412,17 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             (BackTab, Tab::Network),
             (BackTab, Tab::Sessions),
         ] {
-            press(&mut state, code);
+            if matches!(
+                (state.pages.active, code),
+                (Tab::Network, Next) | (Tab::Processes, BackTab)
+            ) {
+                assert_eq!(press(&mut state, code), Effect::Settings);
+                let path =
+                    std::env::temp_dir().join(format!("taskmgr-tabs-{}.toml", std::process::id()));
+                state.open_settings(Some(&path)).unwrap();
+            }
+            assert_eq!(press(&mut state, code), Effect::Redraw);
+            assert!(state.pages.settings.is_none());
             draw(&mut state, snapshot.clone(), 80);
             assert_eq!(state.pages.active, tab);
             match tab {

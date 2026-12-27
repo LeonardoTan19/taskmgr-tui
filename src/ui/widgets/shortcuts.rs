@@ -20,6 +20,7 @@ pub enum Control {
 pub struct Shortcuts {
     buttons: Vec<(Rect, Control)>,
     pub menu: Vec<(B, &'static str)>,
+    pub editor_area: Rect,
     more: Rect,
     page: usize,
 }
@@ -139,6 +140,7 @@ impl Shortcuts {
     }
 
     pub fn render(&mut self, frame: &mut Frame<'_>, area: Rect, actions: &[Hint], tail: &[Hint]) {
+        self.editor_area = Rect::default();
         self.buttons.clear();
         let mut line = Line::default();
         let width = area.width as usize;
@@ -227,6 +229,7 @@ impl Shortcuts {
         let yes = Span::raw(tr("confirmation.accept"));
         let no = Span::raw(tr("confirmation.cancel"));
         let width = yes.width() + 3 + no.width();
+        self.editor_area = Rect::default();
         self.buttons.clear();
         self.more = Rect::default();
         self.page = 0;
@@ -242,16 +245,20 @@ impl Shortcuts {
         frame.render_widget(no.fg(palette().accent).bold(), right);
     }
 
-    pub fn editor(&mut self, frame: &mut Frame<'_>, status: Rect, keys: Rect, input: &str) {
+    pub fn editor(
+        &mut self,
+        frame: &mut Frame<'_>,
+        status: Rect,
+        keys: Rect,
+        input: &super::editor::TextInput,
+    ) {
         if !status.is_empty() {
+            let prefix = msg!("filter.edit", input = "");
+            let width = usize::from(status.width).saturating_sub(Span::raw(&prefix).width());
             frame.render_widget(
-                Paragraph::new(super::editor::clip(
-                    msg!("filter.edit", input = input),
-                    status.width.into(),
-                    super::editor::Keep::End,
-                ))
-                .bg(palette().panel)
-                .fg(palette().accent),
+                Paragraph::new(format!("{prefix}{}", input.render(width)))
+                    .bg(palette().panel)
+                    .fg(palette().accent),
                 status,
             );
         }

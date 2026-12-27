@@ -57,9 +57,28 @@ impl State {
             Action::Quit => Effect::Quit,
             Action::Refresh => Effect::Refresh,
             Action::Route(route) => {
-                if self.pending.is_none() {
-                    self.pages.route(route);
+                use crate::ui::{Route, Tab};
+                if self.pending.is_some() {
+                    return Effect::Redraw;
                 }
+                // Settings loads a config editor on entry, outside the live page history.
+                if matches!(route, Route::Next | Route::Previous) {
+                    let first = Tab::ORDER[0];
+                    let last = Tab::ORDER[Tab::ORDER.len() - 1];
+                    let (from, to) = if route == Route::Next {
+                        (last, first)
+                    } else {
+                        (first, last)
+                    };
+                    if self.pages.settings.take().is_some() {
+                        self.pages.switch_to(to);
+                        return Effect::Redraw;
+                    }
+                    if self.pages.active == from {
+                        return Effect::Settings;
+                    }
+                }
+                self.pages.route(route);
                 Effect::Redraw
             }
             Action::Cancel => {

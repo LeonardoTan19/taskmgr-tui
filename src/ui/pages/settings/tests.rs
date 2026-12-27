@@ -336,9 +336,13 @@ next_option = ["l", "Ctrl+n"]
     for code in [Char('h'), Char('e'), Char('l'), Char('b')] {
         page.handle(code.into());
     }
-    assert!(matches!(&page.draft,Some(Draft::Text(text)) if text=="1slb"));
+    assert!(matches!(&page.draft,Some(Draft::Text(text)) if text.text()=="1slb"));
+    for code in [Home, Right, Delete, Char('中'), End, Left, Backspace] {
+        page.handle(code.into());
+    }
+    assert!(matches!(&page.draft, Some(Draft::Text(input)) if input.text() == "1中b"));
     page.handle(Esc.into());
-    for code in [F(6), Down, Char('e')] {
+    for code in [Char('l'), Down, Char('e')] {
         page.handle(code.into());
     }
     assert_eq!(page.menu[page.category].name, "ui");
@@ -550,4 +554,41 @@ fn advanced_groups_save_and_reload_without_shortcut_controls_on_logging() {
     assert_eq!(saved.retain_days, 3);
     assert_eq!(saved.background_multiplier, 4);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn outside_click_submits_only_text_fields_and_preserves_invalid_drafts() {
+    use crate::{
+        collect::Snapshot,
+        ui::{Control, PageCtx, Pages, testing::mouse},
+    };
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let path = std::env::temp_dir().join(format!("taskmgr-blur-{}.toml", std::process::id()));
+    let mut pages = Pages::default();
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    page.handle(KeyCode::Left.into());
+    page.select_field("intervals", "system");
+    page.handle(KeyCode::Enter.into());
+    page.handle(KeyCode::Char('x').into());
+    pages.settings = Some(page);
+    let mut term = test_terminal(100, 24);
+    let snapshot = Snapshot::default();
+    let ctx = PageCtx::test(&snapshot);
+    pages.show(&mut term, &ctx);
+    let area = pages.settings.as_ref().unwrap().shortcuts.editor_area;
+    let outside = mouse(Down(Left), 0, 0);
+    assert_eq!(pages.shortcut(mouse(Down(Left), area.x, area.y)), None);
+    let control = pages.shortcut(outside).unwrap();
+    assert_eq!(control, Control::Accept);
+    let page = pages.settings.as_mut().unwrap();
+    assert!(matches!(page.click(control), ResultState::Stay));
+    assert!(page.error.is_some());
+    assert!(matches!(&page.draft, Some(Draft::Text(input)) if input.text().ends_with('x')));
+    assert!(!path.exists());
+    page.handle(KeyCode::Esc.into());
+    page.handle(KeyCode::Right.into());
+    page.handle(KeyCode::Enter.into());
+    assert!(matches!(page.draft, Some(Draft::Choice(_))));
+    pages.show(&mut term, &ctx);
+    assert_eq!(pages.shortcut(outside), None);
 }

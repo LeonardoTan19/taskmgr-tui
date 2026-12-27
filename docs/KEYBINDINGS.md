@@ -38,7 +38,7 @@
 | `Ctrl+C` | 随时退出，包括编辑和确认期间 | 固定 |
 | `q` | 退出实时监控 | `global.quit` |
 | `?` | 打开或关闭当前页的帮助菜单 | `global.help` |
-| `Tab` / `Shift+Tab` | 下一页 / 上一页，按进程、性能、服务、启动项、登录会话、网络循环 | `global.next_tab` / `global.prev_tab` |
+| `Tab` / `Shift+Tab` | 下一页 / 上一页，按进程、性能、服务、启动项、登录会话、网络、设置循环 | `global.next_tab` / `global.prev_tab` |
 | `Alt+←` / `Alt+→` | 后退 / 前进。关联跳转后先返回来源页，前进不会重开临时视图 | `global.history_back` / `global.history_forward` |
 | `r` / `F5` | 刷新当前页 | `global.refresh` |
 | `F3` | 打开[设置页](#设置页) | `global.settings` |
@@ -114,6 +114,7 @@
 |---|---|---|
 | `Space` | 展开或折叠 CPU 拓扑、存储分组 | `system.toggle` |
 | `Enter` | 查看所选资源的性能曲线，按 `Alt+←` 返回 | `system.chart` |
+| `c` | 复制选中行的完整字段值，需终端支持 OSC 52 | `system.copy` |
 | `r` / `F5` | 重新读取系统信息并刷新设备列表 | `global.refresh` |
 
 ### 服务页
@@ -139,7 +140,7 @@
 
 | 默认按键 | 动作 | 配置字段 |
 |---|---|---|
-| `←` / `→` | 切换分类，也可用 `Shift+Tab` / `Tab` | `settings.prev_category` / `settings.next_category` |
+| `←` / `→` | 切换设置分类 | `settings.prev_category` / `settings.next_category` |
 | `↑` / `↓`、`Home` / `End` | 选择字段 | 同列表导航 |
 | `Enter` | 编辑字段或录入新的主键 | `settings.edit` |
 | `←` | 编辑时选择上一选项 | `settings.prev_option` |
@@ -148,7 +149,7 @@
 | `Delete` | 恢复当前动作的全部默认按键 | `settings.reset` |
 | `Esc` | 浏览时返回监控页，也可按 `F3` 或 `q` | `settings.back` |
 
-编辑选项或文本时，固定用 `Enter` 保存、`Esc` 取消，`Backspace` 删除末尾字符。
+浏览设置时，`Tab` 切换到进程页，`Shift+Tab` 切换到网络页。编辑选项或文本时，用 `Enter` 保存、`Esc` 取消。
 
 按 `F3` 后按 `←` 进入「高级设置」。选中快捷键，按 `Enter` 替换主键并保留备用键，或按 `Insert` 追加。按下目标组合键后自动保存，有冲突时继续等待。要绑定 `Esc`，依次按 `Esc`、`Enter`。连按两次 `Esc` 取消录入。
 
@@ -156,7 +157,9 @@
 
 ### 过滤编辑
 
-按 `f` 后输入字符，`Backspace` 删除末尾字符，`Enter` 应用，`Esc` 放弃本次修改。编辑键固定，只有 `Ctrl+C` 仍可触发全局操作。
+过滤框和设置页的文本框都支持 `←` / `→` 移动光标，`Home` / `End` 跳到开头或末尾，`Backspace` / `Delete` 分别删除光标前后的字符。左键点击文本框外部等同于按 `Enter`，点击取消按钮仍会放弃修改。
+
+按 `f` 编辑过滤条件，`Enter` 应用，`Esc` 放弃本次修改。编辑键固定，只有 `Ctrl+C` 仍可触发全局操作。
 
 ### 确认弹窗
 

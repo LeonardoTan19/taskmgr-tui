@@ -9,7 +9,7 @@ use ratatui::{Frame, layout::Rect};
 pub struct FilterState<R> {
     text: String,
     query: Query<R>,
-    pub draft: Option<String>,
+    pub draft: Option<super::editor::TextInput>,
 }
 
 impl<R> Default for FilterState<R> {
@@ -37,8 +37,7 @@ impl<R: Searchable> FilterState<R> {
             return None;
         }
         let area = super::tabs::search_box(frame.area(), ctx);
-        let value = self.draft.as_deref().unwrap_or(self.text());
-        super::tabs::search(frame, area, value, self.draft.is_some());
+        super::tabs::search(frame, area, self.text(), self.draft.as_ref());
         Some(area)
     }
 
@@ -54,7 +53,7 @@ impl<R: Searchable> FilterState<R> {
     }
 
     pub fn set(&mut self, text: String) {
-        self.draft = Some(text);
+        self.draft = Some(text.into());
         self.update(FilterAction::Apply);
     }
 
@@ -76,20 +75,16 @@ impl<R: Searchable> FilterState<R> {
     pub fn update_with(&mut self, action: FilterAction, compile: fn(&str) -> Query<R>) -> bool {
         use FilterAction::*;
         match action {
-            Begin => self.draft = Some(self.text.clone()),
-            Input(c) => {
-                if let Some(s) = &mut self.draft {
-                    s.push(c);
-                }
-            }
-            Erase => {
-                if let Some(s) = &mut self.draft {
-                    s.pop();
+            Begin => self.draft = Some(self.text.clone().into()),
+            Edit(edit) => {
+                if let Some(input) = &mut self.draft {
+                    input.edit(edit);
                 }
             }
             Cancel => self.draft = None,
             Apply => {
                 if let Some(query) = self.draft.take() {
+                    let query = query.into_text();
                     self.query = compile(&query);
                     self.text = query;
                     return true;
@@ -117,15 +112,15 @@ fn edits_only_affect_matches_when_committed() {
         status: crate::core::EntryStatus::Native(String::new()),
     };
     assert!(!state.update(Begin));
-    assert!(!state.update(Input('É')));
+    assert!(!state.update(Edit(crate::ui::TextEdit::Insert('É'))));
     assert!(state.matches(&row));
     assert!(state.update(Apply));
     assert_eq!(state.text(), "É");
     assert!(!state.matches(&row));
 
     assert!(!state.update(Begin));
-    assert_eq!(state.draft.as_deref(), Some("É"));
-    assert!(!state.update(Erase));
+    assert_eq!(state.draft.as_ref().map(|d| d.text()), Some("É"));
+    assert!(!state.update(Edit(crate::ui::TextEdit::Backspace)));
     assert!(!state.update(Cancel));
     assert_eq!(state.text(), "É");
     assert!(!state.matches(&row));

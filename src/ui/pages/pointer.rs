@@ -66,12 +66,22 @@ impl Pages {
     }
 
     pub(crate) fn shortcut(&self, event: MouseEvent) -> Option<Control> {
-        if event.kind == Down(Left)
-            && let Some((_, Target::Control(control))) = self.target(event.column, event.row)
-        {
-            return Some(control);
+        if event.kind != Down(Left) {
+            return None;
         }
-        None
+        match self.target(event.column, event.row) {
+            Some((_, Target::Control(control))) => return Some(control),
+            Some(_) => return None,
+            None => {}
+        }
+        // Submit on blur without activating the item under the pointer.
+        let area = match self.input_layer(self.confirming) {
+            InputLayer::Filter if self.body_visible => self.current().input().shortcuts.editor_area,
+            InputLayer::Settings(_) => self.settings.as_ref()?.shortcuts.editor_area,
+            _ => return None,
+        };
+        (!area.is_empty() && !area.contains((event.column, event.row).into()))
+            .then_some(Control::Accept)
     }
 
     fn hover_target(&self) -> Option<(Rect, Target)> {

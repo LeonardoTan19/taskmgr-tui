@@ -78,6 +78,7 @@ previous = "Left"
 next = "Right"
 
 [keybindings.system]
+copy = "c"
 chart = "Enter"
 toggle = "Space"
 

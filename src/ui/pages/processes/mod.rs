@@ -34,7 +34,7 @@ impl Page for ProcessPage {
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<PageIntent> {
         if let Some(page) = &self.inspector
-            && action == PageAction::Processes(ProcessAction::Copy)
+            && action == PageAction::Copy
         {
             return page.copy().map(PageIntent::Copy);
         }

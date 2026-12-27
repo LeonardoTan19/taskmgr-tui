@@ -40,7 +40,7 @@ impl Pages {
 pub(crate) fn filter_actions(text: &str) -> impl Iterator<Item = PageAction> {
     use FilterAction::*;
     std::iter::once(Begin)
-        .chain(text.chars().map(Input))
+        .chain(text.chars().map(|c| Edit(super::TextEdit::Insert(c))))
         .chain([Apply])
         .map(PageAction::Filter)
 }

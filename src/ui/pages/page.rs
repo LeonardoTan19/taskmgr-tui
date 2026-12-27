@@ -8,6 +8,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageAction {
     Filter(FilterAction),
+    Copy,
     Toggle,
     Related,
     StartupDetail,
@@ -75,8 +76,7 @@ pub trait Page {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilterAction {
     Begin,
-    Input(char),
-    Erase,
+    Edit(crate::ui::TextEdit),
     Apply,
     Cancel,
     Clear,

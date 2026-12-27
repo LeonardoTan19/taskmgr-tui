@@ -132,7 +132,21 @@ pub fn draw_metric(
         Fill(1),
     ])
     .areas(area);
-    let detail = Paragraph::new(metric.detail.as_str());
+    let detail = if network
+        && metric
+            .detail
+            .lines()
+            .nth(1)
+            .is_some_and(|rates| Line::from(rates).width() > usize::from(area.width))
+    {
+        let [rx, tx] = &metric.readings;
+        Paragraph::new(format!(
+            "↓ {rx}
+↑ {tx}"
+        ))
+    } else {
+        Paragraph::new(metric.detail.as_str())
+    };
     frame.render_widget(detail.bold().fg(theme::TEXT), summary);
     if metric.series.is_empty() || chart.height < 4 || chart.width < 18 {
         return None;

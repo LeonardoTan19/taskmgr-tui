@@ -361,6 +361,7 @@ impl PerformancePage {
             | PageAction::ColumnLeft
             | PageAction::ColumnRight
             | PageAction::Sort
+            | PageAction::Copy
             | PageAction::Processes(_) => return,
         };
     }

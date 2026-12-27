@@ -105,7 +105,19 @@ pub(super) fn draw_grid(
         count,
         window.span.as_secs_f64()
     );
-    frame.render_widget(Line::from(title).bold(), area);
+    let title = Line::from(title);
+    let title = if title.width() > usize::from(area.width) {
+        Line::from(format!(
+            " #{}–{} / {}  {}s",
+            first,
+            end - 1,
+            count,
+            window.span.as_secs_f64()
+        ))
+    } else {
+        title
+    };
+    frame.render_widget(title.bold(), area);
     let mut next = None;
     for index in first..end {
         let col = (index - first) % cols;

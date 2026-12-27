@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::TextEdit;
 use crate::ui::testing::{filter_actions, mouse, test_terminal};
 
 #[test]
@@ -33,8 +34,8 @@ fn filter_editor_owns_the_entire_status_line() {
         assert_eq!(status(&mut pages), ctx.message.unwrap());
         for (action, expected) in [
             (FilterAction::Begin, "Filter ▏"),
-            (FilterAction::Input('a'), "Filter a▏"),
-            (FilterAction::Erase, "Filter ▏"),
+            (FilterAction::Edit(TextEdit::Insert('a')), "Filter a▏"),
+            (FilterAction::Edit(TextEdit::Backspace), "Filter ▏"),
             (FilterAction::Cancel, ctx.message.unwrap()),
         ] {
             pages.handle(PageAction::Filter(action), &ctx);
@@ -67,7 +68,14 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
         }
         assert_eq!(pages.shortcut(click(50, 0)), filter, "{tab:?}");
         assert!(!(0..100).any(|x| pages.shortcut(click(x, 23)) == filter));
-        for action in [Begin, Input('x'), Apply, Begin, Input('y')] {
+        for action in [
+            Begin,
+            Edit(TextEdit::Insert('x')),
+            Apply,
+            Begin,
+            Edit(TextEdit::Insert('y')),
+            Edit(TextEdit::Left),
+        ] {
             pages.handle(PageAction::Filter(action), &ctx);
         }
         pages.show(&mut wide, &ctx);
@@ -77,11 +85,19 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
                 .lines()
                 .next()
                 .unwrap()
-                .contains("xy▏")
+                .contains("x▏y")
         );
         assert_eq!(pages.shortcut(click(50, 0)), None);
+        assert_eq!(pages.shortcut(click(0, 0)), Some(Control::Accept));
+        assert_eq!(
+            pages.shortcut(mouse(MouseEventKind::ScrollDown, 0, 5)),
+            None
+        );
         pages.show(&mut compact, &ctx);
-        assert!(compact.backend().to_string().contains("Filter xy▏"));
+        assert!(compact.backend().to_string().contains("Filter x▏y"));
+        assert_eq!(pages.shortcut(click(5, 22)), None);
+        assert_eq!(pages.shortcut(click(5, 8)), Some(Control::Accept));
+        assert!((0..79).any(|x| pages.shortcut(click(x, 23)) == Some(Control::Cancel)));
         pages.handle(PageAction::Filter(Cancel), &ctx);
         pages.show(&mut wide, &ctx);
         assert!(
@@ -363,7 +379,10 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         pages.show(&mut term, &ctx);
         pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
         for c in "很长的过滤表达式".repeat(4).chars() {
-            pages.handle(PageAction::Filter(FilterAction::Input(c)), &ctx);
+            pages.handle(
+                PageAction::Filter(FilterAction::Edit(TextEdit::Insert(c))),
+                &ctx,
+            );
         }
         pages.show(&mut term, &ctx);
         let screen = term.backend().to_string();

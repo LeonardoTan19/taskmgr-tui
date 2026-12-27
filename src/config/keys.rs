@@ -97,6 +97,7 @@ registry! {
     SectionPrevious => "inspector.previous", INSPECT => SectionNext;
     SectionNext => "inspector.next", INSPECT;
     ShowNetwork => "processes.network", ROWS;
+    SystemCopy => "system.copy", Focus::System as u16;
     SystemToggle => "system.toggle", Focus::System as u16;
     ShowChart => "system.chart", Focus::System as u16;
     ShowOwner => "network.detail", Focus::Network as u16;

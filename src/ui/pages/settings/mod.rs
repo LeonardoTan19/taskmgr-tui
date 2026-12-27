@@ -30,7 +30,7 @@ pub(crate) struct SettingsPage {
 }
 
 enum Draft {
-    Text(String),
+    Text(crate::ui::widgets::editor::TextInput),
     Choice(String),
     Capture(CaptureMode),
     ConfirmEsc(CaptureMode),

@@ -38,6 +38,7 @@ impl Expanded {
 pub(super) struct Entry<'a> {
     pub disk: Option<&'a DiskInfo>,
     pub label: String,
+    pub prefix_len: usize,
     pub count: usize,
     pub parent: Option<usize>,
 }
@@ -134,6 +135,7 @@ impl<'a> DiskTree<'a> {
             result.push(Entry {
                 disk: Some(disk),
                 label,
+                prefix_len: marker.len(),
                 count: parts.len(),
                 parent: None,
             });
@@ -145,6 +147,7 @@ impl<'a> DiskTree<'a> {
                 result.push(Entry {
                     disk: Some(child),
                     label: format!("{guide}{branch} {}", name(child)),
+                    prefix_len: guide.len() + branch.len() + 1,
                     count: 0,
                     parent: Some(index),
                 });
@@ -169,6 +172,7 @@ impl<'a> DiskTree<'a> {
             result.push(Entry {
                 disk: None,
                 label: format!("{marker} {title} ({})", aux.len()),
+                prefix_len: marker.len() + 1,
                 count: aux.len(),
                 parent: None,
             });
@@ -182,6 +186,7 @@ impl<'a> DiskTree<'a> {
                     result.push(Entry {
                         disk: Some(disk),
                         label: format!("{branch} {}", name(disk)),
+                        prefix_len: branch.len() + 1,
                         count: 0,
                         parent: Some(index),
                     });

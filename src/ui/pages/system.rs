@@ -42,6 +42,8 @@ enum Section {
 struct Row {
     label: &'static str,
     value: String,
+    // Byte length of the tree decoration preceding the field value.
+    prefix_len: usize,
     category: Option<Category>,
     id: Option<String>,
     group: Option<Section>,
@@ -78,6 +80,7 @@ fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> 
     let mut rows = vec![];
     let make = |label, value, category, id: Option<&str>| Row {
         group: None,
+        prefix_len: 0,
         label,
         value,
         category,
@@ -127,13 +130,17 @@ fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> 
     ));
     let system = s.system.data.as_deref();
     let topology = machine.and_then(|m| m.topology.as_ref().ok());
+    let marker = if topology_open { "▾ " } else { "▸ " };
     let sockets = machine.map_or_else(pending, |m| {
-        m.topology.as_ref().map_or_else(ToString::to_string, |map| {
-            format!("{} {}", if topology_open { "▾" } else { "▸" }, map.len())
-        })
+        m.topology
+            .as_ref()
+            .map_or_else(ToString::to_string, |map| format!("{marker}{}", map.len()))
     });
     let mut socket_row = make(tr("system.sockets"), sockets, Some(Cpu), None);
-    socket_row.group = topology.map(|_| Section::Topology);
+    if topology.is_some() {
+        socket_row.group = Some(Section::Topology);
+        socket_row.prefix_len = marker.len();
+    }
     rows.push(socket_row);
     if topology_open && let Some(sockets) = topology {
         for (socket, cores) in sockets {
@@ -203,6 +210,7 @@ fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> 
             Some(Disk),
             entry.disk.map(|disk| disk.id.as_str()),
         );
+        row.prefix_len = entry.prefix_len;
         if entry.count > 0 {
             row.group = Some(Section::Storage(
                 entry
@@ -271,6 +279,11 @@ impl Page for SystemPage {
         true
     }
     fn handle(&mut self, action: PageAction, _: &PageCtx<'_>) -> Option<PageIntent> {
+        if action == PageAction::Copy {
+            let row = self.rows.get(self.selected)?;
+            let value = &row.value[row.prefix_len..];
+            return Some(PageIntent::Copy(clean_name(value).into_owned()));
+        }
         if action == PageAction::Toggle {
             self.toggle();
         }
@@ -356,6 +369,7 @@ impl Page for SystemPage {
             &mut self.shortcuts,
             String::new,
             &[
+                (Binding::SystemCopy, tr("inspector.copy")),
                 (Binding::ToggleSystem, tr("performance.actions.charts")),
                 (
                     Binding::ShowChart,
@@ -511,6 +525,9 @@ mod tests {
         assert!(term.backend().to_string().contains("/alias"));
         pages.handle(PageAction::Down, &ctx);
         assert_eq!(pages.system.target(), Some((Category::Disk, Some("alias"))));
+        assert!(
+            matches!(pages.handle(PageAction::Copy, &ctx), Some(PageIntent::Copy(value)) if value.starts_with("/alias · "))
+        );
         pages.handle(PageAction::Related, &ctx);
         assert_eq!(pages.active, Tab::Performance);
         pages.route(super::super::Route::Back);

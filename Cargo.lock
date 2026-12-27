@@ -2193,6 +2193,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "unicode-segmentation",
  "windows 0.101.0",
  "windows-sys 0.61.2",
 ]

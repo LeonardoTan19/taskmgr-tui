@@ -38,18 +38,19 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
     match pages.input_layer(confirming) {
         InputLayer::Settings(focus) => {
             let binding = focus.and_then(|focus| keys::resolve(chord, focus));
+            if focus == Some(keys::Focus::Settings)
+                && let Some(tab @ (Binding::NextTab | Binding::PrevTab)) = binding
+            {
+                return press.then(|| action_for(tab, pages)).flatten();
+            }
             return Some(Action::SettingsKey(key, binding));
         }
         InputLayer::Filter => {
-            if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
-                return None;
-            }
+            let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
             let edit = match key.code {
-                KeyCode::Char(c) if !c.is_control() => FilterAction::Input(c),
-                KeyCode::Backspace => FilterAction::Erase,
-                KeyCode::Enter => FilterAction::Apply,
-                KeyCode::Esc => FilterAction::Cancel,
-                _ => return None,
+                KeyCode::Enter if plain => FilterAction::Apply,
+                KeyCode::Esc if plain => FilterAction::Cancel,
+                _ => FilterAction::Edit(crate::ui::TextEdit::from_key(key)?),
             };
             return Some(Action::Navigate(PageAction::Filter(edit)));
         }
@@ -161,7 +162,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         ShowChart | ShowOwner | ShowNetwork => Action::Navigate(PageAction::Related),
         Inspect => Action::Navigate(Processes(ProcessAction::Inspect)),
         Reveal => Action::Navigate(Processes(ProcessAction::Reveal)),
-        CopyField => Action::Navigate(Processes(ProcessAction::Copy)),
+        CopyField | SystemCopy => Action::Navigate(PageAction::Copy),
         SectionPrevious => Action::Navigate(Processes(ProcessAction::SectionPrevious)),
         SectionNext => Action::Navigate(Processes(ProcessAction::SectionNext)),
         Fold => Action::Navigate(Processes(ProcessAction::Fold)),
@@ -219,6 +220,40 @@ mod tests {
             }
             assert_ne!(pages.focus(), keys::Focus::Header);
         }
+    }
+
+    #[test]
+    fn system_copy_uses_the_full_selected_value() {
+        use crate::{
+            collect::Snapshot,
+            core::NetworkInfo,
+            ui::{PageCtx, PageIntent, testing::test_terminal},
+        };
+        let name = "长网卡名".repeat(20);
+        let mut snapshot = Snapshot::default();
+        snapshot.networks.state = crate::collect::SampleState::Ready;
+        snapshot.networks.data = Some(
+            vec![NetworkInfo {
+                id: "eth0".into(),
+                name: name.clone(),
+                ..Default::default()
+            }]
+            .into(),
+        );
+        let ctx = PageCtx::read_only(&snapshot);
+        let mut pages = Pages::default();
+        pages.switch_to(Tab::System);
+        let mut term = test_terminal(48, 8);
+        pages.show(&mut term, &ctx);
+        pages.handle(PageAction::End, &ctx);
+        pages.show(&mut term, &ctx);
+        let Some(Action::Navigate(action)) = super::map(KeyCode::Char('c').into(), false, &pages)
+        else {
+            panic!("missing copy binding")
+        };
+        assert!(
+            matches!(pages.handle(action, &ctx), Some(PageIntent::Copy(value)) if value == name)
+        );
     }
 
     #[test]

@@ -80,7 +80,7 @@ resize_or_cancel = "Resize or Esc to cancel"
 title = " Confirm action "
 
 [filter]
-edit = " Filter %{input}▏"
+edit = " Filter %{input}"
 list = "Filter %{filter}  (%{count})"
 
 [inspector]
@@ -374,6 +374,7 @@ detail = "Startup details"
 toggle = "Toggle startup item"
 
 [settings.fields.keybindings.system]
+copy = "Copy field value"
 chart = "View chart"
 toggle = "Toggle CPU topology or storage"
 
