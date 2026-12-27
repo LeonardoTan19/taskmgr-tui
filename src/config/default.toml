@@ -37,7 +37,6 @@ quit = "q"
 record = "o"
 refresh = ["r", "F5"]
 reload = "R"
-language = "L"
 settings = "F3"
 next_tab = "Tab"
 prev_tab = "Shift+Tab"

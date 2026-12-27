@@ -25,8 +25,10 @@ impl SettingsPage {
         let [title, body, status, hints] = layout::regions(frame.area(), true);
         let colors = palette();
         let category = &self.menu[self.category];
-        let group_label =
-            |name: &str| label("groups", name, if name.is_empty() { "TOML" } else { name });
+        let group_label = |name: &str| match name {
+            "advanced" => tr("settings.groups.advanced").to_owned(),
+            _ => label("groups", name, if name.is_empty() { "TOML" } else { name }),
+        };
         let body = if let Some([sidebar, content]) = layout::sidebar(body) {
             let categories = self
                 .menu
@@ -80,7 +82,7 @@ impl SettingsPage {
             .border_style(Style::new().fg(colors.accent));
         let content = panel.inner(body);
         frame.render_widget(panel, body);
-        let grouped = self.editor.groups[category.rows[0].0].is_keybindings();
+        let grouped = category.name == "advanced";
         let confirming = matches!(self.draft, Some(Draft::ConfirmEsc(_)));
         let capturing = confirming || matches!(self.draft, Some(Draft::Capture(_)));
         let rows = if grouped {
@@ -100,7 +102,15 @@ impl SettingsPage {
                 sections.push((
                     items.len(),
                     group.fields.len() + 2,
-                    group_label(&group.name),
+                    if group.is_keybindings() {
+                        format!(
+                            "{} · {}",
+                            tr("settings.groups.keybindings"),
+                            group_label(&group.name)
+                        )
+                    } else {
+                        group_label(&group.name)
+                    },
                 ));
                 items.push(ListItem::new(""));
             }
@@ -209,7 +219,7 @@ impl SettingsPage {
             ("history", "window") | ("record", "interval") => tr("settings.hints.duration"),
             ("logging", "dir" | "retain_days") => tr("config.restart_required"),
             ("history", "points") => tr("settings.hints.positive_integer"),
-            _ if grouped => &msg!(
+            _ if group.is_keybindings() => &msg!(
                 "settings.shortcuts.rebind_hint",
                 key = Binding::EditSetting.label()
             ),
@@ -238,7 +248,7 @@ impl SettingsPage {
                 ("Esc".into(), tr("actions.cancel"), Cancel),
             ]);
         } else {
-            if grouped {
+            if group.is_keybindings() {
                 actions.extend([
                     hint(Binding::AddShortcut, tr("settings.actions.append")),
                     hint(Binding::ResetShortcut, tr("settings.actions.reset")),

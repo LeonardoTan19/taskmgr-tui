@@ -41,8 +41,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         assert!(!aliases.is_empty(), "{path}");
         for focus in focuses {
             let active = match binding {
-                Help | Quit | Refresh | Reload | Language | Settings | Record | NextTab
-                | PrevTab => true,
+                Help | Quit | Refresh | Reload | Settings | Record | NextTab | PrevTab => true,
                 HistoryBack | HistoryForward => {
                     !matches!(focus, Focus::Settings | Focus::SettingsOption)
                 }
@@ -147,7 +146,7 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
         quit="z"
         refresh=["F7","z"]
         reload="q"
-        language="Ctrl+C"
+        settings="Ctrl+C"
         [list]
         up=[]
         down=["Down",1]
@@ -160,7 +159,7 @@ fn conflicting_overrides_fall_back_until_unambiguous() {
         "global.quit",
         "global.refresh",
         "global.reload",
-        "global.language",
+        "global.settings",
         "list.up",
         "list.down",
         "services.toggle",
@@ -266,16 +265,20 @@ fn registry_matches_defaults_without_focus_conflicts() {
 }
 
 #[test]
-fn retired_quick_view_does_not_override_inspector_or_other_shortcuts() {
+fn removed_bindings_are_unknown_and_do_not_override_other_shortcuts() {
     let invalid = install(
         r#"
+        [global]
+        language = "F6"
         [processes]
         detail = "F7"
         inspect = "i"
         tree = "F8"
     "#,
     );
-    assert!(invalid.is_empty());
+    assert!(invalid.contains(&"keybindings"));
+    assert_eq!(lookup("L", Focus::Processes), None);
+    assert_eq!(lookup("F6", Focus::Processes), None);
     assert_eq!(lookup("F7", Focus::Processes), None);
     assert_eq!(lookup("Enter", Focus::Processes), None);
     assert_eq!(lookup("i", Focus::Processes), Some(Binding::Inspect));

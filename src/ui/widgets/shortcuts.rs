@@ -95,7 +95,6 @@ impl Shortcuts {
             (B::Settings, tr("settings.title")),
             (B::Refresh, tr("actions.refresh")),
             (B::Reload, tr("actions.reload")),
-            (B::Language, tr("actions.language")),
         ]);
         if ctx.recording.is_none() {
             self.menu.push((B::Record, tr("actions.record")));

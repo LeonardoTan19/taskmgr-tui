@@ -24,7 +24,6 @@ pub(super) enum Effect {
     Redraw,
     Quit,
     Reload,
-    Language,
     Settings,
     Refresh,
     Notice(&'static str),
@@ -50,7 +49,6 @@ impl State {
             }
             Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
-            Action::Language => Effect::Language,
             Action::Settings => Effect::Settings,
             Action::SettingsClick(control) => self.settings_action(|page| page.control(control)),
             Action::SettingsKey(key, binding) => {

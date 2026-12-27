@@ -103,6 +103,8 @@ taskmgr-tui record --process-name game.exe
 
 ## ⚙️ 配置
 
+按 `F3` 打开设置，首页可修改语言、主题和进程视图。按一次 `←` 进入「高级设置」，可以调整采样间隔、后台倍率、日志级别、日志目录、保留天数和快捷键。日志目录和保留天数在重启后生效。
+
 配置文件位于 Linux 的 `~/.config/taskmgr-tui/config.toml` 或 Windows 的
 `%APPDATA%\taskmgr-tui\config.toml`。只需填写想修改的选项，保存后按 `R` 重载：
 

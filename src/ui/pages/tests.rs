@@ -520,15 +520,7 @@ fn footer_and_help_route_visible_actions_without_readonly_writes() {
                 controls.extend((2..10).filter_map(|y| pages.shortcut(click(20, y))));
                 assert!(pages.mouse(mouse(MouseEventKind::ScrollDown, 3, 4)));
             }
-            for key in [
-                B::Up,
-                B::Down,
-                B::Settings,
-                B::Quit,
-                B::Reload,
-                B::Language,
-                B::Record,
-            ] {
+            for key in [B::Up, B::Down, B::Settings, B::Quit, B::Reload, B::Record] {
                 assert!(controls.contains(&Key(key)), "{lang} {key:?}");
             }
         }

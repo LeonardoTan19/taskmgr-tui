@@ -71,7 +71,6 @@ registry! {
     Quit => "global.quit", GLOBAL;
     Refresh => "global.refresh", GLOBAL;
     Reload => "global.reload", GLOBAL;
-    Language => "global.language", GLOBAL;
     Settings => "global.settings", GLOBAL;
     Record => "global.record", GLOBAL;
     RecordProcess => "processes.record", ROWS | INSPECT;
@@ -179,10 +178,6 @@ impl Keys {
                 continue;
             }
             for (name, value) in fields {
-                // Retired quick-view shortcuts never redirect to the inspector.
-                if group == "processes" && name == "detail" {
-                    continue;
-                }
                 let Some(&(id, path, mask)) = REGISTRY
                     .iter()
                     .find(|(_, path, _)| path.split_once('.') == Some((group, name)))

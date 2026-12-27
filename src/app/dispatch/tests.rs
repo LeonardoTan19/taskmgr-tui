@@ -34,7 +34,7 @@ fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
     );
     let mut state = State::default();
     state.open_settings(Some(&path)).unwrap();
-    for code in [Right, Right, Right, Right, Down, Enter, Right] {
+    for code in [Down, Enter, Right] {
         let action = lookup(&state, code).unwrap();
         assert_eq!(state.dispatch(action, false), Effect::Redraw);
     }

@@ -252,14 +252,6 @@ fn run_loop(
                 }
             }
             Effect::Redraw => continue,
-            Effect::Language => {
-                let next = crate::i18n::next_locale();
-                crate::i18n::select(next);
-                msg!(
-                    "app.language_changed",
-                    language = crate::i18n::language_name(next)
-                )
-            }
             Effect::Settings => match state.open_settings(path) {
                 Ok(()) => {
                     notice = None;

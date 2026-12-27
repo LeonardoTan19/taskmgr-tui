@@ -9,6 +9,17 @@ enum ResultState {
 }
 
 impl SettingsPage {
+    fn select_field(&mut self, section: &str, key: &str) {
+        self.row = self.menu[self.category]
+            .rows
+            .iter()
+            .position(|&(g, f)| {
+                let group = &self.editor.groups[g];
+                group.name == section && group.fields[f].key == key
+            })
+            .unwrap();
+    }
+
     fn handle(&mut self, key: KeyEvent) -> ResultState {
         use crate::config::keys::{self, Chord};
         let binding = self
@@ -42,7 +53,7 @@ fn cancel_save_and_scroll() {
     let path = dir.join("config.toml");
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-    for code in [Right, Right, Right, Right, Down, Enter, Right, Esc] {
+    for code in [Down, Enter, Right, Esc] {
         page.handle(key(code));
     }
     assert!(!path.exists());
@@ -60,8 +71,8 @@ fn cancel_save_and_scroll() {
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"
     );
-    page.handle(key(Tab));
-    page.handle(key(End));
+    page.handle(key(Left));
+    page.select_field("logging", "retain_days");
     for (w, h) in [(1, 1), (80, 8)] {
         let mut terminal = test_terminal(w, h);
         terminal.draw(|frame| page.draw(frame, None)).unwrap();
@@ -87,9 +98,9 @@ fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
     use crossterm::event::KeyEventKind;
     let path = std::env::temp_dir().join(format!("taskmgr-capture-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    for code in [Left, Down, Down, Enter] {
-        page.handle(code.into());
-    }
+    page.handle(Left.into());
+    page.select_field("keybindings.global", "refresh");
+    page.handle(Enter.into());
     assert!(matches!(
         page.draft,
         Some(Draft::Capture(CaptureMode::Replace))
@@ -132,14 +143,7 @@ fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
     std::fs::write(&path, original).unwrap();
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(Left.into());
-    page.row = page.menu[page.category]
-        .rows
-        .iter()
-        .position(|&(g, f)| {
-            let group = &page.editor.groups[g];
-            group.name == "keybindings.processes" && group.fields[f].key == "tree"
-        })
-        .unwrap();
+    page.select_field("keybindings.processes", "tree");
     page.handle(Enter.into());
     for (code, owner) in [
         (Char('z'), "全局 › 退出"),
@@ -166,11 +170,7 @@ fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
         saved["keybindings"]["processes"]["tree"].as_str(),
         Some("Right")
     );
-    page.row = page.menu[page.category]
-        .rows
-        .iter()
-        .position(|&(g, _)| page.editor.groups[g].name == "keybindings.startup")
-        .unwrap();
+    page.select_field("keybindings.startup", "toggle");
     page.handle(Enter.into());
     assert!(matches!(page.handle(Char('t').into()), ResultState::Saved));
     let saved = std::fs::read_to_string(&path)
@@ -186,6 +186,7 @@ fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
     let path = std::env::temp_dir().join(format!("taskmgr-locale-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(Left.into());
+    page.select_field("keybindings.global", "quit");
     for (locale, expected) in [("en-US", "Global › Quit"), ("zh-CN", "全局 › 退出")] {
         crate::i18n::select(locale);
         let mut term = test_terminal(100, 14);
@@ -199,7 +200,7 @@ fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
         assert!(page.error.as_deref().unwrap().contains(expected));
         page.handle(Esc.into());
         page.handle(Esc.into());
-        page.handle(Home.into());
+        page.select_field("keybindings.global", "quit");
     }
     crate::i18n::select(original_locale);
 }
@@ -211,6 +212,7 @@ fn insert_delete_and_escape_append_overrides() {
     let path = std::env::temp_dir().join(format!("taskmgr-append-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(Left.into());
+    page.select_field("keybindings.global", "quit");
     assert!(matches!(page.handle(Delete.into()), ResultState::Stay));
     assert!(!path.exists());
     page.handle(Insert.into());
@@ -257,14 +259,7 @@ fn insert_delete_and_escape_append_overrides() {
     let path = std::env::temp_dir().join(format!("taskmgr-esc-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(Left.into());
-    page.row = page.menu[page.category]
-        .rows
-        .iter()
-        .position(|&(g, f)| {
-            let group = &page.editor.groups[g];
-            group.name == "keybindings.performance" && group.fields[f].key == "left"
-        })
-        .unwrap();
+    page.select_field("keybindings.performance", "left");
     for code in [Insert, Esc, Char('q')] {
         page.handle(code.into());
     }
@@ -291,9 +286,8 @@ fn remapped_settings_actions_and_navigation_are_isolated() {
     assert!(config.invalid.is_empty());
     config.keys.install();
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    for code in [Left, Down, Down] {
-        page.handle(code.into());
-    }
+    page.handle(Left.into());
+    page.select_field("keybindings.global", "refresh");
     let mut term = test_terminal(100, 16);
     term.draw(|f| page.draw(f, None)).unwrap();
     let text = term.backend().to_string();
@@ -339,12 +333,12 @@ next_option = ["l", "Ctrl+n"]
     assert!(config.invalid.is_empty(), "{:?}", config.invalid);
     config.keys.install();
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
-    for code in [Char('e'), Char('l'), Char('b')] {
+    for code in [Char('h'), Char('e'), Char('l'), Char('b')] {
         page.handle(code.into());
     }
     assert!(matches!(&page.draft,Some(Draft::Text(text)) if text=="1slb"));
     page.handle(Esc.into());
-    for code in [Char('l'), F(6), Char('l'), Char('l'), Down, Char('e')] {
+    for code in [F(6), Down, Char('e')] {
         page.handle(code.into());
     }
     assert_eq!(page.menu[page.category].name, "ui");
@@ -357,9 +351,8 @@ next_option = ["l", "Ctrl+n"]
         crate::config::Settings::load(Some(&path), true).theme,
         "amber"
     );
-    for code in [Char('l'), Char('l')] {
-        page.handle(code.into());
-    }
+    page.handle(Char('h').into());
+    page.select_field("keybindings.global", "quit");
     let mut term = test_terminal(120, 16);
     term.draw(|frame| page.draw(frame, None)).unwrap();
     let text = term.backend().to_string();
@@ -389,17 +382,19 @@ fn mouse_navigates_categories_choices_and_saves() {
     use crate::ui::{Control, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let (path, mut page, mut term) = mouse_page("click");
-    let index = page
-        .menu
-        .iter()
-        .position(|c| c.name == "keybindings")
-        .unwrap();
+    let index = page.menu.iter().position(|c| c.name == "advanced").unwrap();
     assert!(page.mouse(mouse(Down(Left), 5, index as u16 + 2)));
     term.draw(|frame| page.draw(frame, None)).unwrap();
     assert_eq!(page.category, index);
     assert!(!page.mouse(mouse(Down(Left), 33, 2)));
     assert!(page.mouse(mouse(Down(Left), 33, 4)));
     assert_eq!(page.row, 1);
+    assert!(matches!(page.draft, Some(Draft::Text(_))));
+    page.handle(KeyCode::Esc.into());
+    page.select_field("keybindings.global", "record");
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    let y = 2 + (page.field_lines[page.row] - page.list.offset()) as u16;
+    assert!(page.mouse(mouse(Down(Left), 33, y)));
     assert!(matches!(page.draft, Some(Draft::Capture(_))));
     assert!(!page.mouse(mouse(ScrollDown, 33, 5)));
     term.draw(|frame| page.draw(frame, None)).unwrap();
@@ -415,7 +410,7 @@ fn mouse_navigates_categories_choices_and_saves() {
     std::fs::remove_file(&path).ok();
 
     let (path, mut page, mut term) = mouse_page("choice");
-    assert!(page.mouse(mouse(Down(Left), 5, 6)));
+    assert!(page.mouse(mouse(Down(Left), 5, 2)));
     term.draw(|frame| page.draw(frame, None)).unwrap();
     assert!(page.mouse(mouse(Down(Left), 34, 3)));
     assert!(matches!(page.draft, Some(Draft::Choice(_))));
@@ -499,5 +494,60 @@ fn unknown_keys_prompt_and_can_be_kept_or_deleted() {
             .invalid
             .is_empty()
     );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn advanced_groups_save_and_reload_without_shortcut_controls_on_logging() {
+    use crate::config::Settings;
+    use KeyCode::*;
+    let path = std::env::temp_dir().join(format!("taskmgr-advanced-{}.toml", std::process::id()));
+    let initial = Settings::load(Some(&path), false);
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    assert_eq!(
+        page.menu
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        ["ui", "record", "history", "safety", "advanced"]
+    );
+    for code in [Enter, Right, Enter, Left] {
+        page.handle(code.into());
+    }
+    assert_eq!(page.menu[page.category].name, "advanced");
+    for (g, group) in page.editor.groups.iter().enumerate() {
+        let advanced =
+            matches!(group.name.as_str(), "intervals" | "logging") || group.is_keybindings();
+        for f in 0..group.fields.len() {
+            assert_eq!(page.menu[page.category].rows.contains(&(g, f)), advanced);
+        }
+    }
+    page.select_field("logging", "level");
+    let mut term = test_terminal(100, 24);
+    term.draw(|frame| page.draw(frame, None)).unwrap();
+    let text = term.backend().to_string();
+    assert!(text.contains(crate::i18n::tr("settings.groups.advanced")));
+    assert!(!text.contains("Ins") && !text.contains("Del"));
+    for code in [Insert, Delete] {
+        assert!(matches!(page.handle(code.into()), ResultState::Stay));
+        assert!(page.draft.is_none());
+    }
+    for code in [Enter, Right, Enter] {
+        page.handle(code.into());
+    }
+    page.select_field("intervals", "background_multiplier");
+    for code in [Enter, Backspace, Char('4'), Enter] {
+        page.handle(code.into());
+    }
+    page.select_field("logging", "retain_days");
+    for code in [Enter, Backspace, Char('3'), Enter] {
+        page.handle(code.into());
+    }
+    let saved = initial.reload(Some(&path)).unwrap();
+    assert!(saved.invalid.is_empty());
+    assert_eq!(saved.language, "en-US");
+    assert_eq!(saved.level, "debug");
+    assert_eq!(saved.retain_days, 3);
+    assert_eq!(saved.background_multiplier, 4);
     std::fs::remove_file(path).unwrap();
 }

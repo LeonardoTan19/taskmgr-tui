@@ -57,22 +57,6 @@ fn resolve(tag: &str) -> &'static str {
     DEFAULT_LOCALE
 }
 
-pub fn next_locale() -> &'static str {
-    let current = locale();
-    let index = LOCALES
-        .iter()
-        .position(|(tag, _)| *tag == current)
-        .unwrap_or(0);
-    LOCALES[(index + 1) % LOCALES.len()].0
-}
-
-pub fn language_name(tag: &str) -> &'static str {
-    LOCALES
-        .iter()
-        .find_map(|(locale, name)| (*locale == tag).then_some(*name))
-        .unwrap_or(DEFAULT_LOCALE)
-}
-
 pub fn tr(key: &'static str) -> &'static str {
     if let Some(Cow::Borrowed(text)) = crate::_rust_i18n_try_translate(locale(), key) {
         return text;
@@ -250,25 +234,6 @@ mod tests {
             Some("界面语言")
         );
         assert_eq!(tr_owned("missing.dynamic.key"), None);
-        select(DEFAULT_LOCALE);
-    }
-
-    #[test]
-    fn next_locale_cycles_every_registered_locale() {
-        for (start, _) in LOCALES {
-            select(start);
-            let mut visited = vec![locale()];
-            while visited.len() < LOCALES.len() {
-                let next = next_locale();
-                select(next);
-                visited.push(locale());
-            }
-            assert_eq!(next_locale(), *start);
-            let mut expected: Vec<_> = LOCALES.iter().map(|(tag, _)| *tag).collect();
-            expected.sort();
-            visited.sort();
-            assert_eq!(visited, expected);
-        }
         select(DEFAULT_LOCALE);
     }
 

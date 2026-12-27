@@ -10,24 +10,24 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 impl SettingsPage {
     pub fn new(editor: Editor) -> Self {
-        let mut menu: Vec<Category> = Vec::new();
+        let mut menu = Vec::new();
+        let mut advanced = Category {
+            name: "advanced".into(),
+            rows: Vec::new(),
+        };
         for (index, group) in editor.groups.iter().enumerate() {
             let rows = (0..group.fields.len()).map(|field| (index, field));
-            if group.is_keybindings()
-                && let Some(keys) = menu.iter_mut().find(|c| c.name == "keybindings")
-            {
-                keys.rows.extend(rows);
-                continue;
+            if group.is_keybindings() || matches!(group.name.as_str(), "intervals" | "logging") {
+                advanced.rows.extend(rows);
+            } else {
+                menu.push(Category {
+                    name: group.name.clone(),
+                    rows: rows.collect(),
+                });
             }
-            menu.push(Category {
-                name: if group.is_keybindings() {
-                    "keybindings".into()
-                } else {
-                    group.name.clone()
-                },
-                rows: rows.collect(),
-            });
         }
+        menu.sort_by_key(|category| category.name != "ui");
+        menu.push(advanced);
         let unknown_keys = editor.unknown_keys();
         let confirm_unknown = !unknown_keys.is_empty();
         Self {
@@ -83,7 +83,7 @@ impl SettingsPage {
             .fields
             .hit(event, self.list.selected().unwrap_or_default())
         {
-            // Section borders in the shortcut editor are not selectable.
+            // Section borders in advanced settings are not selectable.
             self.row = match self.field_lines.binary_search(&hit.index) {
                 Ok(row) => row,
                 Err(_) if hit.clicked => return false,
