@@ -381,7 +381,7 @@ toggle = "Toggle startup item"
 
 [settings.fields.keybindings.system]
 chart = "View chart"
-toggle = "Expand/collapse storage"
+toggle = "Toggle CPU topology or storage"
 
 [settings.fields.logging]
 dir = "Log directory"
@@ -498,14 +498,18 @@ unknown = "Unknown"
 
 [system]
 chart = "View chart"
+core = "Socket/core"
 days = "d"
 empty = "No devices"
+environment = "Virtualization"
 kernel = "Kernel"
 logical = "Logical CPUs"
 os = "OS"
 pending = "Pending"
 physical = "Physical cores"
+sockets = "CPU sockets"
 storage = "Storage"
+unidentified = "Unidentified"
 uptime = "Uptime"
 
 [table]

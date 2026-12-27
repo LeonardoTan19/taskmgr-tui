@@ -25,6 +25,7 @@ use ratatui::{Frame, layout::Rect, style::Stylize, text::Line};
 pub(super) struct SystemPage {
     shortcuts: Shortcuts,
     expanded: Expanded,
+    topology_open: bool,
     scroll: ScrollArea,
     rows: Vec<Row>,
     selected: usize,
@@ -32,12 +33,18 @@ pub(super) struct SystemPage {
     height: usize,
 }
 
+#[derive(Clone, PartialEq)]
+enum Section {
+    Topology,
+    Storage(Group),
+}
+
 struct Row {
     label: &'static str,
     value: String,
     category: Option<Category>,
     id: Option<String>,
-    group: Option<Group>,
+    group: Option<Section>,
 }
 
 fn field<T: ToString>(value: &Result<T, SourceError>) -> String {
@@ -66,7 +73,7 @@ fn uptime(seconds: u64) -> String {
     )
 }
 
-fn rows(s: &Snapshot, expanded: &mut Expanded) -> Vec<Row> {
+fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> {
     use Category::*;
     let mut rows = vec![];
     let make = |label, value, category, id: Option<&str>| Row {
@@ -76,26 +83,34 @@ fn rows(s: &Snapshot, expanded: &mut Expanded) -> Vec<Row> {
         category,
         id: id.map(str::to_owned),
     };
-    let mut add = |label, value, category, id| rows.push(make(label, value, category, id));
     let machine = s.machine.data.as_deref();
     let pending = || missing(s.machine.state);
-    add(
+    rows.push(make(
         tr("system.os"),
         machine.map_or_else(pending, |m| field(&m.os)),
         None,
         None,
-    );
-    add(
+    ));
+    rows.push(make(
         tr("system.kernel"),
         machine.map_or_else(pending, |m| format!("{} · {}", field(&m.kernel), m.arch)),
         None,
         None,
-    );
+    ));
+    rows.push(make(
+        tr("system.environment"),
+        machine.map_or_else(pending, |m| match m.environment {
+            Err(SourceError::Unavailable) => tr("system.unidentified").into(),
+            _ => field(&m.environment),
+        }),
+        None,
+        None,
+    ));
     let elapsed = s
         .machine
         .sampled_instant
         .map_or(0, |t| t.elapsed().as_secs());
-    add(
+    rows.push(make(
         tr("system.uptime"),
         machine.map_or_else(pending, |m| {
             m.uptime
@@ -103,49 +118,75 @@ fn rows(s: &Snapshot, expanded: &mut Expanded) -> Vec<Row> {
         }),
         None,
         None,
-    );
-    add(
+    ));
+    rows.push(make(
         "CPU",
         machine.map_or_else(pending, |m| field(&m.processor)),
         Some(Cpu),
         None,
-    );
+    ));
     let system = s.system.data.as_deref();
-    add(
+    let topology = machine.and_then(|m| m.topology.as_ref().ok());
+    let sockets = machine.map_or_else(pending, |m| {
+        m.topology.as_ref().map_or_else(ToString::to_string, |map| {
+            format!("{} {}", if topology_open { "▾" } else { "▸" }, map.len())
+        })
+    });
+    let mut socket_row = make(tr("system.sockets"), sockets, Some(Cpu), None);
+    socket_row.group = topology.map(|_| Section::Topology);
+    rows.push(socket_row);
+    if topology_open && let Some(sockets) = topology {
+        for (socket, cores) in sockets {
+            for (core, threads) in cores.iter().enumerate() {
+                let ids = threads
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                rows.push(make(
+                    tr("system.core"),
+                    format!("{socket}/{core} → CPU {ids}"),
+                    Some(Cpu),
+                    None,
+                ));
+            }
+        }
+    }
+    rows.push(make(
         tr("system.physical"),
         machine.map_or_else(pending, |m| field(&m.physical)),
         Some(Cpu),
         None,
-    );
-    add(
+    ));
+    rows.push(make(
         tr("system.logical"),
         system.map_or_else(|| missing(s.system.state), |v| v.cores.len().to_string()),
         Some(Cpu),
         None,
-    );
-    add(
+    ));
+    rows.push(make(
         tr("performance.memory.label"),
         system.map_or_else(|| missing(s.system.state), |v| bytes(v.memory_total)),
         Some(Memory),
         None,
-    );
+    ));
     let gpus = s.gpus.data.as_deref().map_or(&[][..], Vec::as_slice);
     if gpus.is_empty() || s.gpus.state != SampleState::Ready {
-        add("GPU", missing(s.gpus.state), Some(Gpu), None);
+        rows.push(make("GPU", missing(s.gpus.state), Some(Gpu), None));
     }
     for gpu in gpus {
         let memory = gpu.memory_total.map_or_else(|| "—".into(), bytes);
-        add(
+        rows.push(make(
             "GPU",
             format!("{} · {memory}", gpu.name),
             Some(Gpu),
             Some(&gpu.id),
-        );
+        ));
     }
     let disks = s.disks.data.as_deref().map_or(&[][..], Vec::as_slice);
     let storage = tr("system.storage");
     if disks.is_empty() || s.disks.state != SampleState::Ready {
-        add(storage, missing(s.disks.state), Some(Disk), None);
+        rows.push(make(storage, missing(s.disks.state), Some(Disk), None));
     }
     for entry in DiskTree::new(disks).visible(expanded, false) {
         let mut value = entry.label;
@@ -163,11 +204,11 @@ fn rows(s: &Snapshot, expanded: &mut Expanded) -> Vec<Row> {
             entry.disk.map(|disk| disk.id.as_str()),
         );
         if entry.count > 0 {
-            row.group = Some(
+            row.group = Some(Section::Storage(
                 entry
                     .disk
                     .map_or(Group::Auxiliary, |disk| Group::Device(disk.id.clone())),
-            );
+            ));
         }
         rows.push(row);
     }
@@ -195,13 +236,16 @@ fn rows(s: &Snapshot, expanded: &mut Expanded) -> Vec<Row> {
 impl SystemPage {
     fn toggle(&mut self) {
         if let Some(group) = self.rows.get(self.selected).and_then(|r| r.group.clone()) {
-            self.expanded.toggle(group);
+            match group {
+                Section::Topology => self.topology_open = !self.topology_open,
+                Section::Storage(key) => self.expanded.toggle(key),
+            }
         }
     }
 
     pub(super) fn target(&self) -> Option<(Category, Option<&str>)> {
         let row = self.rows.get(self.selected)?;
-        if row.group == Some(Group::Auxiliary) {
+        if row.group == Some(Section::Storage(Group::Auxiliary)) {
             return None;
         }
         Some((row.category?, row.id.as_deref()))
@@ -250,15 +294,15 @@ impl Page for SystemPage {
             ctx.sidebar_collapsed,
         );
         tabs::draw_underlined_title(frame, title, Tab::System, ctx, String::new());
-        let next = rows(ctx.snapshot, &mut self.expanded);
+        let next = rows(ctx.snapshot, &mut self.expanded, self.topology_open);
         if self
             .rows
             .get(self.selected)
-            .is_some_and(|row| row.group == Some(Group::Auxiliary))
+            .is_some_and(|row| row.group == Some(Section::Storage(Group::Auxiliary)))
         {
             self.selected = next
                 .iter()
-                .position(|r| r.group == Some(Group::Auxiliary))
+                .position(|r| r.group == Some(Section::Storage(Group::Auxiliary)))
                 .unwrap_or(self.selected);
         } else if let Some((category, Some(id))) = self.target() {
             self.selected = next
@@ -284,7 +328,7 @@ impl Page for SystemPage {
             let selected = i == self.selected;
             let marker = if selected { "› " } else { "  " };
             let mut line = Line::from(vec![marker.into(), row.label.fg(colors.accent).bold()]);
-            let padding = usize::from(width).saturating_sub(line.width());
+            let padding = usize::from(width).saturating_sub(line.width()).max(1);
             line.push_span(" ".repeat(padding));
             line.push_span(clean_name(&row.value));
             if selected {
@@ -311,7 +355,7 @@ impl Page for SystemPage {
                     if can_jump { tr("system.chart") } else { "" },
                 ),
                 (
-                    Binding::StorageToggle,
+                    Binding::SystemToggle,
                     if self.rows[self.selected].group.is_some() {
                         tr("actions.toggle")
                     } else {
@@ -367,7 +411,7 @@ mod tests {
             let mut s = Snapshot::default();
             s.gpus.state = SampleState::Failed(SourceError::Denied);
             s.disks.state = SampleState::Failed(SourceError::Unsupported);
-            let values = rows(&s, &mut Expanded::default());
+            let values = rows(&s, &mut Expanded::default(), false);
             for text in [
                 tr("system.pending"),
                 tr("source_errors.denied"),
@@ -377,6 +421,50 @@ mod tests {
             }
             assert_eq!(uptime(90061), format!("1{} 01:01:01", tr("system.days")));
         }
+    }
+
+    #[test]
+    fn topology_expands_per_socket_and_handles_lost_access() {
+        let mut s = Snapshot::default();
+        let info = crate::core::MachineInfo {
+            os: Ok("Linux".into()),
+            kernel: Ok("6.1".into()),
+            arch: "x86_64".into(),
+            processor: Ok("CPU".into()),
+            environment: Ok("KVM"),
+            topology: Ok([(0, vec![vec![0, 2]]), (1, vec![vec![1]])].into()),
+            physical: Ok(2),
+            uptime: Ok(100),
+        };
+        s.machine.data = Some(info.into());
+        let mut pages = Pages::default();
+        pages.switch_to(Tab::System);
+        let mut term = test_terminal(72, 20);
+        let ctx = PageCtx::read_only(&s);
+        pages.show(&mut term, &ctx);
+        let socket = pages
+            .system
+            .rows
+            .iter()
+            .position(|r| r.group == Some(Section::Topology))
+            .unwrap();
+        pages.system.selected = socket;
+        assert_eq!(pages.system.rows[socket].value, "▸ 2");
+        for _ in 0..2 {
+            pages.handle(PageAction::Toggle, &ctx);
+            pages.show(&mut term, &ctx);
+            assert_eq!(pages.system.rows[socket + 1].value, "0/0 → CPU 0, 2");
+            assert_eq!(pages.system.rows[socket + 2].value, "1/0 → CPU 1");
+            pages.handle(PageAction::Toggle, &ctx);
+            pages.show(&mut term, &ctx);
+            assert_eq!(pages.system.rows[socket + 1].label, tr("system.physical"));
+        }
+        std::sync::Arc::make_mut(s.machine.data.as_mut().unwrap()).topology =
+            Err(SourceError::Denied);
+        pages.show(&mut term, &PageCtx::read_only(&s));
+        assert!(pages.system.rows[socket].group.is_none());
+        assert_eq!(pages.system.rows[socket].value, tr("source_errors.denied"));
+        assert_eq!(pages.system.rows[socket + 1].value, "2");
     }
 
     #[test]
@@ -405,7 +493,7 @@ mod tests {
             .system
             .rows
             .iter()
-            .position(|r| r.group == Some(Group::Auxiliary))
+            .position(|r| r.group == Some(Section::Storage(Group::Auxiliary)))
             .unwrap();
         assert!(!term.backend().to_string().contains("/alias"));
         pages.system.selected = group;

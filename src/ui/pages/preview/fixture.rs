@@ -246,6 +246,8 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
             arch: "x86_64".into(),
             processor: Ok("AMD Ryzen 5 7600".into()),
             physical: Ok(6),
+            environment: Ok("Hyper-V"),
+            topology: Ok([(0, (0..6).map(|i| vec![2 * i, 2 * i + 1]).collect())].into()),
             uptime: Ok(98214),
         }),
         system,

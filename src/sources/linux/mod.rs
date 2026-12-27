@@ -1,4 +1,5 @@
 pub(crate) mod endpoints;
+pub(crate) mod machine;
 pub(super) mod performance;
 pub(super) mod process;
 pub(super) mod service;

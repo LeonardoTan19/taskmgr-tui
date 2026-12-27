@@ -27,12 +27,17 @@ pub enum SourceError {
 
 pub mod process_tree;
 
+/// Socket ID -> physical cores -> OS logical processor IDs.
+pub type CpuTopology = std::collections::BTreeMap<usize, Vec<Vec<usize>>>;
+
 #[derive(Debug, Clone)]
 pub struct MachineInfo {
     pub os: Result<String, SourceError>,
     pub kernel: Result<String, SourceError>,
     pub arch: String,
     pub processor: Result<String, SourceError>,
+    pub environment: Result<&'static str, SourceError>,
+    pub topology: Result<CpuTopology, SourceError>,
     pub physical: Result<usize, SourceError>,
     pub uptime: Result<u64, SourceError>,
 }

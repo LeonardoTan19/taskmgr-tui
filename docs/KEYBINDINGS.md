@@ -290,9 +290,11 @@ Windows 登录任务通过 Windows PowerShell 的 `Get-ScheduledTask` 读取。�
 
 ### 系统信息页
 
-从进程页按 `Shift+Tab` 进入系统信息页。首次进入时后台读取操作系统、内核、架构、CPU 型号与物理核心数，切页后保留缓存。运行时间按秒更新。按 `r` 或 `F5` 重新读取静态信息并刷新设备列表。
+从进程页按 `Shift+Tab` 进入系统信息页。首次进入时后台读取操作系统、内核、架构、虚拟化环境、CPU 型号与拓扑，切页后保留缓存。运行时间按秒更新。按 `r` 或 `F5` 重新读取静态信息并刷新设备列表。
 
-按 `Space` 或点击带箭头的行可展开或折叠设备和「辅助挂载」。两页各自保留展开状态。
+选中「CPU 插槽」按 `Space` 或点击该行，展开每个插槽中的物理核心。例如 `0/1 → CPU 2, 3` 表示插槽 0 的第 2 个核心对应逻辑处理器 2 和 3。核心在每个插槽内从 0 编号。虚拟机和 WSL 显示当前系统可见的拓扑，可能与宿主机不同。虚拟化环境显示「未识别」时，无法确定是否运行在虚拟机中。
+
+按 `Space` 或点击带箭头的存储行可展开或折叠设备和「辅助挂载」。性能页和系统信息页各自保留展开状态。
 
 用 `↑`、`↓` 或鼠标选中 CPU、内存、GPU、磁盘或网卡，按 `Enter` 查看对应性能曲线。选中分区或挂载点时，性能页会自动展开对应设备或「辅助挂载」。按 `Alt+←` 返回系统信息页。
 
@@ -397,7 +399,7 @@ Windows 登录任务通过 Windows PowerShell 的 `Get-ScheduledTask` 读取。�
 | `processes.detail` | 显示/隐藏详情 | `Enter` |
 | `processes.network` | 查看选中进程的网络端点 | `n` |
 | `system.chart` | 查看所选资源的性能曲线 | `Enter` |
-| `system.toggle` | 展开或折叠存储分组 | `Space` |
+| `system.toggle` | 展开或折叠 CPU 拓扑、存储分组 | `Space` |
 | `network.detail` | 查看端点所属进程的详情 | `Enter` |
 | `processes.fold` / `processes.fold_all` | 折叠或展开分支 / 展开或折叠全部 | `Space` / `Ctrl+Space` |
 | `performance.left` / `performance.right` | 性能页返回上级/折叠、展开/下移 | `Left` / `Right` |

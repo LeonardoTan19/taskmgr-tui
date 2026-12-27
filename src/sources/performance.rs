@@ -50,12 +50,20 @@ pub(crate) fn machine_info() -> crate::core::MachineInfo {
             .map(str::to_owned)
             .ok_or(SourceError::Unavailable)
     });
+    let topology = super::platform::machine::topology();
+    let physical = topology.as_ref().map_or_else(
+        |_| System::physical_core_count().map_err(error),
+        |sockets| Ok(sockets.values().map(Vec::len).sum()),
+    );
+    let kernel = System::kernel_version().map_err(error);
     crate::core::MachineInfo {
         os: System::long_os_version().map_err(error),
-        kernel: System::kernel_version().map_err(error),
+        environment: environment(kernel.as_deref().unwrap_or_default()),
+        kernel,
         arch: System::cpu_arch(),
         processor,
-        physical: System::physical_core_count().map_err(error),
+        physical,
+        topology,
         uptime: System::uptime().map_err(error),
     }
 }
@@ -114,6 +122,35 @@ pub(super) fn gpu_rows(s: &sysinfo::Gpus) -> Vec<GpuInfo> {
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     rows
 }
+
+fn environment(kernel: &str) -> Result<&'static str, SourceError> {
+    let version = kernel.to_ascii_lowercase();
+    if version.contains("wsl2") {
+        return Ok("WSL 2");
+    }
+    if cfg!(target_os = "linux") && version.ends_with("-microsoft") {
+        return Ok("WSL");
+    }
+    let model = super::platform::machine::model()?;
+    guest(&model).ok_or(SourceError::Unavailable)
+}
+
+fn guest(model: &str) -> Option<&'static str> {
+    let model = model.to_ascii_lowercase();
+    [
+        ("microsoft corporation virtual machine", "Hyper-V"),
+        ("vmware", "VMware"),
+        ("virtualbox", "VirtualBox"),
+        ("kvm", "KVM"),
+        ("qemu", "QEMU"),
+        ("xen", "Xen"),
+        ("parallels", "Parallels"),
+        ("google compute engine", "Google Compute Engine"),
+    ]
+    .into_iter()
+    .find_map(|(marker, name)| model.contains(marker).then_some(name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +165,15 @@ mod tests {
             io_error(std::io::ErrorKind::NotFound.into()),
             SourceError::Unavailable
         );
+    }
+    #[test]
+    fn guest_identification_requires_a_known_model() {
+        assert_eq!(
+            guest("Microsoft Corporation Virtual Machine"),
+            Some("Hyper-V")
+        );
+        assert_eq!(guest("Microsoft Corporation Surface"), None);
+        assert_eq!(guest("innotek GmbH VirtualBox"), Some("VirtualBox"));
+        assert_eq!(environment("6.1-microsoft-standard-WSL2"), Ok("WSL 2"));
     }
 }

@@ -381,7 +381,7 @@ toggle = "启用或禁用"
 
 [settings.fields.keybindings.system]
 chart = "查看曲线"
-toggle = "展开/折叠存储"
+toggle = "展开/折叠 CPU 拓扑或存储"
 
 [settings.fields.logging]
 dir = "日志目录"
@@ -498,14 +498,18 @@ unknown = "未知"
 
 [system]
 chart = "查看曲线"
+core = "插槽/核心"
 days = "天"
 empty = "无设备"
+environment = "虚拟化环境"
 kernel = "内核"
 logical = "逻辑处理器"
 os = "操作系统"
 pending = "暂未采集"
 physical = "物理核心"
+sockets = "CPU 插槽"
 storage = "存储"
+unidentified = "未识别"
 uptime = "运行时间"
 
 [table]
