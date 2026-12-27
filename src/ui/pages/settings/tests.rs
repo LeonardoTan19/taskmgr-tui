@@ -340,6 +340,44 @@ fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, TestTerminal) {
 }
 
 #[test]
+fn compact_settings_keep_the_heading_and_selected_field_visible() {
+    crate::i18n::select("zh-CN");
+    let (_, mut page, _) = mouse_page("compact-settings");
+    let mut term = test_terminal(36, 6);
+    page.handle(KeyCode::Left.into());
+    term.draw(|frame| page.render_test(frame)).unwrap();
+    let text = term.backend().to_string();
+    assert!(text.contains("采样周期") && !text.contains('┌'));
+    assert_eq!(page.field_lines[1], 2);
+    assert!(page.body_at(2, 2).is_none());
+    page.select_field("logging", "retain_days");
+    term.draw(|frame| page.render_test(frame)).unwrap();
+    let text = term.backend().to_string();
+    assert!(text.contains("高级设置") && !text.contains("高级设置 ›"));
+    assert!(text.contains("▎ 日志保留天数"), "{text}");
+    assert!(page.body_at(2, 1).is_none());
+}
+
+#[test]
+fn wide_advanced_sections_have_separate_borders() {
+    crate::i18n::select("zh-CN");
+    let (_, mut page, _) = mouse_page("wide-settings");
+    let mut term = test_terminal(100, 32);
+    page.handle(KeyCode::Left.into());
+    term.draw(|frame| page.render_test(frame)).unwrap();
+    let text = term.backend().to_string();
+    assert!(text.contains("[采样周期]") && text.contains("[日志]"));
+    let bottom = text.lines().position(|line| line.contains('└')).unwrap() as u16;
+    assert!(page.body_at(48, bottom).is_none());
+    assert!(page.body_at(48, bottom + 1).is_none());
+    assert!(page.body_at(48, bottom + 2).is_some());
+    let rows = page.field_area;
+    for x in [rows.x - 1, rows.right()] {
+        assert!(page.body_at(x, bottom + 2).is_none());
+    }
+}
+
+#[test]
 fn mouse_navigates_categories_choices_and_saves() {
     use crate::ui::{Control, testing::mouse};
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};

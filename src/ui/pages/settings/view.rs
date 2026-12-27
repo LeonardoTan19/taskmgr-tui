@@ -1,65 +1,71 @@
 use super::{CaptureMode, Draft, SettingsPage, label};
 use crate::{
     common::clean_name,
-    config::keys::Binding,
+    config::{
+        editor::{Field, Group},
+        keys::Binding,
+    },
     i18n::tr,
     ui::{
         PageCtx, Tab, layout,
         theme::{self, palette},
         widgets::{
             editor::{Keep, clip},
-            modal, shortcuts, status_bar, tabs,
+            modal,
+            scroll::ScrollArea,
+            shortcuts, status_bar, tabs,
         },
     },
 };
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{
+        Constraint::{Fill, Length},
+        Layout, Margin, Rect,
+    },
     style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph},
+    widgets::{Block, Borders, List, ListItem},
 };
+
+fn group_label(name: &str) -> String {
+    label("groups", name, if name.is_empty() { "TOML" } else { name })
+}
+
+fn section_title(group: &Group) -> String {
+    let title = group_label(&group.name);
+    if group.is_keybindings() {
+        format!("{} · {title}", tr("settings.groups.keybindings"))
+    } else {
+        title
+    }
+}
+
+fn split_header(area: Rect) -> [Rect; 2] {
+    Layout::vertical([Length(1), Fill(1)]).areas(area)
+}
+
+fn header(frame: &mut Frame<'_>, heading: Rect, title: &str) {
+    frame.render_widget(
+        Line::from(format!("  {title}")).fg(theme::MUTED).bold(),
+        heading,
+    );
+    frame.buffer_mut().set_style(heading, theme::RULE_UNDERLINE);
+}
+
+fn list<'a>(items: impl IntoIterator<Item = ListItem<'a>>) -> List<'a> {
+    List::new(items)
+        .highlight_symbol("▎ ".fg(palette().accent))
+        .highlight_style(Style::new().bg(theme::ROW_HIGHLIGHT))
+}
 
 impl SettingsPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         let [title, body, status, hints] =
             layout::page_regions(frame.area(), true, ctx.sidebar_collapsed);
-        let colors = palette();
         let category = &self.menu[self.category];
-        let group_label = |name: &str| match name {
-            "advanced" => tr("settings.groups.advanced").to_owned(),
-            _ => label("groups", name, if name.is_empty() { "TOML" } else { name }),
-        };
-        let body = if let Some([sidebar, content]) = layout::sidebar(body) {
-            let categories = self
-                .menu
-                .iter()
-                .map(|c| ListItem::new(group_label(&c.name)));
-            self.categories.select(Some(self.category));
-            frame.render_stateful_widget(
-                List::new(categories)
-                    .block(
-                        Block::bordered()
-                            .title(Line::from(format!(" {} ", tr("settings.category"))).centered())
-                            .border_style(Style::new().fg(colors.secondary)),
-                    )
-                    .bg(colors.panel)
-                    .highlight_symbol(theme::SELECTION_MARKER)
-                    .highlight_style(Style::new().fg(colors.accent).bold()),
-                sidebar,
-                &mut self.categories,
-            );
-            let mut viewport = Block::bordered().inner(sidebar);
-            viewport.width += 1;
-            self.sidebar
-                .draw(frame, viewport, self.menu.len(), self.categories.offset());
-            content
-        } else {
-            self.sidebar = Default::default();
-            body
-        };
         let path = self.editor.path.display().to_string();
-        tabs::draw(
+        tabs::draw_underlined_title(
             frame,
             title,
             Tab::Settings,
@@ -71,139 +77,130 @@ impl SettingsPage {
                 clean_name(&path)
             ),
         );
-        let panel = Block::bordered()
-            .title(
-                Line::from(format!(" {} ", group_label(&category.name)))
-                    .centered()
-                    .bold(),
-            )
-            .border_style(Style::new().fg(colors.accent));
-        let content = panel.inner(body);
-        frame.render_widget(panel, body);
-        let grouped = category.name == "advanced";
-        let confirming = matches!(self.draft, Some(Draft::ConfirmEsc(_)));
-        let capturing = confirming || matches!(self.draft, Some(Draft::Capture(_)));
-        let rows = if grouped {
-            content.inner(ratatui::layout::Margin::new(1, 0))
-        } else {
+        let columns = layout::sidebar(body);
+        let content = if let Some([sidebar, content]) = columns {
+            self.draw_categories(frame, sidebar);
             content
+        } else {
+            self.sidebar = Default::default();
+            body
         };
-        let width = (rows.width as usize / 2).min(30);
-        let mut arrows = None;
-        let mut editor_width = None;
-        self.field_lines.clear();
+        // Rendering the shortcut bar clears the previous editor's hit targets.
+        if !self.confirm_unknown {
+            self.draw_footer(frame, ctx, status, hints);
+        }
+        self.draw_fields(frame, content, columns.is_some());
+        if self.confirm_unknown {
+            modal::confirm_unknown_keys(frame, &mut self.shortcuts, &self.unknown_keys);
+        }
+    }
+
+    fn draw_categories(&mut self, frame: &mut Frame<'_>, area: Rect) {
+        let divider = Block::new()
+            .borders(Borders::RIGHT)
+            .border_style(theme::RULE);
+        let content = divider.inner(area);
+        frame.render_widget(divider, area);
+        let [heading, rows] = split_header(content);
+        header(frame, heading, tr("settings.category"));
+        let categories = self
+            .menu
+            .iter()
+            .map(|c| ListItem::new(group_label(&c.name)));
+        self.categories.select(Some(self.category));
+        frame.render_stateful_widget(
+            list(categories).bg(palette().panel),
+            rows,
+            &mut self.categories,
+        );
+        self.sidebar
+            .draw_table(frame, area, self.menu.len(), self.categories.offset());
+    }
+
+    fn draw_fields(&mut self, frame: &mut Frame<'_>, area: Rect, wide: bool) {
+        let category = &self.menu[self.category];
+        let grouped = category.name == "advanced";
+        let boxed = grouped && wide;
+        let groups = category
+            .rows
+            .iter()
+            .filter(|&&(_, f)| grouped && f == 0)
+            .count();
+        let len = category.rows.len() + groups * if boxed { 2 } else { 1 };
+        let [title, content] = split_header(ScrollArea::table(area, len));
+        header(frame, title, &group_label(&category.name));
+        let rows = content.inner(Margin::new(u16::from(boxed), 0));
         let mut sections = Vec::new();
-        let mut items = Vec::with_capacity(category.rows.len());
-        for (i, &(group_index, field_index)) in category.rows.iter().enumerate() {
-            let group = &self.editor.groups[group_index];
-            // Reserve the top and bottom borders in the scrollable list.
-            if grouped && field_index == 0 {
-                sections.push((
-                    items.len(),
-                    group.fields.len() + 2,
-                    if group.is_keybindings() {
-                        format!(
-                            "{} · {}",
-                            tr("settings.groups.keybindings"),
-                            group_label(&group.name)
-                        )
-                    } else {
-                        group_label(&group.name)
-                    },
-                ));
-                items.push(ListItem::new(""));
+        self.field_area = rows;
+        let column = (rows.width / 2).min(32);
+        let available = rows.width - column;
+        self.field_lines.clear();
+        let mut items = Vec::with_capacity(len);
+        for (i, &(g, f)) in category.rows.iter().enumerate() {
+            let group = &self.editor.groups[g];
+            if grouped && f == 0 {
+                let title = section_title(group);
+                if boxed {
+                    sections.push((items.len(), group.fields.len() + 2, title));
+                    items.push(ListItem::new(""));
+                } else {
+                    items.push(ListItem::new(title).fg(palette().accent).bold());
+                }
             }
             self.field_lines.push(items.len());
-            if i == self.row {
-                self.list.select(Some(items.len()));
-            }
-            let field = &group.fields[field_index];
-            let label = Span::raw(clip(
-                label(
-                    "fields",
-                    &format!("{}.{}", group.name, field.key),
-                    &field.key,
-                ),
-                width,
-                Keep::Start,
-            ));
-            let pad = width.saturating_sub(label.width()).max(1);
-            let available = (rows.width as usize).saturating_sub(label.width() + pad + 2);
-            let text = match &self.draft {
-                Some(Draft::Text(input)) if i == self.row => {
-                    editor_width = Some(available as u16);
-                    input.render(available)
-                }
-                Some(Draft::Choice(input)) if i == self.row => format!("‹ {input} ›"),
-                _ => field.text.clone(),
-            };
-            let value = if text.is_empty() {
-                "—".into()
-            } else {
-                clean_name(&text).into_owned()
-            };
-            let mut line = Line::from(vec![
-                Span::raw(if i == self.row {
-                    theme::SELECTION_MARKER
-                } else {
-                    "  "
-                }),
-                label,
-                Span::raw(" ".repeat(pad)),
-            ]);
-            if i == self.row && matches!(self.draft, Some(Draft::Choice(_))) {
-                arrows = Some((line.width(), line.width() + Span::raw(&value).width() - 1));
-            }
-            if capturing && i == self.row {
-                let current = Span::raw(value).gray();
-                let wait = Span::raw(if confirming {
-                    "Esc"
-                } else {
-                    tr("settings.shortcuts.waiting")
-                })
-                .fg(colors.accent);
-                if current.width() + wait.width() + 2 <= available {
-                    line.push_span(wait);
-                    line.push_span("  ");
-                }
-                line.push_span(current);
-            } else {
-                line.push_span(Span::raw(value).fg(colors.accent));
-            }
+            let field = &group.fields[f];
+            let name = label(
+                "fields",
+                &format!("{}.{}", group.name, field.key),
+                &field.key,
+            );
+            let name = Span::raw(clip(name, column.saturating_sub(3).into(), Keep::Start));
+            let pad = usize::from(column.saturating_sub(2)) - name.width();
+            let mut line = Line::from(vec![name, Span::raw(" ".repeat(pad))]);
+            let draft = self.draft.as_ref().filter(|_| i == self.row);
+            draw_value(&mut line, field, draft, available.into());
             items.push(ListItem::new(line));
-            if grouped && field_index + 1 == group.fields.len() {
+            if boxed && f + 1 == group.fields.len() {
                 items.push(ListItem::new(""));
             }
         }
-        let line_count = items.len();
+        let selected = self.field_lines[self.row];
+        self.list.select(Some(selected));
         frame.render_stateful_widget(
-            List::new(items)
-                .scroll_padding(usize::from(grouped))
-                .highlight_style(Style::new().bg(colors.selection).bold()),
+            list(items).scroll_padding(usize::from(grouped)),
             rows,
             &mut self.list,
         );
         for (start, height, name) in sections {
             draw_section(frame, content, self.list.offset(), start, height, name);
         }
-        let mut viewport = content;
-        if !viewport.is_empty() {
-            viewport.width += 1;
-        }
-        self.fields
-            .draw(frame, viewport, line_count, self.list.offset());
-        if self.confirm_unknown {
-            frame.render_widget(Paragraph::new(""), status);
-            frame.render_widget(Paragraph::new(""), hints);
-            modal::confirm_unknown_keys(frame, &mut self.shortcuts, &self.unknown_keys);
+        self.fields.draw_table(frame, area, len, self.list.offset());
+
+        let Some(row) = rows.rows().nth(selected.saturating_sub(self.list.offset())) else {
             return;
+        };
+        let value = Rect::new(row.x + column, row.y, available, 1);
+        match &self.draft {
+            Some(Draft::Text(_)) => self.shortcuts.editor_area = value,
+            Some(Draft::Choice(input)) => {
+                let right = Span::raw(input).width() + 3;
+                for (x, binding) in [(0, Binding::PrevOption), (right, Binding::NextOption)] {
+                    if let Some(cell) = value.columns().nth(x) {
+                        self.shortcuts.add(cell, binding);
+                    }
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn draw_footer(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>, status: Rect, hints: Rect) {
+        let category = &self.menu[self.category];
         let (group_index, field_index) = category.rows[self.row];
         let group = &self.editor.groups[group_index];
         let field = &group.fields[field_index];
         let section = group.name.as_str();
         let key = field.key.as_str();
-        let choices = field.choices();
         let help = match (section, key) {
             ("intervals", "background_multiplier") => tr("settings.hints.positive_integer"),
             ("intervals", "services" | "startup") => tr("settings.hints.list_interval"),
@@ -225,43 +222,47 @@ impl SettingsPage {
         use crate::ui::Control::{Accept, Cancel};
         use shortcuts::hint;
         let mut actions = vec![];
-        if confirming {
-            actions.extend([
-                ("Enter".into(), tr("settings.actions.bind_esc"), Accept),
-                ("Esc".into(), tr("actions.cancel"), Cancel),
-            ]);
-        } else if capturing {
-            actions.push(("Esc Esc".into(), tr("actions.cancel"), Cancel));
-        } else if self.draft.is_some() {
-            if !choices.is_empty() {
-                actions.push(hint(Binding::PrevOption, tr("actions.select")));
-            }
-            actions.extend([
-                ("Enter".into(), tr("settings.actions.save"), Accept),
-                ("Esc".into(), tr("actions.cancel"), Cancel),
-            ]);
-        } else {
-            if group.is_keybindings() {
+        let cancel = ("Esc".into(), tr("actions.cancel"), Cancel);
+        let info = match &self.draft {
+            Some(Draft::ConfirmEsc(_)) => {
                 actions.extend([
-                    hint(Binding::AddShortcut, tr("settings.actions.append")),
-                    hint(Binding::ResetShortcut, tr("settings.actions.reset")),
+                    ("Enter".into(), tr("settings.actions.bind_esc"), Accept),
+                    cancel,
                 ]);
+                tr("settings.shortcuts.confirm_esc")
             }
-            actions.extend([
-                hint(Binding::PrevCategory, tr("settings.category")),
-                hint(Binding::Up, tr("actions.select")),
-                hint(Binding::EditSetting, tr("settings.actions.edit")),
-                hint(Binding::BackSetting, tr("actions.back")),
-            ]);
-        }
-        let info = if confirming {
-            tr("settings.shortcuts.confirm_esc")
-        } else if matches!(self.draft, Some(Draft::Capture(CaptureMode::Append))) {
-            tr("settings.shortcuts.capture_append")
-        } else if capturing {
-            tr("settings.shortcuts.capture")
-        } else {
-            ctx.message.unwrap_or(&detail)
+            Some(Draft::Capture(mode)) => {
+                actions.push(("Esc Esc".into(), tr("actions.cancel"), Cancel));
+                match mode {
+                    CaptureMode::Append => tr("settings.shortcuts.capture_append"),
+                    CaptureMode::Replace => tr("settings.shortcuts.capture"),
+                }
+            }
+            Some(input) => {
+                if matches!(input, Draft::Choice(_)) {
+                    actions.push(hint(Binding::PrevOption, tr("actions.select")));
+                }
+                actions.extend([
+                    ("Enter".into(), tr("settings.actions.save"), Accept),
+                    cancel,
+                ]);
+                ctx.message.unwrap_or(&detail)
+            }
+            None => {
+                if group.is_keybindings() {
+                    actions.extend([
+                        hint(Binding::AddShortcut, tr("settings.actions.append")),
+                        hint(Binding::ResetShortcut, tr("settings.actions.reset")),
+                    ]);
+                }
+                actions.extend([
+                    hint(Binding::PrevCategory, tr("settings.category")),
+                    hint(Binding::Up, tr("actions.select")),
+                    hint(Binding::EditSetting, tr("settings.actions.edit")),
+                    hint(Binding::BackSetting, tr("actions.back")),
+                ]);
+                ctx.message.unwrap_or(&detail)
+            }
         };
         status_bar::draw(
             frame,
@@ -271,26 +272,36 @@ impl SettingsPage {
             || info.to_owned(),
         );
         self.shortcuts.render(frame, hints, &actions, &[]);
-        let Some(y) = self.field_lines[self.row]
-            .checked_sub(self.list.offset())
-            .filter(|&y| y < usize::from(rows.height))
-        else {
-            return;
-        };
-        if let Some(width) = editor_width {
-            self.shortcuts.editor_area =
-                Rect::new(rows.right() - width, rows.y + y as u16, width, 1);
+    }
+}
+
+fn draw_value(line: &mut Line<'_>, field: &Field, draft: Option<&Draft>, width: usize) {
+    let accent = palette().accent;
+    let current = || {
+        if field.text.is_empty() {
+            "—".to_owned()
+        } else {
+            clean_name(&field.text).into_owned()
         }
-        if let Some((left, right)) = arrows {
-            for (x, binding) in [(left, Binding::PrevOption), (right, Binding::NextOption)] {
-                if x < usize::from(rows.width) {
-                    self.shortcuts.add(
-                        Rect::new(rows.x + x as u16, rows.y + y as u16, 1, 1),
-                        binding,
-                    );
-                }
+    };
+    match draft {
+        Some(Draft::Text(input)) => {
+            line.push_span(clean_name(&input.render(width)).into_owned().fg(accent))
+        }
+        Some(Draft::Choice(input)) => line.push_span(format!("‹ {input} ›").fg(accent)),
+        Some(Draft::Capture(_) | Draft::ConfirmEsc(_)) => {
+            let wait = if matches!(draft, Some(Draft::ConfirmEsc(_))) {
+                "Esc"
+            } else {
+                tr("settings.shortcuts.waiting")
+            };
+            let value = current().gray();
+            if value.width() + Span::raw(wait).width() + 2 <= width {
+                line.push_span(format!("{wait}  ").fg(accent));
             }
+            line.push_span(value);
         }
+        None => line.push_span(current().fg(accent)),
     }
 }
 

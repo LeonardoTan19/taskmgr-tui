@@ -332,6 +332,7 @@ impl Page for SystemPage {
         self.offset = selection::offset(self.offset, self.selected, self.rows.len(), self.height);
         let colors = palette();
         let width = (body.width / 3).clamp(8, 17);
+        let mut previous_label = None;
         for (i, row) in self
             .rows
             .iter()
@@ -342,8 +343,14 @@ impl Page for SystemPage {
             let y = body.y + (i - self.offset) as u16;
             let selected = i == self.selected;
             let marker = if selected { "› " } else { "  " };
-            let mut line = Line::from(vec![marker.into(), row.label.fg(colors.accent).bold()]);
-            let padding = usize::from(width).saturating_sub(line.width()).max(1);
+            let mut line = Line::from(marker);
+            let label = row.label.fg(colors.accent).bold();
+            let value_column = usize::from(width).max(line.width() + label.width() + 1);
+            if previous_label != Some(row.label) {
+                line.push_span(label);
+            }
+            previous_label = Some(row.label);
+            let padding = value_column - line.width();
             line.push_span(" ".repeat(padding));
             line.push_span(clean_name(&row.value));
             if selected {
@@ -392,6 +399,36 @@ mod tests {
         core::NetworkInfo,
         ui::{Pages, testing::test_terminal},
     };
+    #[test]
+    fn repeated_labels_start_at_the_first_visible_device() {
+        let mut s = Snapshot::default();
+        s.networks.state = SampleState::Ready;
+        s.networks.data = Some(
+            (0..12)
+                .map(|i| NetworkInfo {
+                    id: format!("eth{i}"),
+                    name: format!("eth{i}"),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        let mut pages = Pages::default();
+        pages.switch_to(crate::core::Domain::System);
+        let ctx = PageCtx::read_only(&s);
+        let mut term = test_terminal(48, 8);
+        pages.show(&mut term, &ctx);
+        pages.handle(PageAction::End, &ctx);
+        pages.show(&mut term, &ctx);
+        let screen = term.backend().to_string();
+        let devices: Vec<_> = screen.lines().filter(|line| line.contains("eth")).collect();
+        assert!(devices.len() >= 2);
+        assert!(!devices[0].contains("eth0"));
+        let label = tr("performance.network.label");
+        assert!(devices[0].contains(label));
+        assert!(devices[1..].iter().all(|line| !line.contains(label)));
+    }
+
     #[test]
     fn device_identity_survives_reorder_jump_and_back() {
         let mut pages = Pages::default();
@@ -518,7 +555,9 @@ mod tests {
         pages.handle(PageAction::Toggle, &ctx);
         pages.show(&mut term, &ctx);
         assert_eq!(pages.system.selected, group);
-        assert!(term.backend().to_string().contains("/alias"));
+        let screen = term.backend().to_string();
+        assert!(screen.contains("/alias"));
+        assert_eq!(screen.matches(tr("system.storage")).count(), 1);
         pages.handle(PageAction::Down, &ctx);
         assert_eq!(pages.system.target(), Some((Category::Disk, Some("alias"))));
         assert!(

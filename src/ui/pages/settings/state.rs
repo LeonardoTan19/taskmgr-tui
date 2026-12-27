@@ -42,6 +42,7 @@ impl SettingsPage {
             sidebar: Default::default(),
             fields: Default::default(),
             shortcuts: Default::default(),
+            field_area: Default::default(),
             field_lines: Vec::new(),
             draft: None,
             error: None,
@@ -62,8 +63,15 @@ impl SettingsPage {
             return None;
         }
         self.sidebar.row_at(x, y).or_else(|| {
-            self.fields
-                .row_where(x, y, |i| self.field_lines.binary_search(&i).is_ok())
+            let hit = self
+                .fields
+                .row_where(x, y, |i| self.field_lines.binary_search(&i).is_ok())?;
+            if hit.width == 1 {
+                return Some(hit); // Scrollbar
+            }
+            self.field_area
+                .contains((x, y).into())
+                .then(|| hit.intersection(self.field_area))
         })
     }
 
@@ -83,7 +91,10 @@ impl SettingsPage {
             .fields
             .hit(event, self.list.selected().unwrap_or_default())
         {
-            // Section borders in advanced settings are not selectable.
+            if hit.clicked && !self.field_area.contains((event.column, event.row).into()) {
+                return false;
+            }
+            // Section borders and headings in advanced settings are not selectable.
             self.row = match self.field_lines.binary_search(&hit.index) {
                 Ok(row) => row,
                 Err(_) if hit.clicked => return false,
