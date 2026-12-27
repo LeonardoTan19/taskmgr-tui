@@ -1,3 +1,4 @@
+use crate::core::Domain;
 use std::{sync::Arc, time::Instant};
 
 use crate::ui::testing::{TestTerminal, filter_actions, test_terminal};
@@ -780,7 +781,7 @@ fn filtered_clicks_cannot_pass_through_confirmation_or_select_hidden_processes()
 #[test]
 fn network_round_trips_restore_both_pages_after_refresh() {
     use crate::core::{EndpointRow, Owner, Protocol};
-    use crate::ui::{FilterAction, Pages, ProcessAction, Tab};
+    use crate::ui::{FilterAction, Pages, ProcessAction};
 
     let endpoint = |port, pid: Option<u32>| EndpointRow {
         protocol: Protocol::Tcp,
@@ -812,7 +813,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     filter(&mut pages, "进程");
     pages.handle(PageAction::Down, &ctx);
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 8);
-    pages.switch_to(Tab::Network);
+    pages.switch_to(Domain::Network);
     pages.show(&mut term, &ctx);
     filter(&mut pages, "LISTEN");
     pages.handle(PageAction::End, &ctx);
@@ -820,10 +821,10 @@ fn network_round_trips_restore_both_pages_after_refresh() {
         pages.handle(PageAction::Related, &ctx),
         Some(crate::ui::PageIntent::Notice(_))
     ));
-    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.active, Domain::Network);
     pages.handle(PageAction::Up, &ctx);
     pages.handle(PageAction::Related, &ctx);
-    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.active, Domain::Processes);
     let empty = Snapshot::default();
     let pending = PageCtx::read_only(&empty);
     pages.show(&mut term, &pending);
@@ -848,7 +849,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
 
     pages.show(&mut term, &pending);
     pages.show(&mut term, &next);
-    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.active, Domain::Network);
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
     assert_eq!(
         pages
@@ -860,11 +861,11 @@ fn network_round_trips_restore_both_pages_after_refresh() {
             .port(),
         81
     );
-    pages.switch_to(Tab::Processes);
+    pages.switch_to(Domain::Processes);
     pages.show(&mut term, &next);
     pages.handle(PageAction::Related, &next);
     pages.show(&mut term, &next);
-    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.active, Domain::Network);
     assert_eq!(pages.network.list.filter.text(), "pid=8");
     assert_eq!(
         pages
@@ -879,7 +880,7 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     pages.handle(PageAction::Filter(FilterAction::Clear), &next);
     pages.show(&mut term, &pending);
     pages.show(&mut term, &next);
-    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.active, Domain::Processes);
     assert_eq!(pages.processes.view.filter.text(), "进程");
     assert_eq!(pages.processes.selected(&refreshed).unwrap().key.pid, 8);
     assert!(!pages.processes.inspecting());
@@ -889,12 +890,12 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     pages.show(&mut term, &next);
     assert!(!pages.route(crate::ui::Route::Forward));
     assert!(pages.route(crate::ui::Route::Back));
-    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.active, Domain::Processes);
     assert_eq!(pages.network.list.filter.text(), "LISTEN");
     assert!(pages.route(crate::ui::Route::Back));
-    assert_eq!(pages.active, Tab::Network);
+    assert_eq!(pages.active, Domain::Network);
     assert!(pages.route(crate::ui::Route::Forward));
-    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.active, Domain::Processes);
     assert!(!pages.route(crate::ui::Route::Forward));
 }
 
@@ -1120,7 +1121,7 @@ fn traffic_history_uses_its_own_clock_and_rejects_another_instance() {
 fn desktop_actions_follow_target_permissions_and_input_focus() {
     use crate::{
         config::keys::Binding as B,
-        ui::{Control::Key, FilterAction, Pages, Tab, testing::mouse},
+        ui::{Control::Key, FilterAction, Pages, testing::mouse},
     };
     use crossterm::event::{
         MouseButton::Left,
@@ -1168,10 +1169,10 @@ fn desktop_actions_follow_target_permissions_and_input_focus() {
     pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
     pages.show(&mut term, &ctx);
     assert!(pages.mouse(click(4, 4)));
-    assert_eq!(pages.active, Tab::Performance);
+    assert_eq!(pages.active, Domain::Performance);
     pages.show(&mut term, &ctx);
     assert!(pages.mouse(mouse(ScrollUp, 4, 4)));
-    assert_eq!(pages.active, Tab::Processes);
+    assert_eq!(pages.active, Domain::Processes);
     for (w, h) in [(79, 30), (120, 17)] {
         pages.show(&mut test_terminal(w, h), &ctx);
         assert_eq!(pages.shortcut(click(60, 0)), None);
@@ -1551,7 +1552,7 @@ fn connection_table_matches_network_tracks_selection_and_freezes_on_reuse() {
     use super::ProcessAction::{Inspect, SectionNext, SectionPrevious};
     use crate::{
         core::{EndpointRow, Owner, Protocol},
-        ui::{Pages, Tab, testing::mouse},
+        ui::{Pages, testing::mouse},
     };
     use PageAction::Processes;
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
@@ -1574,7 +1575,7 @@ fn connection_table_matches_network_tracks_selection_and_freezes_on_reuse() {
     page.handle(Processes(Inspect));
     page.handle(Processes(SectionPrevious));
     let mut network = Pages::default();
-    network.switch_to(Tab::Network);
+    network.switch_to(Domain::Network);
     for width in [120, 65, 48, 26] {
         let mut term = test_terminal(width, 12);
         network.show(&mut term, &PageCtx::read_only(&data));

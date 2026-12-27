@@ -2,8 +2,8 @@ use super::*;
 use crate::ui::testing::test_terminal;
 use crate::{
     collect::SampleState,
-    core::{Change, ProcessKey, ProcessRow, ProcessTarget},
-    ui::{Dialog, PageCtx, Tab},
+    core::{Change, Domain, ProcessKey, ProcessRow, ProcessTarget},
+    ui::{Dialog, PageCtx},
 };
 
 fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
@@ -13,7 +13,7 @@ fn lookup(state: &State, code: crossterm::event::KeyCode) -> Option<Action> {
 fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
     use crossterm::event::KeyCode::*;
     let mut state = State::default();
-    state.pages.active = crate::ui::Tab::Services;
+    state.pages.active = Domain::Services;
     let path = std::env::temp_dir().join(format!("taskmgr-dispatch-{}.toml", std::process::id()));
     let action = lookup(&state, F(3)).unwrap();
     assert_eq!(state.dispatch(action, false), Effect::Settings);
@@ -22,15 +22,15 @@ fn settings_lifecycle_preserves_tab_and_saves_after_dispatch() {
         let action = lookup(&state, code).unwrap();
         assert_eq!(state.dispatch(action, false), Effect::Redraw);
         assert!(state.pages.settings.is_some());
-        assert_eq!(state.pages.active, crate::ui::Tab::Services);
+        assert_eq!(state.pages.active, Domain::Services);
     }
     let back = lookup(&state, Esc).unwrap();
     assert_eq!(state.dispatch(back, false), Effect::Redraw);
     assert!(state.pages.settings.is_none());
-    assert_eq!(state.pages.active, crate::ui::Tab::Services);
+    assert_eq!(state.pages.active, Domain::Services);
     assert_eq!(
         lookup(&state, Tab),
-        Some(Action::Route(crate::ui::Route::Next))
+        Some(Action::Route(crate::ui::Route::Select(Domain::Startup)))
     );
     let mut state = State::default();
     state.open_settings(Some(&path)).unwrap();
@@ -292,7 +292,7 @@ fn listing_actions_require_ready_data_and_visible_frozen_target() {
     ] {
         state.pages.active = change.domain();
         let mut snapshot = Snapshot::default();
-        let view = if state.pages.active == Tab::Services {
+        let view = if state.pages.active == Domain::Services {
             &mut snapshot.services
         } else {
             &mut snapshot.startup
@@ -309,7 +309,7 @@ fn listing_actions_require_ready_data_and_visible_frozen_target() {
         );
         draw(&mut state, snapshot.clone(), 80);
         use crate::{config::keys::Binding, ui::Control};
-        let binding = if state.pages.active == Tab::Services {
+        let binding = if state.pages.active == Domain::Services {
             Binding::Service
         } else {
             Binding::Startup
@@ -354,10 +354,10 @@ fn system_info_shares_performance_navigation_across_layouts() {
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
     crate::i18n::select("zh-CN");
     let mut state = State::default();
-    state.pages.route(Route::Next);
+    state.pages.route(Route::Select(Domain::Performance));
     for (width, height) in [(112, 26), (48, 12)] {
         let mut term = test_terminal(width, height);
-        for target in [Tab::System, Tab::Performance] {
+        for target in [Domain::System, Domain::Performance] {
             state
                 .pages
                 .show(&mut term, &PageCtx::test(&state.displayed));
@@ -365,7 +365,7 @@ fn system_info_shares_performance_navigation_across_layouts() {
             assert_eq!(state.pages.active, target);
         }
         assert!(state.pages.route(Route::Back));
-        assert_eq!(state.pages.active, Tab::System);
+        assert_eq!(state.pages.active, Domain::System);
         let mut small = test_terminal(22, 5);
         state.pages.show(
             &mut small,
@@ -377,8 +377,8 @@ fn system_info_shares_performance_navigation_across_layouts() {
         let buf = small.backend().buffer();
         let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "‹").unwrap();
         assert!(state.pages.mouse(mouse(Down(Left), x, 0)));
-        assert_eq!(state.pages.active, Tab::Processes);
-        assert!(state.pages.route(Route::Next));
+        assert_eq!(state.pages.active, Domain::Processes);
+        assert!(state.pages.route(Route::Select(Domain::Performance)));
     }
 }
 
@@ -398,23 +398,23 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         assert_eq!(selected.key.pid, 101);
 
         for (code, tab) in [
-            (Next, Tab::Performance),
-            (BackTab, Tab::Processes),
-            (Next, Tab::Performance),
-            (Char('i'), Tab::System),
-            (Char('i'), Tab::Performance),
-            (Char('i'), Tab::System),
-            (Next, Tab::Services),
-            (Next, Tab::Startup),
-            (Next, Tab::Sessions),
-            (Next, Tab::Network),
-            (Next, Tab::Processes),
-            (BackTab, Tab::Network),
-            (BackTab, Tab::Sessions),
+            (Next, Domain::Performance),
+            (BackTab, Domain::Processes),
+            (Next, Domain::Performance),
+            (Char('i'), Domain::System),
+            (Char('i'), Domain::Performance),
+            (Char('i'), Domain::System),
+            (Next, Domain::Services),
+            (Next, Domain::Startup),
+            (Next, Domain::Sessions),
+            (Next, Domain::Network),
+            (Next, Domain::Processes),
+            (BackTab, Domain::Network),
+            (BackTab, Domain::Sessions),
         ] {
             if matches!(
                 (state.pages.active, code),
-                (Tab::Network, Next) | (Tab::Processes, BackTab)
+                (Domain::Network, Next) | (Domain::Processes, BackTab)
             ) {
                 assert_eq!(press(&mut state, code), Effect::Settings);
                 let path =
@@ -426,8 +426,8 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             draw(&mut state, snapshot.clone(), 80);
             assert_eq!(state.pages.active, tab);
             match tab {
-                Tab::Processes => assert_eq!(displayed_target(&state), selected),
-                Tab::Network | Tab::Sessions => assert!(lookup(&state, Char(' ')).is_none()),
+                Domain::Processes => assert_eq!(displayed_target(&state), selected),
+                Domain::Network | Domain::Sessions => assert!(lookup(&state, Char(' ')).is_none()),
                 _ => {}
             }
         }
@@ -469,7 +469,10 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         view.state = SampleState::Ready;
     }
     let render = |state: &mut State| render_snapshot(state, &snapshot, 100);
-    for tab in crate::ui::Tab::ORDER {
+    for tab in crate::ui::Tab::ORDER
+        .into_iter()
+        .filter_map(crate::ui::Tab::domain)
+    {
         state.pages.active = tab;
         let text = render(&mut state);
         for label in [
@@ -487,9 +490,9 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
         assert!(lookup(&state, Char('/')).is_none());
     }
     for (tab, expected) in [
-        (Tab::Services, Some(&change)),
-        (Tab::Startup, Some(&startup)),
-        (Tab::Sessions, None),
+        (Domain::Services, Some(&change)),
+        (Domain::Startup, Some(&startup)),
+        (Domain::Sessions, None),
     ] {
         state.pages.active = tab;
         assert!(render(&mut state).contains("f 过滤"));
@@ -629,7 +632,7 @@ fn sampled_target_stays_bound_through_redraw_and_command_execution() {
     let render = |state: &mut State, instance| {
         Sampler::sample_once(&store, move || Fake(instance));
         let mut snapshot = std::mem::take(&mut state.displayed);
-        assert!(store.update_frame(&mut snapshot, Tab::Processes, Duration::ZERO));
+        assert!(store.update_frame(&mut snapshot, Domain::Processes, Duration::ZERO));
         draw(state, snapshot, 100);
     };
     render(&mut state, 1);
@@ -692,12 +695,12 @@ fn help_is_modal_and_runs_only_the_selected_action() {
             )
         };
         let mut state = State::default();
-        state.pages.switch_to(crate::ui::Tab::Network);
+        state.pages.switch_to(Domain::Network);
         let back = key(&state, KeyCode::Left).unwrap();
         assert_eq!(back, Action::Route(Route::Back));
         state.dispatch(back, false);
         draw(&mut state, frame(1), 80);
-        assert_eq!(state.pages.active, crate::ui::Tab::Processes);
+        assert_eq!(state.pages.active, Domain::Processes);
         assert_eq!(
             key(&state, KeyCode::Right),
             Some(Action::Route(Route::Forward))
@@ -714,7 +717,7 @@ fn help_is_modal_and_runs_only_the_selected_action() {
         assert_eq!(key(&state, KeyCode::Right), None);
         state.dispatch(Action::Cancel, false);
         state.dispatch(key(&state, KeyCode::Right).unwrap(), false);
-        assert_eq!(state.pages.active, crate::ui::Tab::Network);
+        assert_eq!(state.pages.active, Domain::Network);
     }
 }
 

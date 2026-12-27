@@ -15,11 +15,11 @@ fn filter_editor_owns_the_entire_status_line() {
     let mut pages = Pages::default();
     let mut terminal = test_terminal(80, 12);
     for tab in [
-        Tab::Processes,
-        Tab::Services,
-        Tab::Startup,
-        Tab::Sessions,
-        Tab::Network,
+        Domain::Processes,
+        Domain::Services,
+        Domain::Startup,
+        Domain::Sessions,
+        Domain::Network,
     ] {
         pages.active = tab;
         let mut status = |pages: &mut Pages| {
@@ -59,10 +59,10 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
     let mut compact = test_terminal(79, 24);
     let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
     let filter = Some(Control::Key(B::Filter));
-    for tab in Tab::VIEWS {
+    for tab in Tab::all().filter_map(Tab::domain) {
         pages.active = tab;
         pages.show(&mut wide, &ctx);
-        if matches!(tab, Tab::Performance | Tab::System) {
+        if matches!(tab, Domain::Performance | Domain::System) {
             assert_eq!(pages.shortcut(click(50, 0)), None);
             continue;
         }
@@ -134,16 +134,16 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
     ] {
         crate::i18n::select(locale);
         for state in [SampleState::Ready, SampleState::Failed(SourceError::Denied)] {
-            for tab in Tab::VIEWS {
+            for tab in Tab::all().filter_map(Tab::domain) {
                 // Leave every other domain pending so a wrong source is observable.
                 let mut snapshot = Snapshot::default();
                 match tab {
-                    Tab::Processes => set_state(&mut snapshot.processes, state),
-                    Tab::System | Tab::Performance => set_state(&mut snapshot.system, state),
-                    Tab::Services => set_state(&mut snapshot.services, state),
-                    Tab::Startup => set_state(&mut snapshot.startup, state),
-                    Tab::Network => set_state(&mut snapshot.endpoints, state),
-                    Tab::Sessions => set_state(&mut snapshot.sessions, state),
+                    Domain::Processes => set_state(&mut snapshot.processes, state),
+                    Domain::System | Domain::Performance => set_state(&mut snapshot.system, state),
+                    Domain::Services => set_state(&mut snapshot.services, state),
+                    Domain::Startup => set_state(&mut snapshot.startup, state),
+                    Domain::Network => set_state(&mut snapshot.endpoints, state),
+                    Domain::Sessions => set_state(&mut snapshot.sessions, state),
                 }
                 pages.active = tab;
                 for message in [None, Some("done\nnow")] {
@@ -229,26 +229,26 @@ fn list_pages_keep_independent_filters_and_selections() {
         pages.active = tab;
         pages.show(&mut terminal, &ctx);
         let buf = terminal.backend().buffer();
-        let y = if tab == Tab::Startup {
+        let y = if tab == Domain::Startup {
             10
         } else {
             (2..11).find(|&y| buf[(0, y)].symbol() == "▎").unwrap()
         };
-        (if tab == Tab::Startup { 0 } else { 2 }..80)
+        (if tab == Domain::Startup { 0 } else { 2 }..80)
             .map(|x| buf[(x, y)].symbol())
             .collect::<String>()
     };
-    show(&mut pages, Tab::Services);
+    show(&mut pages, Domain::Services);
     pages.handle(PageAction::Down, &ctx);
-    show(&mut pages, Tab::Startup);
+    show(&mut pages, Domain::Startup);
     for action in filter_actions("g") {
         pages.handle(action, &ctx);
     }
-    assert!(show(&mut pages, Tab::Sessions).starts_with("alpha"));
+    assert!(show(&mut pages, Domain::Sessions).starts_with("alpha"));
     pages.handle(PageAction::End, &ctx);
-    assert!(show(&mut pages, Tab::Services).starts_with("beta"));
-    assert!(show(&mut pages, Tab::Startup).contains("Filter g"));
-    assert!(show(&mut pages, Tab::Sessions).starts_with("gamma"));
+    assert!(show(&mut pages, Domain::Services).starts_with("beta"));
+    assert!(show(&mut pages, Domain::Startup).contains("Filter g"));
+    assert!(show(&mut pages, Domain::Sessions).starts_with("gamma"));
 }
 
 use crossterm::event::{MouseButton::Left, MouseEventKind};
@@ -295,7 +295,7 @@ fn sidebar_toggle_preserves_navigation_across_resizes() {
         Some(Control::Key(Binding::Settings))
     );
     assert!(pages.mouse(click(2, 4)));
-    assert_eq!(pages.active, Tab::Performance);
+    assert_eq!(pages.active, Domain::Performance);
 
     pages.show(&mut test_terminal(79, 24), &ctx);
     assert_eq!(pages.tab_bar.height, 1);
@@ -304,7 +304,85 @@ fn sidebar_toggle_preserves_navigation_across_resizes() {
     assert!(pages.mouse(click(2, 0)));
     pages.show(&mut wide, &ctx);
     assert_eq!(pages.tab_bar.width, 20);
-    assert_eq!(pages.active, Tab::Performance);
+    assert_eq!(pages.active, Domain::Performance);
+}
+
+fn test_settings() -> SettingsPage {
+    SettingsPage::new(
+        crate::config::editor::Editor::from_text("config.toml".as_ref(), None).unwrap(),
+    )
+}
+
+#[test]
+fn settings_shares_navigation_and_preserves_the_current_tab() {
+    use crate::{collect::Snapshot, config::keys::Binding, ui::Control};
+    use MouseEventKind::*;
+    let data = Snapshot::default();
+    let ctx = PageCtx {
+        recording: Some("● REC"),
+        ..PageCtx::read_only(&data)
+    };
+    let mut pages = Pages::default();
+    let mut term = test_terminal(120, 24);
+    let click = |x, y| mouse(Down(Left), x, y);
+    pages.show(&mut term, &ctx);
+    assert_eq!(
+        pages.shortcut(mouse(ScrollUp, 2, 2)),
+        Some(Control::Key(Binding::Settings))
+    );
+    pages.settings = Some(test_settings());
+    pages.show(&mut term, &ctx);
+    let buf = term.backend().buffer();
+    assert_eq!(buf[(1, 22)].symbol(), "▎");
+    assert_eq!(buf[(1, 2)].symbol(), " ");
+    assert!(term.backend().to_string().contains("● REC"));
+    let mut tiny = test_terminal(22, 5);
+    pages.show(&mut tiny, &ctx);
+    assert!(!pages.mouse(click(2, 2)));
+    assert_eq!(pages.tab(), Tab::Settings);
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(click(2, 0)));
+    pages.show(&mut term, &ctx);
+    assert_eq!(term.backend().buffer()[(2, 22)].symbol(), "⚙");
+    assert!(pages.mouse(click(2, 2)));
+    assert!(pages.settings.is_none());
+    assert_eq!(pages.active, Domain::Processes);
+    pages.show(&mut term, &ctx);
+    assert_eq!(pages.tab_bar.width, 5);
+    pages.settings = Some(test_settings());
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(mouse(ScrollUp, 2, 22)));
+    assert!(pages.settings.is_none());
+    assert_eq!(pages.active, Domain::Network);
+}
+
+#[test]
+fn settings_choice_blocks_navigation_until_cancelled() {
+    use crate::{collect::Snapshot, config::keys::Focus, ui::Control};
+    use MouseEventKind::*;
+    let data = Snapshot::default();
+    let ctx = PageCtx::test(&data);
+    let mut pages = Pages {
+        settings: Some(test_settings()),
+        ..Default::default()
+    };
+    let mut term = test_terminal(120, 24);
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(mouse(Down(Left), 60, 6)));
+    pages.show(&mut term, &ctx);
+    assert_eq!(
+        pages.input_layer(false),
+        InputLayer::Settings(Some(Focus::SettingsOption))
+    );
+    let performance = mouse(Down(Left), 2, 4);
+    assert_eq!(pages.shortcut(performance), None);
+    assert!(!pages.mouse(performance));
+    assert!(!pages.mouse(mouse(ScrollUp, 2, 4)));
+    pages.settings.as_mut().unwrap().control(Control::Cancel);
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(performance));
+    assert!(pages.settings.is_none());
+    assert_eq!(pages.active, Domain::Performance);
 }
 
 #[test]
@@ -324,17 +402,17 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         assert!(!pages.mouse(click));
         pages.handle(PageAction::Filter(FilterAction::Cancel), &ctx);
         assert!(pages.mouse(click), "{language} {}", term.backend());
-        assert_eq!(pages.active, Tab::Performance);
+        assert_eq!(pages.active, Domain::Performance);
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Moved, 1, 0)));
         pages.show(&mut term, &ctx);
-        assert_eq!(pages.active, Tab::Performance);
+        assert_eq!(pages.active, Domain::Performance);
         assert!(!pages.mouse(mouse(Moved, 2, 0)));
         assert!(pages.mouse(mouse(Down(Left), 1, 0)));
         let mut tiny = test_terminal(16, 4);
         pages.show(&mut tiny, &ctx);
         assert!(!pages.mouse(click));
-        assert_eq!(pages.active, Tab::Processes);
+        assert_eq!(pages.active, Domain::Processes);
     }
 
     {
@@ -347,21 +425,32 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
             ..PageCtx::read_only(&empty)
         };
         let mut term = test_terminal(22, 5);
+        let settings = Some(crate::ui::Control::Key(
+            crate::config::keys::Binding::Settings,
+        ));
         for tab in Tab::ORDER {
             pages.show(&mut term, &ctx);
-            assert_eq!(pages.active, tab);
+            assert_eq!(pages.tab(), tab);
             let buf = term.backend().buffer();
             let screen = term.backend().to_string();
             let title = screen.lines().next().unwrap();
             assert!(title.contains("● REC") && title.contains("只读"), "{title}");
             let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "›").unwrap();
-            assert!(pages.mouse(mouse(Down(Left), x, 0)));
-            assert!(!pages.mouse(mouse(Down(Left), x, 0)), "stale hit area");
+            let click = mouse(Down(Left), x, 0);
+            if pages.shortcut(click) == settings {
+                pages.settings = Some(test_settings());
+            } else {
+                assert!(pages.mouse(click));
+            }
+            assert!(!pages.mouse(click), "stale hit area");
         }
-        assert_eq!(pages.active, Tab::Processes);
+        assert_eq!(pages.tab(), Tab::Processes);
+        pages.show(&mut term, &ctx);
+        assert_eq!(pages.shortcut(mouse(Down(Left), 0, 0)), settings);
+        pages.settings = Some(test_settings());
         pages.show(&mut term, &ctx);
         assert!(pages.mouse(mouse(Down(Left), 0, 0)));
-        assert_eq!(pages.active, Tab::Network);
+        assert_eq!(pages.active, Domain::Network);
     }
 
     {
@@ -374,7 +463,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         pages.show(&mut term, &ctx);
         let wheel = mouse(ScrollDown, 1, 0);
         assert!(pages.mouse(wheel));
-        assert_eq!(pages.active, Tab::Performance);
+        assert_eq!(pages.active, Domain::Performance);
         pages.route(Route::Back);
         pages.show(&mut term, &ctx);
         pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
@@ -392,11 +481,11 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         pages.toggle_help();
         pages.show(&mut term, &ctx);
         pages.mouse(wheel);
-        assert_eq!(pages.active, Tab::Processes);
+        assert_eq!(pages.active, Domain::Processes);
         pages.toggle_help();
         pages.show(&mut term, &ctx);
         assert!(pages.route(Route::Forward));
-        assert_eq!(pages.active, Tab::Performance);
+        assert_eq!(pages.active, Domain::Performance);
     }
 }
 
@@ -424,7 +513,7 @@ fn entry_mouse_uses_scrolled_rows_without_toggling() {
     }
     let ctx = PageCtx::test(&data);
     let mut term = test_terminal(80, 10);
-    for tab in [Tab::Services, Tab::Startup, Tab::Sessions] {
+    for tab in [Domain::Services, Domain::Startup, Domain::Sessions] {
         let mut pages = Pages {
             active: tab,
             ..Default::default()
@@ -562,7 +651,7 @@ fn chart_timer_is_inactive_behind_settings_or_other_tabs() {
     let now = Instant::now();
     pages.performance.next_column = Some(now);
     assert!(!pages.prepare_chart_tick(now));
-    pages.active = Tab::Performance;
+    pages.active = Domain::Performance;
     assert!(!pages.prepare_chart_tick(now - Duration::from_millis(1)));
     assert!(pages.prepare_chart_tick(now));
     let path = std::path::Path::new("src/config/default.toml");
@@ -596,7 +685,7 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
     );
     let ctx = PageCtx::read_only(&snapshot);
     let mut pages = Pages {
-        active: Tab::Services,
+        active: Domain::Services,
         ..Default::default()
     };
     let mut terminal = test_terminal(140, 16);
@@ -671,7 +760,7 @@ fn recording_and_notices_keep_the_last_row_visible() {
     for lang in ["zh-CN", "en-US"] {
         crate::i18n::select(lang);
         let mut pages = Pages {
-            active: Tab::Sessions,
+            active: Domain::Sessions,
             ..Default::default()
         };
         for (w, h) in [(80, 24), (160, 50), (40, 12)] {
@@ -754,15 +843,15 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
     };
     let mut pages = Pages::default();
     for tab in [
-        Tab::Services,
-        Tab::Startup,
-        Tab::Sessions,
-        Tab::Processes,
-        Tab::Network,
+        Domain::Services,
+        Domain::Startup,
+        Domain::Sessions,
+        Domain::Processes,
+        Domain::Network,
     ] {
         pages.switch_to(tab);
         pages.show(&mut terminal, &ctx);
-        let header = if tab == Tab::Processes { 2 } else { 1 };
+        let header = if tab == Domain::Processes { 2 } else { 1 };
         let title = &terminal.backend().buffer()[(2, header)];
         assert_eq!(title.bg, ratatui::style::Color::Reset);
         assert_ne!(title.bg, palette().panel);
@@ -775,7 +864,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert_ne!(pages.focus(), Focus::Header);
         assert!(pages.mouse(mouse(Down(Left), 2, header)));
         pages.show(&mut terminal, &ctx);
-        if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
+        if matches!(tab, Domain::Services | Domain::Startup | Domain::Sessions) {
             let buf = terminal.backend().buffer();
             assert_eq!(buf[(2, 2)].symbol(), "a");
             assert_eq!(buf[(0, 3)].symbol(), "▎");
@@ -796,7 +885,7 @@ fn table_headers_share_styles_and_preserve_selection_when_sorted() {
         assert!(!footer_has(&pages, B::Sort), "{tab:?}");
         let buf = terminal.backend().buffer();
         assert!((2..40).any(|x| buf[(x, header)].symbol() == "↓"), "{tab:?}");
-        if matches!(tab, Tab::Services | Tab::Startup | Tab::Sessions) {
+        if matches!(tab, Domain::Services | Domain::Startup | Domain::Sessions) {
             assert_eq!(buf[(2, 2)].symbol(), "b");
             assert_eq!(buf[(0, 2)].symbol(), "▎");
         }
@@ -809,7 +898,7 @@ fn performance_and_tables_share_a_blank_underlined_spacer() {
     let ctx = PageCtx::test(&snapshot);
     let mut pages = Pages::default();
     let mut terminal = test_terminal(100, 24);
-    for tab in [Tab::Performance, Tab::Services] {
+    for tab in [Domain::Performance, Domain::Services] {
         pages.switch_to(tab);
         pages.show(&mut terminal, &ctx);
         for x in 15..100 {

@@ -24,7 +24,6 @@ fn tab_labels(
     readonly: bool,
     active: Tab,
 ) -> [(Tab, Span<'static>); Tab::ORDER.len()] {
-    let active = active.main_tab();
     let badge = read_badge(width, readonly);
     let labels = Tab::ORDER.map(Tab::labels);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
@@ -63,19 +62,17 @@ fn tab_labels(
 
 fn rail_items(area: Rect) -> impl Iterator<Item = (Tab, Rect)> {
     Tab::ORDER.into_iter().enumerate().map(move |(i, tab)| {
-        (
-            tab,
-            Rect::new(area.x + 1, area.y + i as u16 * 2, area.width - 2, 1),
-        )
+        let y = if tab == Tab::Settings {
+            area.bottom() - 2
+        } else {
+            area.y + i as u16 * 2
+        };
+        (tab, Rect::new(area.x + 1, y, area.width - 2, 1))
     })
 }
 
 pub fn toggle_button(rail: Rect) -> Rect {
     Rect::new(rail.x + 1, rail.y - 2, 3, 1)
-}
-
-pub fn settings_button(rail: Rect) -> Rect {
-    Rect::new(rail.x + 1, rail.bottom() - 2, rail.width - 2, 1)
 }
 
 pub fn search_box(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
@@ -183,7 +180,6 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, i
     let readonly = ctx.readonly;
     let (width, recording) = split_recording(area.width, ctx);
     let width = usize::from(width);
-    let active = active.main_tab();
     let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     for (tab, span) in tab_labels(width, readonly, active) {
@@ -261,6 +257,7 @@ fn draw_rail(
             Tab::Sessions => "♙",
             Tab::Network => "⇄",
             Tab::System => "ⓘ",
+            Tab::Settings => "⚙",
         };
         let text = if ctx.sidebar_collapsed {
             format!("{icon} ")
@@ -277,13 +274,6 @@ fn draw_rail(
         line.push_span(text);
         frame.render_widget(line, rect);
     }
-    let settings = if ctx.sidebar_collapsed {
-        Line::from(" ⚙ ")
-    } else {
-        let prefix = if rail.width >= 20 { "  ⚙  " } else { "  " };
-        Line::from(format!("{prefix}{}", tr("settings.title")))
-    };
-    frame.render_widget(settings, settings_button(rail));
     let heading = Line::from(vec![
         "  ".into(),
         active.labels().0.bold(),

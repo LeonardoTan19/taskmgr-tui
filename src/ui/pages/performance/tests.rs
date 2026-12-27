@@ -1,5 +1,6 @@
 use super::*;
 use crate::collect::history::Project;
+use crate::core::Domain;
 use crate::ui::testing::test_terminal;
 use crate::ui::widgets::metric_card::draw_metric;
 use crate::{
@@ -585,7 +586,7 @@ fn overview_keeps_real_rates_gaps_and_stale_warnings() {
 
 #[test]
 fn performance_selection_spans_the_card_and_survives_hover() {
-    use crate::ui::{Pages, Tab, testing::mouse, theme};
+    use crate::ui::{Pages, testing::mouse, theme};
     use crossterm::event::MouseEventKind::Moved;
     use ratatui::style::Modifier;
 
@@ -593,7 +594,7 @@ fn performance_selection_spans_the_card_and_survives_hover() {
     let ctx = PageCtx::test(&snapshot);
     for (width, height, x, y) in [(100, 24, 15, 4), (76, 12, 0, 1)] {
         let mut pages = Pages {
-            active: Tab::Performance,
+            active: Domain::Performance,
             ..Default::default()
         };
         let mut term = test_terminal(width, height);

@@ -261,7 +261,7 @@ mod tests {
                 tr("sessions.columns.terminal"),
                 tr("network.columns.local"),
             ];
-            for (tab, content) in Tab::ORDER.into_iter().zip(contents) {
+            for (tab, content) in Tab::ORDER.into_iter().filter_map(Tab::domain).zip(contents) {
                 pages.active = tab;
                 pages.show(&mut terminal, &ctx);
                 let text = terminal.backend().to_string();

@@ -1,7 +1,7 @@
 //! History holds only tab identities. PID links temporarily replace a page and
 //! never replay a stale process target when navigating forward.
 use super::{
-    Page, PageCtx, Pages, Tab, network,
+    Domain, Page, PageCtx, Pages, Tab, network,
     page::{PageAction, PageIntent},
     processes,
 };
@@ -9,8 +9,7 @@ use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
-    Next,
-    Previous,
+    Select(Domain),
     ToggleSystem,
     Back,
     Forward,
@@ -18,30 +17,31 @@ pub(crate) enum Route {
 
 #[derive(Default)]
 pub(super) struct Router {
-    back: VecDeque<Tab>,
-    forward: VecDeque<Tab>,
+    back: VecDeque<Domain>,
+    forward: VecDeque<Domain>,
     saved: Option<Box<SavedPage>>,
 }
 
 impl Tab {
-    pub const ORDER: [Self; 6] = [
+    pub const ORDER: [Self; 7] = [
         Self::Processes,
         Self::Performance,
         Self::Services,
         Self::Startup,
         Self::Sessions,
         Self::Network,
+        Self::Settings,
     ];
 
-    // System keeps its own sampling domain and navigation history.
     pub(in crate::ui) fn main_tab(self) -> Self {
-        match self {
-            Self::System => Self::Performance,
-            tab => tab,
+        if self == Self::System {
+            Self::Performance
+        } else {
+            self
         }
     }
 
-    pub(in crate::ui) fn adjacent(self, backwards: bool) -> Self {
+    pub(crate) fn adjacent(self, backwards: bool) -> Self {
         let order = Self::ORDER;
         let i = order
             .iter()
@@ -59,6 +59,14 @@ enum SavedPage {
 }
 
 impl Pages {
+    pub(crate) fn tab(&self) -> Tab {
+        if self.settings.is_some() {
+            Tab::Settings
+        } else {
+            self.active.into()
+        }
+    }
+
     pub(crate) fn set_process_mode(&mut self, mode: crate::config::ProcessMode) {
         // Configuration applies to the regular tab, even while inspecting an owner.
         match self.router.saved.as_deref_mut() {
@@ -67,17 +75,18 @@ impl Pages {
         }
     }
 
-    fn origin(&self) -> Tab {
+    fn origin(&self) -> Domain {
         match self.router.saved.as_deref() {
-            Some(SavedPage::Processes(_)) => Tab::Network,
-            Some(SavedPage::Network(_)) => Tab::Processes,
+            Some(SavedPage::Processes(_)) => Domain::Network,
+            Some(SavedPage::Network(_)) => Domain::Processes,
             None => self.active,
         }
     }
 
-    pub(crate) fn switch_to(&mut self, tab: Tab) -> bool {
+    pub(crate) fn switch_to(&mut self, tab: Domain) -> bool {
+        let closed = self.settings.take().is_some();
         if tab == self.active {
-            return false;
+            return closed;
         }
         let origin = self.origin();
         if tab != origin {
@@ -97,12 +106,12 @@ impl Pages {
         let (from, to) = match route {
             ToggleSystem => {
                 return match self.active {
-                    Tab::Performance => self.switch_to(Tab::System),
-                    Tab::System => self.switch_to(Tab::Performance),
+                    Domain::Performance => self.switch_to(Domain::System),
+                    Domain::System => self.switch_to(Domain::Performance),
                     _ => false,
                 };
             }
-            Next | Previous => return self.switch_to(self.active.adjacent(route == Previous)),
+            Select(tab) => return self.switch_to(tab),
             Back if history.saved.is_some() => return self.activate(self.origin()),
             Forward if history.saved.is_some() => return false,
             Back => (&mut history.back, &mut history.forward),
@@ -115,7 +124,7 @@ impl Pages {
         self.activate(tab)
     }
 
-    fn activate(&mut self, tab: Tab) -> bool {
+    fn activate(&mut self, tab: Domain) -> bool {
         self.processes.close_inspector();
         if let Some(saved) = self.router.saved.take() {
             match *saved {
@@ -131,25 +140,25 @@ impl Pages {
 
     fn related(&mut self, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         use std::mem::replace;
-        if self.active == Tab::System {
+        if self.active == Domain::System {
             let (category, id) = self.system.target()?;
             self.performance.show_chart(ctx.snapshot, category, id);
-            self.switch_to(Tab::Performance);
+            self.switch_to(Domain::Performance);
             return None;
         }
         let saved = match self.active {
-            Tab::Network => {
+            Domain::Network => {
                 let row = self.network.list.selected(&ctx.snapshot.endpoints)?;
                 let Some(owner) = &row.owner else {
                     return Some(PageIntent::Notice(crate::i18n::tr("network.unknown_owner")));
                 };
-                self.activate(Tab::Processes);
+                self.activate(Domain::Processes);
                 SavedPage::Processes(replace(
                     &mut self.processes,
                     processes::ProcessPage::for_owner(owner.pid),
                 ))
             }
-            Tab::Processes => {
+            Domain::Processes => {
                 let row = self
                     .processes
                     .selected(ctx.snapshot)
@@ -157,7 +166,7 @@ impl Pages {
                 let mut page = network::NetworkPage::default();
                 page.list.returning = true;
                 page.list.filter.set(format!("pid={}", row.key.pid));
-                self.activate(Tab::Network);
+                self.activate(Domain::Network);
                 SavedPage::Network(replace(&mut self.network, page))
             }
             _ => return None,
@@ -168,7 +177,7 @@ impl Pages {
 
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         use crate::ui::{FilterAction, ProcessAction};
-        if self.active == Tab::Processes
+        if self.active == Domain::Processes
             && self.processes.inspecting()
             && self.router.saved.is_none()
         {
@@ -201,28 +210,33 @@ mod tests {
     fn history_discards_abandoned_branches_and_limits_round_trips() {
         let mut pages = Pages::default();
         assert!(!pages.route(Route::Back));
-        pages.switch_to(Tab::Network);
-        pages.switch_to(Tab::Services);
-        assert!(!pages.switch_to(Tab::Services));
+        pages.switch_to(Domain::Network);
+        pages.switch_to(Domain::Services);
+        assert!(!pages.switch_to(Domain::Services));
         assert!(pages.route(Route::Back));
-        assert_eq!(pages.active, Tab::Network);
+        assert_eq!(pages.active, Domain::Network);
         assert!(pages.route(Route::Back));
-        assert_eq!(pages.active, Tab::Processes);
+        assert_eq!(pages.active, Domain::Processes);
         assert!(pages.route(Route::Forward));
-        assert_eq!(pages.active, Tab::Network);
-        assert!(!pages.switch_to(Tab::Network));
+        assert_eq!(pages.active, Domain::Network);
+        assert!(!pages.switch_to(Domain::Network));
         assert!(pages.route(Route::Forward));
-        assert_eq!(pages.active, Tab::Services);
+        assert_eq!(pages.active, Domain::Services);
         pages.route(Route::Back);
-        pages.route(Route::Next);
-        assert_eq!(pages.active, Tab::Processes);
+        pages.route(Route::Select(Domain::Processes));
+        assert_eq!(pages.active, Domain::Processes);
         assert!(!pages.route(Route::Forward));
-        pages.route(Route::Previous);
-        assert_eq!(pages.active, Tab::Network);
+        pages.route(Route::Select(Domain::Network));
+        assert_eq!(pages.active, Domain::Network);
 
         // Overflow the history and traverse the entire retained range both ways.
-        for _ in 0..200 {
-            pages.route(Route::Next);
+        for tab in Tab::ORDER
+            .into_iter()
+            .filter_map(Tab::domain)
+            .cycle()
+            .take(200)
+        {
+            pages.route(Route::Select(tab));
         }
         for direction in [Route::Back, Route::Forward] {
             for step in 1..=64 {

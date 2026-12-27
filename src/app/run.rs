@@ -124,14 +124,14 @@ fn run_loop(
             .as_ref()
             .map(|r| r.start.elapsed().as_secs());
         dirty |= displayed_recording != progress;
-        let want_apps =
-            state.pages.active == crate::ui::Tab::Processes && state.pages.processes.applications();
+        let want_apps = state.pages.active == crate::core::Domain::Processes
+            && state.pages.processes.applications();
         if want_apps != applications.is_some() {
             applications = want_apps
                 .then(|| sampler.store().subscribe_applications())
                 .flatten();
             if applications.is_some() {
-                sampler.refresh(crate::ui::Tab::Processes);
+                sampler.refresh(crate::core::Domain::Processes);
             }
         }
         let switched = active != state.pages.active;

@@ -20,22 +20,7 @@ use std::{
 
 pub use crate::{common::LOCALES, config::THEMES};
 
-/// Main pages follow the UI registry. Settings is a separate overlay.
-#[derive(Clone, Copy, Debug)]
-pub struct Page(Option<Tab>);
-
-impl Page {
-    pub fn all() -> impl Iterator<Item = Self> {
-        Tab::VIEWS
-            .into_iter()
-            .map(|tab| Self(Some(tab)))
-            .chain([Self(None)])
-    }
-
-    pub fn name(self) -> &'static str {
-        self.0.map_or("settings", Tab::id)
-    }
-}
+pub use super::Tab as Page;
 
 pub struct Preview<'a> {
     pub language: &'a str,
@@ -62,21 +47,21 @@ impl Preview<'_> {
         theme::configure(self.theme, self.heatmap);
         let snapshot = fixture::snapshot(now);
         let mut pages = Pages {
-            active: page.0.unwrap_or_default(),
+            active: page.domain().unwrap_or_default(),
             sidebar_collapsed: self.collapsed,
             ..Default::default()
         };
-        match page.0 {
-            None => {
+        match page {
+            Tab::Settings => {
                 let editor = Editor::from_text(Path::new("config.toml"), None)
                     .expect("embedded default configuration");
                 pages.settings = Some(SettingsPage::new(editor));
             }
-            Some(Tab::Performance) => {
+            Tab::Performance => {
                 pages.performance.frozen_at = Some(now);
                 pages.performance.cpu_grid = self.cpu_grid;
             }
-            Some(Tab::Processes) => {
+            Tab::Processes => {
                 let p = &mut pages.processes;
                 p.set_mode(ProcessMode::Apps);
                 p.set_sort(ProcessField::Cpu, false);
@@ -115,15 +100,15 @@ fn every_page_uses_its_fixture_and_is_independent_of_the_clock() {
     let now = Instant::now() + Duration::from_secs(60);
     let later = now + Duration::from_secs(500);
     for page in Page::all() {
-        let label = match page.0 {
-            Some(Tab::Processes) => "rustc.exe",
-            Some(Tab::Performance) => "51.4%",
-            Some(Tab::Startup) => "OneDrive",
-            Some(Tab::Sessions) => "Console",
-            Some(Tab::Services) => "AudioSrv",
-            Some(Tab::Network) => "192.0.2.10",
-            Some(Tab::System) => "Windows 11",
-            None => "config.toml",
+        let label = match page {
+            Tab::Processes => "rustc.exe",
+            Tab::Performance => "51.4%",
+            Tab::Startup => "OneDrive",
+            Tab::Sessions => "Console",
+            Tab::Services => "AudioSrv",
+            Tab::Network => "192.0.2.10",
+            Tab::System => "Windows 11",
+            Tab::Settings => "config.toml",
         };
         let buf = preview.render_at(page, 112, 26, now);
         let text = buf

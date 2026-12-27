@@ -4,11 +4,11 @@ use crate::{
     config::keys::Binding,
     i18n::tr,
     ui::{
-        layout,
+        PageCtx, Tab, layout,
         theme::{self, palette},
         widgets::{
             editor::{Keep, clip},
-            modal, shortcuts,
+            modal, shortcuts, status_bar, tabs,
         },
     },
 };
@@ -21,8 +21,13 @@ use ratatui::{
 };
 
 impl SettingsPage {
-    pub fn draw(&mut self, frame: &mut Frame<'_>, message: Option<&str>) {
-        let [title, body, status, hints] = layout::regions(frame.area(), true);
+    pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
+        if !layout::fits(frame.area(), Tab::Settings) {
+            frame.render_widget(tr("app.terminal_too_small"), frame.area());
+            return;
+        }
+        let [title, body, status, hints] =
+            layout::page_regions(frame.area(), true, ctx.sidebar_collapsed);
         let colors = palette();
         let category = &self.menu[self.category];
         let group_label = |name: &str| match name {
@@ -58,20 +63,17 @@ impl SettingsPage {
             body
         };
         let path = self.editor.path.display().to_string();
-        frame.render_widget(
-            Line::from(vec![
-                Span::raw(format!(" {} ", tr("settings.title"))).style(colors.focused()),
-                Span::raw(format!(
-                    "  {}  {}/{}  {}",
-                    group_label(&category.name),
-                    self.row + 1,
-                    category.rows.len(),
-                    clean_name(&path)
-                ))
-                .gray(),
-            ])
-            .bg(colors.panel),
+        tabs::draw(
+            frame,
             title,
+            Tab::Settings,
+            ctx,
+            format!(
+                "  {}/{}  {}",
+                self.row + 1,
+                category.rows.len(),
+                clean_name(&path)
+            ),
         );
         let panel = Block::bordered()
             .title(
@@ -258,24 +260,21 @@ impl SettingsPage {
                 hint(Binding::BackSetting, tr("actions.back")),
             ]);
         }
-        let info = self.error.as_deref().unwrap_or_else(|| {
-            if confirming {
-                tr("settings.shortcuts.confirm_esc")
-            } else if matches!(self.draft, Some(Draft::Capture(CaptureMode::Append))) {
-                tr("settings.shortcuts.capture_append")
-            } else if capturing {
-                tr("settings.shortcuts.capture")
-            } else {
-                message.unwrap_or(&detail)
-            }
-        });
-        frame.render_widget(
-            Paragraph::new(clean_name(info)).fg(if self.error.is_some() {
-                ratatui::style::Color::Yellow
-            } else {
-                colors.secondary
-            }),
+        let info = if confirming {
+            tr("settings.shortcuts.confirm_esc")
+        } else if matches!(self.draft, Some(Draft::Capture(CaptureMode::Append))) {
+            tr("settings.shortcuts.capture_append")
+        } else if capturing {
+            tr("settings.shortcuts.capture")
+        } else {
+            ctx.message.unwrap_or(&detail)
+        };
+        status_bar::draw(
+            frame,
             status,
+            None,
+            self.error.clone().map(status_bar::Status::Warning),
+            || info.to_owned(),
         );
         self.shortcuts.render(frame, hints, &actions, &[]);
         let Some(y) = self.field_lines[self.row]

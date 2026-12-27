@@ -1,19 +1,50 @@
 //! Resolve controls in display order. Hover and left-click share the same target.
-use super::{InputLayer, Pages, Tab, page::PageAction};
+use super::{Domain, InputLayer, Pages, Tab, page::PageAction};
 use crate::ui::{Control, theme, widgets::tabs};
-use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
+use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind, MouseEventKind::*};
 use ratatui::layout::Rect;
 
 enum Target {
     Control(Control),
-    Tab(Tab),
+    Tab(Domain),
     ToggleSidebar,
     Body,
 }
 
 impl Pages {
-    fn target(&self, x: u16, y: u16) -> Option<(Rect, Target)> {
+    fn target(&self, x: u16, y: u16, kind: MouseEventKind) -> Option<(Rect, Target)> {
         let layer = self.input_layer(self.confirming);
+        if self.entered != Some(self.tab()) {
+            return None;
+        }
+        let navigable = matches!(
+            layer,
+            InputLayer::Page | InputLayer::Settings(Some(crate::config::keys::Focus::Settings))
+        );
+        if navigable && self.tab_bar.contains((x, y).into()) {
+            let (tab, area) = match kind {
+                ScrollUp | ScrollDown => (self.tab().adjacent(kind == ScrollUp), self.tab_bar),
+                _ => tabs::tab_at(self.tab_bar, self.readonly, self.tab().main_tab(), x, y)?,
+            };
+            let target = match tab.domain() {
+                Some(domain) => Target::Tab(domain),
+                None if self.settings.is_some() => return None,
+                None => Target::Control(Control::Key(crate::config::keys::Binding::Settings)),
+            };
+            return Some((area, target));
+        }
+        if matches!(kind, ScrollUp | ScrollDown) {
+            return None;
+        }
+        if navigable && self.tab_bar.height > 1 {
+            let toggle = tabs::toggle_button(self.tab_bar);
+            if toggle.contains((x, y).into()) {
+                return Some((toggle, Target::ToggleSidebar));
+            }
+        }
+        if !self.body_visible && !self.confirm_visible() {
+            return None;
+        }
         if let InputLayer::Settings(_) = layer {
             let settings = self.settings.as_ref()?;
             if let Some((area, button)) = settings.shortcuts.button(x, y) {
@@ -22,31 +53,6 @@ impl Pages {
             return settings.body_at(x, y).map(|area| (area, Target::Body));
         }
         let input = self.current().input();
-        if self.entered != Some(self.active) {
-            return None;
-        }
-        if layer == InputLayer::Page && self.tab_bar.height > 1 {
-            let toggle = tabs::toggle_button(self.tab_bar);
-            if toggle.contains((x, y).into()) {
-                return Some((toggle, Target::ToggleSidebar));
-            }
-        }
-        if layer == InputLayer::Page && self.tab_bar.contains((x, y).into()) {
-            if self.tab_bar.height > 1 {
-                let settings = tabs::settings_button(self.tab_bar);
-                if settings.contains((x, y).into()) {
-                    return Some((
-                        settings,
-                        Target::Control(Control::Key(crate::config::keys::Binding::Settings)),
-                    ));
-                }
-            }
-            return tabs::tab_at(self.tab_bar, self.readonly, self.active, x, y)
-                .map(|(tab, area)| (area, Target::Tab(tab)));
-        }
-        if !self.body_visible && !input.confirming {
-            return None;
-        }
         if let InputLayer::Help(_) = layer {
             return self
                 .help
@@ -66,18 +72,20 @@ impl Pages {
     }
 
     pub(crate) fn shortcut(&self, event: MouseEvent) -> Option<Control> {
-        if event.kind != Down(Left) {
+        if !matches!(event.kind, Down(Left) | ScrollUp | ScrollDown) {
             return None;
         }
-        match self.target(event.column, event.row) {
+        match self.target(event.column, event.row, event.kind) {
             Some((_, Target::Control(control))) => return Some(control),
-            Some(_) => return None,
-            None => {}
+            None if event.kind == Down(Left) => {}
+            _ => return None,
         }
         // Submit on blur without activating the item under the pointer.
         let area = match self.input_layer(self.confirming) {
             InputLayer::Filter if self.body_visible => self.current().input().shortcuts.editor_area,
-            InputLayer::Settings(_) => self.settings.as_ref()?.shortcuts.editor_area,
+            InputLayer::Settings(_) if self.body_visible => {
+                self.settings.as_ref()?.shortcuts.editor_area
+            }
             _ => return None,
         };
         (!area.is_empty() && !area.contains((event.column, event.row).into()))
@@ -86,7 +94,8 @@ impl Pages {
 
     fn hover_target(&self) -> Option<(Rect, Target)> {
         let (x, y) = self.pointer?;
-        self.target(x, y).filter(|(area, _)| !area.is_empty())
+        self.target(x, y, Moved)
+            .filter(|(area, _)| !area.is_empty())
     }
 
     pub(crate) fn clear_hover(&mut self) {
@@ -101,9 +110,7 @@ impl Pages {
         let Some((area, target)) = target else {
             return;
         };
-        let performance_item = self.active == Tab::Performance
-            && self.settings.is_none()
-            && matches!(target, Target::Body);
+        let performance_item = self.tab() == Tab::Performance && matches!(target, Target::Body);
         let table_row = area.width > 1
             && matches!(target, Target::Body)
             && self.settings.is_none()
@@ -149,8 +156,8 @@ impl Pages {
         ) {
             return false;
         }
-        if event.kind == Down(Left) {
-            match self.target(event.column, event.row) {
+        if matches!(event.kind, Down(Left) | ScrollUp | ScrollDown) {
+            match self.target(event.column, event.row, event.kind) {
                 Some((_, Target::ToggleSidebar)) => {
                     self.sidebar_collapsed = !self.sidebar_collapsed;
                     return true;
@@ -158,12 +165,15 @@ impl Pages {
                 Some((_, Target::Tab(tab))) => {
                     return self.switch_to(tab);
                 }
+                None if event.kind != Down(Left) => {}
                 Some((_, Target::Body)) => {}
                 _ => return false,
             }
         }
         let changed = match self.input_layer(self.confirming) {
-            InputLayer::Settings(_) => self.settings.as_mut().is_some_and(|page| page.mouse(event)),
+            InputLayer::Settings(_) => {
+                self.body_visible && self.settings.as_mut().is_some_and(|page| page.mouse(event))
+            }
             InputLayer::Help(_) => {
                 let action = match event.kind {
                     ScrollUp => PageAction::Up,
@@ -176,13 +186,7 @@ impl Pages {
                 true
             }
             InputLayer::Filter | InputLayer::Confirmation => false,
-            InputLayer::Page if self.entered != Some(self.active) => false,
-            InputLayer::Page
-                if self.tab_bar.contains((event.column, event.row).into())
-                    && matches!(event.kind, ScrollUp | ScrollDown) =>
-            {
-                self.switch_to(self.active.adjacent(event.kind == ScrollUp))
-            }
+            InputLayer::Page if self.entered != Some(self.tab()) => false,
             InputLayer::Page => self.body_visible && self.current_mut().mouse(event),
         };
         if changed && matches!(event.kind, Down(Left) | Drag(Left)) {

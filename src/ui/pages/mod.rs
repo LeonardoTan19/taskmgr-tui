@@ -16,7 +16,7 @@ mod storage;
 mod system;
 #[cfg(test)]
 mod tests;
-pub use crate::core::Domain as Tab;
+use crate::core::Domain;
 
 #[cfg(test)]
 use page::PageAction;
@@ -37,7 +37,8 @@ macro_rules! register_pages {
         pub struct Pages {
             $($vis $field: $field::$page,)+
             pub(crate) settings: Option<SettingsPage>,
-            pub active: Tab,
+            /// Sampling remains on the last live domain while settings is open.
+            pub active: Domain,
             entered: Option<Tab>,
             router: router::Router,
             pointer: Option<(u16, u16)>,
@@ -50,27 +51,42 @@ macro_rules! register_pages {
             pub(crate) help: Option<help::Help>,
         }
 
-        impl Tab {
-            const VIEWS: [Self; [$(Self::$tab),+].len()] = [$(Self::$tab),+];
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Tab { $($tab,)+ Settings }
 
-            fn id(self) -> &'static str {
-                match self { $(Self::$tab => stringify!($field),)+ }
+        impl From<Domain> for Tab {
+            fn from(domain: Domain) -> Self {
+                match domain { $(Domain::$tab => Self::$tab,)+ }
+            }
+        }
+
+        impl Tab {
+            pub(crate) fn domain(self) -> Option<Domain> {
+                match self { $(Self::$tab => Some(Domain::$tab),)+ Self::Settings => None }
+            }
+
+            pub fn all() -> impl Iterator<Item = Self> {
+                [$(Self::$tab,)+ Self::Settings].into_iter()
+            }
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$tab => stringify!($field),)+ Self::Settings => "settings" }
             }
 
             pub(in crate::ui) fn labels(self) -> (&'static str, &'static str) {
                 use crate::i18n::tr;
                 match self {
-                    $(Self::$tab => (tr($full), tr($short)),)+
+                    $(Self::$tab => (tr($full), tr($short)),)+ Self::Settings => (tr("settings.title"), "⚙"),
                 }
             }
         }
 
         impl Pages {
             fn current(&self) -> &dyn Page {
-                match self.active { $(Tab::$tab => &self.$field,)+ }
+                match self.active { $(Domain::$tab => &self.$field,)+ }
             }
             fn current_mut(&mut self) -> &mut dyn Page {
-                match self.active { $(Tab::$tab => &mut self.$field,)+ }
+                match self.active { $(Domain::$tab => &mut self.$field,)+ }
             }
         }
     };
@@ -99,8 +115,8 @@ impl Pages {
         }
         let mut stale_headers = [false; 3];
         let age = match self.active {
-            Tab::Performance => self.performance.status_age(snapshot),
-            Tab::Processes => {
+            Domain::Performance => self.performance.status_age(snapshot),
+            Domain::Processes => {
                 stale_headers = [
                     stale(&snapshot.system).is_some(),
                     stale(&snapshot.disks).is_some(),
@@ -108,11 +124,11 @@ impl Pages {
                 ];
                 stale(&snapshot.processes).or_else(|| stale_headers.contains(&true).then_some(0))
             }
-            Tab::Services => stale(&snapshot.services),
-            Tab::Startup => stale(&snapshot.startup),
-            Tab::Sessions => stale(&snapshot.sessions),
-            Tab::Network => stale(&snapshot.endpoints),
-            Tab::System => snapshot
+            Domain::Services => stale(&snapshot.services),
+            Domain::Startup => stale(&snapshot.startup),
+            Domain::Sessions => stale(&snapshot.sessions),
+            Domain::Network => stale(&snapshot.endpoints),
+            Domain::System => snapshot
                 .machine
                 .sampled_instant
                 .map(|t| t.elapsed().as_secs())
@@ -123,8 +139,7 @@ impl Pages {
 
     /// Called only when neither the snapshot, input nor the status has changed.
     pub fn prepare_chart_tick(&mut self, now: std::time::Instant) -> bool {
-        self.performance.reuse_metric = self.active == Tab::Performance
-            && self.settings.is_none()
+        self.performance.reuse_metric = self.tab() == Tab::Performance
             && self
                 .performance
                 .next_column
@@ -161,11 +176,6 @@ impl Pages {
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         self.confirming = ctx.confirm.is_some();
-        if let Some(page) = self.settings.as_mut() {
-            page.draw(frame, ctx.message);
-            self.paint_hover(frame);
-            return;
-        }
         let ctx = &PageCtx {
             sidebar_collapsed: self.sidebar_collapsed,
             ..*ctx
@@ -179,16 +189,22 @@ impl Pages {
                     .fg(super::theme::TEXT),
             );
         }
-        self.body_visible = super::layout::fits(area, self.active) && !self.confirming;
+
+        let tab = self.tab();
         self.readonly = ctx.readonly;
-        self.entered = Some(self.active);
+        self.entered = Some(tab);
         self.tab_bar = super::widgets::tabs::area(area, ctx);
-        self.current_mut().render(frame, ctx);
+        self.body_visible = super::layout::fits(area, tab) && !self.confirming;
+        if let Some(page) = &mut self.settings {
+            page.draw(frame, ctx);
+        } else {
+            self.current_mut().render(frame, ctx);
+        }
         // A narrower tab may still be reachable when this table cannot fit.
         if !self.body_visible && !self.tab_bar.is_empty() && !self.confirming {
             let [title, body, ..] = super::layout::regions(area, false);
             frame.render_widget(ratatui::widgets::Clear, area);
-            super::widgets::tabs::draw(frame, title, self.active, ctx, String::new());
+            super::widgets::tabs::draw(frame, title, tab, ctx, String::new());
             frame.render_widget(crate::i18n::tr("app.terminal_too_small"), body);
         }
         if !self.body_visible {

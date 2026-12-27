@@ -9,6 +9,10 @@ enum ResultState {
 }
 
 impl SettingsPage {
+    fn render_test(&mut self, frame: &mut ratatui::Frame<'_>) {
+        self.draw(frame, &crate::ui::PageCtx::test(&Default::default()));
+    }
+
     fn select_field(&mut self, section: &str, key: &str) {
         self.row = self.menu[self.category]
             .rows
@@ -75,7 +79,7 @@ fn cancel_save_and_scroll() {
     page.select_field("logging", "retain_days");
     for (w, h) in [(1, 1), (80, 8)] {
         let mut terminal = test_terminal(w, h);
-        terminal.draw(|frame| page.draw(frame, None)).unwrap();
+        terminal.draw(|frame| page.render_test(frame)).unwrap();
         if w == 80 {
             assert!(
                 terminal
@@ -190,7 +194,7 @@ fn capture_enforces_conflicts_saves_aliases_and_localizes_messages() {
     for (locale, expected) in [("en-US", "Global › Quit"), ("zh-CN", "全局 › 退出")] {
         crate::i18n::select(locale);
         let mut term = test_terminal(100, 14);
-        term.draw(|frame| page.draw(frame, None)).unwrap();
+        term.draw(|frame| page.render_test(frame)).unwrap();
         let text = term.backend().to_string();
         assert!(text.contains(expected));
         assert!(text.contains("Ins") && text.contains("Del"));
@@ -289,12 +293,12 @@ fn remapped_settings_actions_and_navigation_are_isolated() {
     page.handle(Left.into());
     page.select_field("keybindings.global", "refresh");
     let mut term = test_terminal(100, 16);
-    term.draw(|f| page.draw(f, None)).unwrap();
+    term.draw(|f| page.render_test(f)).unwrap();
     let text = term.backend().to_string();
     assert!(text.contains("F7 Add") && text.contains("F8 Reset"));
     for code in [Enter, F(7)] {
         page.handle(code.into());
-        term.draw(|f| page.draw(f, None)).unwrap();
+        term.draw(|f| page.render_test(f)).unwrap();
         let preview: String = term
             .backend()
             .buffer()
@@ -358,7 +362,7 @@ next_option = ["l", "Ctrl+n"]
     page.handle(Char('h').into());
     page.select_field("keybindings.global", "quit");
     let mut term = test_terminal(120, 16);
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    term.draw(|frame| page.render_test(frame)).unwrap();
     let text = term.backend().to_string();
     for hint in ["h/l Category", "e Edit", "b Back", "e to rebind"] {
         assert!(text.contains(hint), "{hint}: {text}");
@@ -376,7 +380,7 @@ fn mouse_page(tag: &str) -> (std::path::PathBuf, SettingsPage, TestTerminal) {
     let path = std::env::temp_dir().join(format!("taskmgr-{tag}-{}.toml", std::process::id()));
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     let mut term = test_terminal(100, 18);
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    term.draw(|frame| page.render_test(frame)).unwrap();
     (path, page, term)
 }
 
@@ -387,51 +391,51 @@ fn mouse_navigates_categories_choices_and_saves() {
     use crossterm::event::{MouseButton::Left, MouseEventKind::*};
     let (path, mut page, mut term) = mouse_page("click");
     let index = page.menu.iter().position(|c| c.name == "advanced").unwrap();
-    assert!(page.mouse(mouse(Down(Left), 5, index as u16 + 2)));
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert!(page.mouse(mouse(Down(Left), 20, index as u16 + 4)));
+    term.draw(|frame| page.render_test(frame)).unwrap();
     assert_eq!(page.category, index);
-    assert!(!page.mouse(mouse(Down(Left), 33, 2)));
-    assert!(page.mouse(mouse(Down(Left), 33, 4)));
+    assert!(!page.mouse(mouse(Down(Left), 48, 4)));
+    assert!(page.mouse(mouse(Down(Left), 48, 6)));
     assert_eq!(page.row, 1);
     assert!(matches!(page.draft, Some(Draft::Text(_))));
     page.handle(KeyCode::Esc.into());
     page.select_field("keybindings.global", "record");
-    term.draw(|frame| page.draw(frame, None)).unwrap();
-    let y = 2 + (page.field_lines[page.row] - page.list.offset()) as u16;
-    assert!(page.mouse(mouse(Down(Left), 33, y)));
+    term.draw(|frame| page.render_test(frame)).unwrap();
+    let y = 4 + (page.field_lines[page.row] - page.list.offset()) as u16;
+    assert!(page.mouse(mouse(Down(Left), 48, y)));
     assert!(matches!(page.draft, Some(Draft::Capture(_))));
-    assert!(!page.mouse(mouse(ScrollDown, 33, 5)));
-    term.draw(|frame| page.draw(frame, None)).unwrap();
-    page.click(page.shortcuts.at(1, 17).unwrap());
+    assert!(!page.mouse(mouse(ScrollDown, 48, 5)));
+    term.draw(|frame| page.render_test(frame)).unwrap();
+    page.click(page.shortcuts.at(16, 17).unwrap());
     assert!(page.draft.is_none());
-    assert!(page.mouse(mouse(ScrollDown, 33, 5)));
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    assert!(page.mouse(mouse(ScrollDown, 48, 5)));
+    term.draw(|frame| page.render_test(frame)).unwrap();
     assert!(page.list.offset() > 0);
     page.handle(KeyCode::Enter.into());
-    assert!(!page.mouse(mouse(Down(Left), 5, 2)));
+    assert!(!page.mouse(mouse(Down(Left), 20, 4)));
     assert_eq!(page.category, index);
     assert!(!path.exists());
     std::fs::remove_file(&path).ok();
 
     let (path, mut page, mut term) = mouse_page("choice");
-    assert!(page.mouse(mouse(Down(Left), 5, 2)));
-    term.draw(|frame| page.draw(frame, None)).unwrap();
-    assert!(page.mouse(mouse(Down(Left), 34, 3)));
+    assert!(page.mouse(mouse(Down(Left), 20, 4)));
+    term.draw(|frame| page.render_test(frame)).unwrap();
+    assert!(page.mouse(mouse(Down(Left), 49, 5)));
     assert!(matches!(page.draft, Some(Draft::Choice(_))));
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    term.draw(|frame| page.render_test(frame)).unwrap();
     assert_eq!(
-        page.shortcuts.at(1, 17),
+        page.shortcuts.at(16, 17),
         Some(Control::Key(Binding::PrevOption))
     );
     assert_eq!(
-        page.shortcuts.at(2, 17),
+        page.shortcuts.at(17, 17),
         Some(Control::Key(Binding::NextOption))
     );
     for arrow in ["›", "‹"] {
-        let x = (30..100)
-            .find(|&x| term.backend().buffer()[(x, 3)].symbol() == arrow)
+        let x = (45..100)
+            .find(|&x| term.backend().buffer()[(x, 5)].symbol() == arrow)
             .unwrap();
-        let control = page.shortcuts.at(x, 3).unwrap();
+        let control = page.shortcuts.at(x, 5).unwrap();
         assert_eq!(
             control,
             Control::Key(if arrow == "›" {
@@ -441,9 +445,9 @@ fn mouse_navigates_categories_choices_and_saves() {
             })
         );
         page.click(control);
-        term.draw(|frame| page.draw(frame, None)).unwrap();
+        term.draw(|frame| page.render_test(frame)).unwrap();
     }
-    page.click(page.shortcuts.at(2, 17).unwrap());
+    page.click(page.shortcuts.at(17, 17).unwrap());
     assert!(!path.exists());
     let save = (0..100)
         .find_map(|x| page.shortcuts.at(x, 17).filter(|c| *c == Control::Accept))
@@ -466,7 +470,7 @@ fn unknown_keys_prompt_and_can_be_kept_or_deleted() {
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     assert!(page.confirm_unknown);
     let mut term = test_terminal(100, 22);
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    term.draw(|frame| page.render_test(frame)).unwrap();
     let text = term.backend().to_string();
     assert!(text.contains("未识别的配置项"));
     assert!(text.contains("发现 2 个未识别的配置项"));
@@ -528,7 +532,7 @@ fn advanced_groups_save_and_reload_without_shortcut_controls_on_logging() {
     }
     page.select_field("logging", "level");
     let mut term = test_terminal(100, 24);
-    term.draw(|frame| page.draw(frame, None)).unwrap();
+    term.draw(|frame| page.render_test(frame)).unwrap();
     let text = term.backend().to_string();
     assert!(text.contains(crate::i18n::tr("settings.groups.advanced")));
     assert!(!text.contains("Ins") && !text.contains("Del"));

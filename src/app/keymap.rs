@@ -2,9 +2,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::{
     config::keys::{self, Binding, Chord},
-    ui::{
-        FilterAction, InputLayer, PageAction, Pages, PerformanceAction, ProcessAction, Route, Tab,
-    },
+    core::Domain,
+    ui::{FilterAction, InputLayer, PageAction, Pages, PerformanceAction, ProcessAction, Route},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -138,8 +137,10 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Reload => Action::Reload,
         Settings => Action::Settings,
         ToggleSystem => Action::Route(Route::ToggleSystem),
-        NextTab => Action::Route(Route::Next),
-        PrevTab => Action::Route(Route::Previous),
+        NextTab | PrevTab => match pages.tab().adjacent(binding == PrevTab).domain() {
+            None => Action::Settings,
+            Some(tab) => Action::Route(Route::Select(tab)),
+        },
         HistoryBack => Action::Route(Route::Back),
         HistoryForward => Action::Route(Route::Forward),
         Up => Action::Navigate(PageAction::Up),
@@ -150,7 +151,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         End => Action::Navigate(PageAction::End),
         Filter => Action::Navigate(PageAction::Filter(FilterAction::Begin)),
         Clear if pages.focus() == keys::Focus::Header => Action::Navigate(PageAction::Header),
-        Clear if pages.active == Tab::Processes => {
+        Clear if pages.active == Domain::Processes => {
             Action::Navigate(Processes(ProcessAction::Clear))
         }
         Clear => Action::Navigate(PageAction::Filter(FilterAction::Clear)),
@@ -197,11 +198,11 @@ mod tests {
         let mut pages = Pages::default();
         let mut term = test_terminal(90, 12);
         for tab in [
-            Tab::Services,
-            Tab::Startup,
-            Tab::Sessions,
-            Tab::Network,
-            Tab::Processes,
+            Domain::Services,
+            Domain::Startup,
+            Domain::Sessions,
+            Domain::Network,
+            Domain::Processes,
         ] {
             pages.switch_to(tab);
             pages.show(&mut term, &ctx);
@@ -242,7 +243,7 @@ mod tests {
         );
         let ctx = PageCtx::read_only(&snapshot);
         let mut pages = Pages::default();
-        pages.switch_to(Tab::System);
+        pages.switch_to(Domain::System);
         let mut term = test_terminal(48, 8);
         pages.show(&mut term, &ctx);
         pages.handle(PageAction::End, &ctx);
@@ -263,7 +264,10 @@ mod tests {
         assert_eq!(map(key('j'), true), None);
         let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
         assert_eq!(map(tab, true), None);
-        assert_eq!(map(tab, false), Some(Action::Route(Route::Next)));
+        assert_eq!(
+            map(tab, false),
+            Some(Action::Route(Route::Select(Domain::Performance)))
+        );
         assert_eq!(map(key('y'), false), None);
         assert_eq!(map(key('y'), true), Some(Action::Confirm));
         assert_eq!(map(key('n'), true), Some(Action::Cancel));

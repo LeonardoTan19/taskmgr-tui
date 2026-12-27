@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn device_identity_survives_reorder_jump_and_back() {
         let mut pages = Pages::default();
-        pages.switch_to(Tab::System);
+        pages.switch_to(crate::core::Domain::System);
         let mut term = test_terminal(48, 8);
         let mut s = Snapshot::default();
         let net = |id: &str| NetworkInfo {
@@ -416,7 +416,7 @@ mod tests {
         pages.show(&mut term, &ctx);
         assert_eq!(pages.system.target(), Some((Category::Network, Some("b"))));
         pages.handle(PageAction::Related, &ctx);
-        assert_eq!(pages.active, Tab::Performance);
+        assert_eq!(pages.active, crate::core::Domain::Performance);
         assert!(pages.route(super::super::Route::Back));
         pages.show(&mut term, &ctx);
         assert_eq!(pages.system.target(), Some((Category::Network, Some("b"))));
@@ -459,7 +459,7 @@ mod tests {
         };
         s.machine.data = Some(info.into());
         let mut pages = Pages::default();
-        pages.switch_to(Tab::System);
+        pages.switch_to(crate::core::Domain::System);
         let mut term = test_terminal(72, 20);
         let ctx = PageCtx::read_only(&s);
         pages.show(&mut term, &ctx);
@@ -506,7 +506,7 @@ mod tests {
             .into(),
         );
         let mut pages = Pages::default();
-        pages.switch_to(Tab::System);
+        pages.switch_to(crate::core::Domain::System);
         let ctx = PageCtx::read_only(&s);
         let mut term = test_terminal(64, 20);
         pages.show(&mut term, &ctx);
@@ -529,7 +529,7 @@ mod tests {
             matches!(pages.handle(PageAction::Copy, &ctx), Some(PageIntent::Copy(value)) if value.starts_with("/alias · "))
         );
         pages.handle(PageAction::Related, &ctx);
-        assert_eq!(pages.active, Tab::Performance);
+        assert_eq!(pages.active, crate::core::Domain::Performance);
         pages.route(super::super::Route::Back);
         pages.show(&mut term, &ctx);
         assert_eq!(pages.system.target(), Some((Category::Disk, Some("alias"))));
