@@ -521,13 +521,15 @@ fn advanced_groups_save_and_reload_without_shortcut_controls_on_logging() {
 }
 
 #[test]
-fn outside_click_submits_only_text_fields_and_preserves_invalid_drafts() {
+fn outside_click_submits_text_and_choice_fields_and_preserves_invalid_drafts() {
     use crate::{
         collect::Snapshot,
+        config::keys::Binding,
         ui::{Control, PageCtx, Pages, testing::mouse},
     };
     use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
     let path = std::env::temp_dir().join(format!("taskmgr-blur-{}.toml", std::process::id()));
+    let _ = std::fs::remove_file(&path);
     let mut pages = Pages::default();
     let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
     page.handle(KeyCode::Left.into());
@@ -551,10 +553,41 @@ fn outside_click_submits_only_text_fields_and_preserves_invalid_drafts() {
     assert!(!path.exists());
     page.handle(KeyCode::Esc.into());
     page.handle(KeyCode::Right.into());
+    page.select_field("ui", "theme");
     page.handle(KeyCode::Enter.into());
     assert!(matches!(page.draft, Some(Draft::Choice(_))));
     pages.show(&mut term, &ctx);
+    let area = pages.settings.as_ref().unwrap().shortcuts.editor_area;
+    assert_eq!(
+        pages.shortcut(mouse(Down(Left), area.x, area.y)),
+        Some(Control::Key(Binding::PrevOption))
+    );
+    assert_eq!(pages.shortcut(mouse(Down(Left), area.x + 2, area.y)), None);
+    let next = (area.x..area.right())
+        .find(|&x| term.backend().buffer()[(x, area.y)].symbol() == "›")
+        .unwrap();
+    let next_control = pages.shortcut(mouse(Down(Left), next, area.y)).unwrap();
+    assert_eq!(next_control, Control::Key(Binding::NextOption));
+    let page = pages.settings.as_mut().unwrap();
+    assert!(matches!(page.click(next_control), ResultState::Stay));
+    pages.show(&mut term, &ctx);
+    let control = pages.shortcut(outside).unwrap();
+    assert_eq!(control, Control::Accept);
+    let page = pages.settings.as_mut().unwrap();
+    assert!(matches!(page.click(control), ResultState::Saved));
+    assert!(page.draft.is_none());
+    assert_eq!(
+        crate::config::Settings::load(Some(&path), true).theme,
+        "amber"
+    );
+    // Shortcut capture does not submit on outside click.
+    page.handle(KeyCode::Left.into());
+    page.select_field("keybindings.global", "refresh");
+    page.handle(KeyCode::Enter.into());
+    assert!(matches!(page.draft, Some(Draft::Capture(_))));
+    pages.show(&mut term, &ctx);
     assert_eq!(pages.shortcut(outside), None);
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]

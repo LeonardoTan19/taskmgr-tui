@@ -203,6 +203,7 @@ impl SettingsPage {
         match &self.draft {
             Some(Draft::Text(_)) => self.shortcuts.editor_area = value,
             Some(Draft::Choice(input)) => {
+                self.shortcuts.editor_area = value;
                 let right = Span::raw(input).width() + 3;
                 for (x, binding) in [(0, Binding::PrevOption), (right, Binding::NextOption)] {
                     if let Some(cell) = value.columns().nth(x) {
