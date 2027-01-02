@@ -2,7 +2,6 @@
 import argparse
 import contextlib
 import itertools
-import json
 import math
 import os
 from pathlib import Path
@@ -46,15 +45,7 @@ def connections(stack, count):
         stack.enter_context(listener.accept()[0])
 
 
-def recording_stats(root):
-    (path,) = root.rglob("*.jsonl")
-    footer = json.loads(path.read_text().splitlines()[-1])
-    if footer["kind"] != "footer" or not footer["samples"]:
-        raise RuntimeError("missing recording data")
-    return footer["samples"], footer["dropped"]
-
-
-def run(binary, root, size, interval, record, extra_tcp=None):
+def run(binary, root, size, interval, extra_tcp=None):
     width, height = size
     config = root / "test.toml"
     config.write_text(f"""[intervals]
@@ -63,9 +54,6 @@ processes = "{interval}"
 disks = "{interval}"
 networks = "{interval}"
 gpus = "{interval}"
-[record]
-interval = "{interval}"
-output_dir = "{root}"
 [logging]
 dir = "{root}"
 """)
@@ -93,7 +81,6 @@ dir = "{root}"
                      XDG_DATA_HOME=str(root), XDG_STATE_HOME=str(root))))
         stack.callback(proc.kill)
         send(b"", .5)
-        send(b"o" if record else b"", .1)
         if extra_tcp is not None:
             send(b"\t" * 4, 1.5)  # Network page, after initial enumeration.
             begin = time.monotonic()
@@ -127,12 +114,11 @@ dir = "{root}"
         if proc.wait(timeout=5):
             raise RuntimeError("TUI exited unsuccessfully")
     elapsed = time.monotonic() - start
-    samples, dropped = recording_stats(root) if record else ("-", "-")
     if extra_tcp is not None:
-        print(f"{width}x{height}", extra_tcp, int(record),
+        print(f"{width}x{height}", extra_tcp,
               round(100 * (after - total) / seconds, 2),
               round(100 * (endpoint_after - endpoint) / seconds, 2),
-              samples, dropped, flush=True)
+              flush=True)
         return
     logs = "".join(p.read_text() for p in sorted(root.glob("*.log")))
     frames = re.findall(r"input=(\w+) latency_us=(\d+) render_us=(\d+) backend_us=(\d+)", logs)
@@ -142,10 +128,10 @@ dir = "{root}"
         if len(samples) < 100:
             raise RuntimeError(f"only {len(samples)} {kind} frames")
         latencies.append(p95(samples[-100:]))
-    print(f"{width}x{height}", interval, int(record), *latencies,
+    print(f"{width}x{height}", interval, *latencies,
           p95([int(f[2]) for f in frames]), p95([int(f[3]) for f in frames]),
           round(100 * (cpu() - before) / elapsed, 1), round(len(frames) / elapsed, 1),
-          dropped, flush=True)
+          flush=True)
 
 
 if __name__ == "__main__":
@@ -157,7 +143,7 @@ if __name__ == "__main__":
     if args.connections is not None:
         if args.connections < 1:
             parser.error("--connections must be positive")
-        print("size extra_TCP record CPU% endpoint_CPU% samples dropped", flush=True)
+        print("size extra_TCP CPU% endpoint_CPU%", flush=True)
         limit, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
         if limit != resource.RLIM_INFINITY and 2 * args.connections + 16 > limit:
             parser.error(f"need at least {2 * args.connections + 16} open files (ulimit -n)")
@@ -165,17 +151,17 @@ if __name__ == "__main__":
             with contextlib.ExitStack() as sockets:
                 if count:
                     connections(sockets, count)
-                for size, record in itertools.product([(80, 24), (160, 50)], [False, True]):
+                for size in [(80, 24), (160, 50)]:
                     with tempfile.TemporaryDirectory() as tmp:
-                        run(args.binary, Path(tmp), size, "250ms", record, count)
+                        run(args.binary, Path(tmp), size, "250ms", count)
         raise SystemExit
-    print("size interval record key_us click_us wheel_us drag_us "
-          "render_us backend_us CPU% FPS dropped", flush=True)
+    print("size interval key_us click_us wheel_us drag_us "
+          "render_us backend_us CPU% FPS", flush=True)
     with contextlib.ExitStack() as workers:
         # Guarantee overflow even inside a minimal PID namespace.
         for _ in range(max(0, 55 - len(list(Path("/proc").glob("[0-9]*"))))):
             worker = workers.enter_context(subprocess.Popen(["sleep", "120"]))
             workers.callback(worker.terminate)
-        for case in itertools.product([(80, 24), (160, 50)], ["250ms", "1s"], [False, True]):
+        for case in itertools.product([(80, 24), (160, 50)], ["250ms", "1s"]):
             with tempfile.TemporaryDirectory() as tmp:
                 run(args.binary, Path(tmp), *case)

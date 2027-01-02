@@ -76,8 +76,7 @@ pub fn toggle_button(rail: Rect) -> Rect {
 }
 
 pub fn search_box(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
-    let (available, _) = split_recording(screen.width, ctx);
-    let right = available.saturating_sub(
+    let right = screen.width.saturating_sub(
         2 + read_badge(screen.width.into(), ctx.readonly)
             .map_or(0, |s| Span::raw(s).width() as u16),
     );
@@ -142,17 +141,7 @@ pub fn area(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
     if !layout::fits(screen, Tab::Processes) {
         return Rect::default();
     }
-    let (width, _) = split_recording(screen.width, ctx);
-    Rect::new(screen.x, screen.y, width, 1)
-}
-
-fn split_recording<'a>(width: u16, ctx: &PageCtx<'a>) -> (u16, &'a str) {
-    let badge = match ctx.recording {
-        Some(_) if width < 26 => "● REC",
-        Some(text) => text,
-        None => "",
-    };
-    (width.saturating_sub(Span::raw(badge).width() as u16), badge)
+    Rect::new(screen.x, screen.y, screen.width, 1)
 }
 
 pub fn draw_underlined_title(
@@ -178,8 +167,7 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, i
     }
     let mut line = Line::default();
     let readonly = ctx.readonly;
-    let (width, recording) = split_recording(area.width, ctx);
-    let width = usize::from(width);
+    let width = usize::from(area.width);
     let badge = read_badge(width, readonly);
     let badge_width = badge.map_or(0, |badge| Span::raw(badge).width());
     for (tab, span) in tab_labels(width, readonly, active) {
@@ -199,7 +187,6 @@ pub fn draw(frame: &mut Frame<'_>, area: Rect, active: Tab, ctx: &PageCtx<'_>, i
         free
     };
     line.push_span(" ".repeat(padding));
-    line.push_span(recording.red().bold());
     if let Some(badge) = badge {
         line.push_span(Span::raw(badge).black().bg(Color::Yellow).bold());
     }
@@ -239,9 +226,6 @@ fn draw_rail(
         toggle_button(rail),
     );
     let mut badges = Line::default();
-    if let Some(rec) = ctx.recording {
-        badges.push_span(rec.light_red().bold());
-    }
     if ctx.readonly {
         badges.push_span(tr("app.readonly_badge").yellow());
     }

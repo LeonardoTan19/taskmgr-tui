@@ -17,7 +17,6 @@ impl<'a> PageCtx<'a> {
             readonly: false,
             message: None,
             confirm: None,
-            recording: None,
             sidebar_collapsed: false,
             termination: "",
         }

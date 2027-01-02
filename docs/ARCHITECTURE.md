@@ -1,27 +1,24 @@
 # taskmgr-tui 架构设计
 
-当前在一个 crate 内分离采样、交互、录制和系统写操作。第 1 至 13 节描述现有实现，[扩展设计](#14-扩展设计)说明后续功能如何接入。
+当前在一个 crate 内分离采样、交互和系统写操作。第 1 至 11 节描述现有实现，[扩展设计](#12-扩展设计)说明后续功能如何接入。
 
 ## 1. 运行模式
 
-[入口](../src/lib.rs)负责配置、语言和日志初始化，然后按模式启动所需组件。
+[入口](../src/lib.rs)负责配置、语言和日志初始化，然后启动实时界面。
 
-- **实时界面**由 [app](../src/app/run.rs) 协调采样、绘制和系统操作，可随时启动录制。
-- **无界面录制**复用采样器和录制器，无需终端或命令执行器。
-- **离线回放**只读取录制文件。摘要与 CSV 导出在初始化终端前完成，交互回放单独启动终端。历史 PID 无法触发实时操作。
+- **实时界面**由 [app](../src/app/run.rs) 协调采样、绘制和系统操作。
 
 ## 2. 数据流
 
 ```text
 sources ──> collect ──> Store ──> update_frame ──> app ──> UI
-                          └──> view ──> Recorder ──> JSONL
 
 UI ──> PageIntent ──> app ──> commands ──> sources（写操作）
                        ▲          │
                        └─ 结果 ───┘
 ```
 
-采样、写操作和录制各自在独立线程运行。主循环读取最新快照，处理输入和命令结果。
+采样和写操作各自在独立线程运行。主循环读取最新快照，处理输入和命令结果。
 终端轮询超时只唤醒主循环，采样频率与重绘频率彼此独立。
 
 ## 3. 分层与依赖
@@ -32,11 +29,9 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 | 层与模块 | 允许直接依赖 |
 |---|---|
 | 入口 `lib.rs` | 所有层，负责组装和启动 |
-| 应用 `app` | `cli`、`config`、`logging`、`events`、`ui`、`collect`、`commands`、`record`、`core`、`query`、`i18n`、`common` |
-| 命令行 `cli` | `config`、`sources`、`record`、`replay`、`i18n`、`common` |
+| 应用 `app` | `cli`、`config`、`logging`、`events`、`ui`、`collect`、`commands`、`core`、`query`、`i18n`、`common` |
+| 命令行 `cli` | `config`、`sources`、`i18n`、`common` |
 | 渲染 `ui` | `collect`（只读视图）、`config`、`core`、`query`、`i18n`、`common` |
-| 回放 `replay` | `record`（格式与指标定义）、`i18n` |
-| 录制 `record` | `collect`、`config`、`core`、`i18n`、`common` |
 | 采样 `collect` | `sources`、`core`、`query`、`common` |
 | 命令 `commands` | `sources`、`core`、`common` |
 | 数据源 `sources` | `core`、`common` |
@@ -48,10 +43,9 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 ### 关键边界
 
 - `events` 只返回终端输入和轮询结果。由 `app` 结合焦点解释按键，避免输入层反向依赖应用状态。
-- `ui` 不依赖 `app`、`sources`、`commands` 或 `record`。页面通过 `PageIntent` 表达操作意图，
-  由 `app` 统一处理确认、权限和录制控制。
+- `ui` 不依赖 `app`、`sources`、`commands`。页面通过 `PageIntent` 表达操作意图，
+  由 `app` 统一处理确认和权限。
 - `collect` 与 `commands` 互不依赖。命令完成后，只有 `app` 负责根据结果请求刷新。
-- `record` 不依赖 `ui`，无界面录制可独立运行。`replay` 只复用录制格式和指标定义，不接入实时采样或命令执行器。
 
 ### 平台边界
 
@@ -67,7 +61,7 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 ## 4. 采样调度
 
 [采样器](../src/collect/sampler.rs)为每个刷新组安排独立线程，慢速进程枚举不会阻塞 CPU 曲线。
-除按需采样项外，进程和性能数据在前台按配置间隔采样，录制期间保持该频率，其余时间间隔乘以 `intervals.background_multiplier`（默认 2）。进程页和性能页共用系统、磁盘和网络采样线程，分别按各自的配置间隔更新。进程页只读取最新快照与状态，跳过性能历史。
+除按需采样项外，进程和性能数据在前台按配置间隔采样，其余时间间隔乘以 `intervals.background_multiplier`（默认 2）。进程页和性能页共用系统、磁盘和网络采样线程，分别按各自的配置间隔更新。进程页只读取最新快照与状态，跳过性能历史。
 
 Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sysfs 读取网卡链路速率与双工模式。Windows 从 `DISK_PERFORMANCE` 计算 `1 − ΔIdleTime / ΔQueryTime`，通过 `GetIfEntry2Ex` 获取在线硬件网卡的接收、发送链路速率，并按接口 GUID 查询 [NDIS 链路状态](https://learn.microsoft.com/en-us/windows-hardware/drivers/network/oid-gen-link-state)中的双工模式。Linux 按接口索引和 MAC 地址缓存链路参数，Windows 按 GUID 缓存双工模式，速率发生变化时重新查询。两端缓存最长 5 秒。
 
@@ -75,13 +69,13 @@ Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sys
 
 `[intervals]` 中的 `services` 和 `startup` 独立配置。普通时长沿用前台定时、后台乘以倍率的规则。`on_demand:时长` 仅在页面打开时按指定周期刷新。`on_demand` 只响应进入页面、手动刷新和操作结果。默认值见[配置文件](../src/config/default.toml)。离开页面后收到服务或启动项操作结果时，单次刷新对应数据，随后继续暂停。暂停期间保留缓存和上次成功时间。
 
-`gpus` 默认按 `1s` 定时采样，也接受 `on_demand:时长`。GPU 利用率需要连续读数，因此单独的 `on_demand` 无效。查看性能页（含系统信息）或录制时按指定周期采样，全部离开后按需模式暂停。恢复后的首个样本保留显存读数，利用率留空，下一次采样才计算利用率。录制头使用配置周期，录制时切页不会额外触发 GPU 采样。
+`gpus` 默认按 `1s` 定时采样，也接受 `on_demand:时长`。GPU 利用率需要连续读数，因此单独的 `on_demand` 无效。查看性能页（含系统信息）时按指定周期采样，全部离开后按需模式暂停。恢复后的首个样本保留显存读数，利用率留空，下一次采样才计算利用率。
 
 ### 进程与连接
 
-进程列表在前台时由进程线程批量读取磁盘和 TCP 计数，按实例独立差分。Linux 读取 `/proc/<pid>/io`，Windows 读取 `SystemFullProcessInformation` 的磁盘计数。每轮按地址族共享 TCP 连接表，采样后复核进程实例。列表速率与详情、录制分别维护基线。
+进程列表在前台时由进程线程批量读取磁盘和 TCP 计数，按实例独立差分。Linux 读取 `/proc/<pid>/io`，Windows 读取 `SystemFullProcessInformation` 的磁盘计数。每轮按地址族共享 TCP 连接表，采样后复核进程实例。列表速率与详情分别维护基线。
 
-[完整进程详情](../src/ui/pages/processes/inspector.rs)按 PID 和原生实例标识订阅。详情与列表共用磁盘计数来源，分别维护差分基线。读取失败时详情显示原因，恢复后的第一次成功采样只建立基线。录制独立沿用 sysinfo 进程 I/O 计数，Windows 可能包含非磁盘操作。只有交互查看读取工作目录与命令行，这两个字段不会写入录制。页面按采样时间去重，最多保留 `history.points` 个数值样本。
+[完整进程详情](../src/ui/pages/processes/inspector.rs)按 PID 和原生实例标识订阅。详情与列表共用磁盘计数来源，分别维护差分基线。读取失败时详情显示原因，恢复后的第一次成功采样只建立基线。只有交互查看读取工作目录与命令行。页面按采样时间去重，最多保留 `history.points` 个数值样本。
 [端点线程](../src/collect/endpoints.rs)仅在网络页或进程详情的连接栏采样。对实例订阅，在枚举前后核对实例，发布前复核目标和订阅版本。网络页为每个可见持有者保留一行，归属未知的端点也保留一行。详情只接收该实例的端点。
 [进程流量线程](../src/collect/traffic.rs)仅在完整详情持有已核验的进程标识时运行，沿用网络采样间隔。采样前后复核原生实例标识。Linux 按目标进程的文件描述符匹配 SOCK_DIAG，按套接字 cookie 跟踪 TCP_INFO 计数器。Windows 按本地地址、远端地址和连接创建时间匹配，仅读取已有的 TCP EStats。先逐连接计算收发增量，再按单调时钟的实际间隔换算速率。
 
@@ -111,10 +105,10 @@ Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sys
 
 - `update_frame` 在同一次读锁内取得页面快照和可见历史。未变化的域复用上帧数据，
   页面用 `Arc::ptr_eq` 判断排序缓存是否有效。
-- 系统信息视图只取静态缓存及系统、磁盘、网卡、GPU 的最新值。曲线视图按时间窗口取历史。两个视图共用[存储分组](../src/ui/pages/storage.rs)，各自维护展开状态。折叠不改变采样、[设备汇总](../src/core/metrics.rs)或录制内容。
-- `view` 只取录制需要的系统、磁盘、网卡、GPU 和进程最新值，不包含端点等其他域。绘制与写盘都在释放读锁后进行。
+- 系统信息视图只取静态缓存及系统、磁盘、网卡、GPU 的最新值。曲线视图按时间窗口取历史。两个视图共用[存储分组](../src/ui/pages/storage.rs)，各自维护展开状态。折叠不改变采样或[设备汇总](../src/core/metrics.rs)。
+- 绘制在释放读锁后进行。
 - [历史点](../src/collect/history.rs)由生产者写入有界环形缓冲。图表按单调时间对齐，
-  性能页在相邻有效采样列之间做线性插值，等待新样本时沿用最新值。缺失读数会中断插值，采样失败或停止时不再向右延伸旧值。这些处理仅影响绘图，不向历史写入额外样本。绝对时间用于录制文件中的时间戳。
+  性能页在相邻有效采样列之间做线性插值，等待新样本时沿用最新值。缺失读数会中断插值，采样失败或停止时不再向右延伸旧值。这些处理仅影响绘图，不向历史写入额外样本。
 
 ## 6. 页面与输入
 
@@ -144,7 +138,7 @@ Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sys
 
 [输入路由](../src/ui/pages/pointer.rs)从[页面输入状态](../src/ui/widgets/input.rs)读取焦点与可操作区域。
 悬停和左键点击共用最近一帧的布局。悬停只更新样式，编辑和确认弹窗会屏蔽背景表格。
-[应用层](../src/app/dispatch.rs)管理弹窗和录制状态，后台刷新不会改变待确认的操作目标。
+[应用层](../src/app/dispatch.rs)管理弹窗状态，后台刷新不会改变待确认的操作目标。
 
 ## 7. 系统写操作
 
@@ -168,7 +162,7 @@ Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sys
 查询、校验、高亮和补全共用这些定义。启动项和服务共用行类型，服务页用 `Entry::SERVICE_FIELDS` 指定可提示的字段和状态值。界面可添加本地化状态文本，底层查询使用稳定值。
 网络端点按持有者展开，确保同一行的 PID 和进程名来自同一实例。语法见[查询说明](QUERY.md)。
 
-Cargo 的 `query` 特性通过[库入口](../src/lib.rs)导出查询模块、部分领域类型、快照和端点采集函数，供 Rust 调用方使用。[命令行](../src/cli.rs)目前只有 `record` 和 `replay` 两个子命令。
+Cargo 的 `query` 特性通过[库入口](../src/lib.rs)导出查询模块、部分领域类型、快照和端点采集函数，供 Rust 调用方使用。
 
 ## 9. 配置
 
@@ -210,7 +204,6 @@ Linux 默认读取 `~/.config/taskmgr-tui/config.toml`，Windows 默认读取 `%
 | 结束进程前的确认、执行结果 | `[processes.confirmation]`、`[processes.termination]` |
 | 性能页的各类指标 | `[performance.cpu]`、`[performance.disk]`、`[performance.memory]` |
 | 采样、数据源错误、命令提交和执行 | `[sampling]`、`[source_errors]`、`[commands]`、`[commands.change]` |
-| 命令行帮助、录制和回放界面 | `[cli.record]`、`[cli.replay]`、`[recording]`、`[replay]` |
 | 配置加载、设置页编辑、快捷键绑定 | `[config]`、`[settings]`、`[settings.shortcuts]` |
 
 设置页按配置路径动态查找译文。分类标题放在 `[settings.groups]`，例如 `"keybindings.processes"`。
@@ -229,49 +222,12 @@ CLI 帮助与运行时共用语言优先级。先看 `--lang`，再看 `ui.langu
 选择 `auto` 时依次检查 `LC_ALL`、`LC_MESSAGES`、`LANG`，无法匹配时回退到默认语言。
 只有 [i18n](../src/i18n.rs) 访问 rust-i18n 内部函数。界面在绘制时翻译，切换语言后立即生效。
 
-## 11. 录制
+## 11. 故障与退出
 
-[录制器](../src/record/recorder.rs)按固定写入周期读取 Store。写入快于采样时会重复读取同一点，
-慢于采样时可能漏掉中间峰值。错过写入时刻就跳过，只有错过的计划写入才计入 `dropped`。
-
-TUI 从已显示帧绑定进程，无界面模式从首次成功采样中选择。整个会话只跟踪原实例，
-退出后继续录制系统指标。文件可能包含 PID、进程名和可执行文件路径。
-
-### JSONL v2
-
-录制与回放只支持 `schema: 2`。每个 UTF-8 文本行是一个完整 JSON 对象。
-[格式定义](../src/record/format.rs)负责身份和拓扑字段，录制与回放共用[指标及单位](../src/record/metrics.rs)。
-
-- **header** 列出启用域、目标、写入周期 `interval_ms` 和各域实际配置的采样周期
-  `sampling_intervals_ms`。周期变化后，首次读到变化的 sample 写入完整的新周期表，沿用至下次变化。
-- **sample** 的 `seq` 从 1 连续编号。`t` 是读取 Store 的时间，`source_t` 是各域最近成功采样的时间。
-  绝对时间均为 UTC epoch 毫秒。域状态与快照一致，失败或停止时保留旧值和原时间。
-  从未成功时数据与时间为 `null`，缺失指标为 `null`，成功的空列表为 `items: []`。
-- **footer** 记录成功写入数、错过的写入数和按单调时钟计算的时长。异常中断时可能缺失。
-
-下例中两次写入共享同一个网络采样点。第二次进程采样成功，确认原实例已退出，
-因此 `process_meta.state` 为 `ready`，而 `process` 为 `null`。
-
-```jsonl
-{"kind":"header","schema":2,"app":"taskmgr-tui 0.1.0","started_at":1790000000000,"interval_ms":1000,"sampling_intervals_ms":{"networks":2000,"process":1000},"os":"linux","arch":"x86_64","domains":["networks","process"],"target":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game"}}
-{"kind":"sample","seq":1,"t":1790000001000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000000950},"process":{"pid":1234,"start_time":1789999900000,"name":"game","exe":"/opt/game","cpu":25.0,"memory":2147483648,"virtual_memory":8589934592,"read_bps":4096,"write_bps":8192}}
-{"kind":"sample","seq":2,"t":1790000002000,"networks":{"state":"ready","source_t":1790000000900,"items":[{"id":"eth0","rx_bps":1000000,"tx_bps":200000}]},"process_meta":{"state":"ready","source_t":1790000001950},"process":null}
-{"kind":"footer","ended_at":1790000002100,"samples":2,"duration_ms":2100,"dropped":0}
-```
-
-## 12. 回放
-
-[读取器](../src/replay/reader.rs)按文件顺序建立稀疏索引，用相邻写入时间的非负差值构造相对时间轴。
-损坏行可跳过，缺少 footer 时无法核实丢弃数。[区间统计](../src/replay/analysis.rs)按域去除连续重复的
-`source_t`，CSV 保留每次写入。操作和异常提示见[回放说明](REPLAY.md)。
-
-## 13. 故障与退出
-
-主循环检查采样线程是否异常退出，跨页提示故障。退出时取消排队的命令，在限定时间内收齐执行结果，超时报告错误。随后停止采样器，
-释放录制状态并[恢复终端](../src/terminal/)。[日志](../src/logging.rs)在后台写入，
+主循环检查采样线程是否异常退出，跨页提示故障。退出时取消排队的命令，在限定时间内收齐执行结果，超时报告错误。随后停止采样器并[恢复终端](../src/terminal/)。[日志](../src/logging.rs)在后台写入，
 对重复采样错误限频。日志不得记录命令行原文、密钥或环境变量。
 
-## 14. 扩展设计
+## 12. 扩展设计
 
 以下接口面向[后续扩展](ROADMAP.md#后续扩展)，尚未实现。
 
@@ -279,7 +235,7 @@ TUI 从已显示帧绑定进程，无界面模式从首次成功采样中选择�
 
 先在现有模块内验证以下接口，再提取独立监视库。
 
-- **采样与订阅。** 调用方指定采样域、间隔和历史窗口，单次查询另设等待上限。由 `collect` 管理工作线程、差分基线和取消订阅。对外返回带采样时间和状态的只读快照，`Store` 的发布接口留在内部。页面焦点和录制开关由调用方转换为采样需求。
+- **采样与订阅。** 调用方指定采样域、间隔和历史窗口，单次查询另设等待上限。由 `collect` 管理工作线程、差分基线和取消订阅。对外返回带采样时间和状态的只读快照，`Store` 的发布接口留在内部。页面焦点和历史采样由调用方转换为采样需求。
 - **平台读写分离。** 当前 [sources](../src/sources/mod.rs) 同时提供枚举与控制能力。拆库时将进程、服务和启动项的读取接口与变更接口分开。监视库包含只读数据源、领域模型、采样、历史和查询。确认、权限复查、命令执行和平台写操作留在应用侧，沿用[目标核验](#7-系统写操作)。
 - **跨域关联。** 服务通过可核验的进程实例关联，汇总时按实例去重。无法确认归属的进程单独标记。
 
@@ -289,17 +245,15 @@ TUI 从已显示帧绑定进程，无界面模式从首次成功采样中选择�
 |---|---|
 | 实时界面 | `app` 管理订阅生命周期，`ui` 消费快照。新增页面使用 [Page](../src/ui/pages/mod.rs) 和现有输入路由 |
 | CLI 查询 | 入口在初始化终端前执行只读查询，不启动命令执行器。按请求取域，速率等待有效差分。复用查询字段和匹配规则，输出层负责稳定的 JSON、退出码及超时提示 |
-| 录制器 | 按独立写入周期消费快照。文件格式、指标编码和兼容性由 `record` 维护。CLI 查询 JSON 与 [JSONL v2](#jsonl-v2) 分别演进 |
-| 录制管理页 | 页面只提交意图。应用层调度后台文件扫描和摘要读取，复用回放读取器。导出不覆盖已有文件。删除前确认路径并复核文件身份，只读或无法排除写入时拒绝删除 |
+| 自动历史 | 按[实施方案](HISTORY.md)订阅采样发布，独立管理聚合、内存缓冲、SQLite 持久化和只读查询 |
 
-拆库前用同一组快照核对 TUI 与 CLI 的过滤结果，用无终端 Rust 示例验证单次查询、持续订阅和取消，再用现有录制样本验证回放与导出兼容性。
+拆库前用同一组快照核对 TUI 与 CLI 的过滤结果，用无终端 Rust 示例验证单次查询、持续订阅和取消。
 
-## 15. 测试策略
+## 13. 测试策略
 
 变更应运行相关单元测试、[集成测试](../tests/)和 Windows 目标编译检查。
 `cargo test --all-targets --all-features` 包含查询集成测试和基准的测试模式。
 
 - 采样与存储覆盖首次缺值、成功空值、失败恢复、线程退出和历史窗口边界。
 - 页面与写操作覆盖显示帧和最新帧不一致、确认期间 PID 复用、只读切换和取消。
-- 录制与回放覆盖重复采样点、目标退出、缺失尾行和时钟回拨。上面的 JSONL 示例由格式测试直接读取。
 - Windows 交叉编译只能验证构建。原生窗口、服务启停、存储驱动和权限边界需要实机验证。

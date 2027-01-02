@@ -6,8 +6,6 @@ const LOG_LEVELS: &[&str] = &["off", "error", "warn", "info", "debug", "trace"];
 #[derive(Parser)]
 #[command(version)]
 pub struct Cli {
-    #[command(subcommand)]
-    pub command: Option<Command>,
     #[arg(
         global = true,
         long,
@@ -95,27 +93,6 @@ cli_help! {
         "readonly" => "cli.readonly",
         "config" => "cli.config",
     }
-    subcommand "record" {
-        about "cli.record.about",
-        args {
-            "interval" => "cli.record.interval",
-            "output" => "cli.record.output",
-            "duration" => "cli.record.duration",
-            "process" => "cli.record.process",
-            "process_name" => "cli.record.process_name",
-        }
-    }
-    subcommand "replay" {
-        about "cli.replay.about",
-        args {
-            "file" => "cli.replay.file",
-            "compare" => "cli.replay.compare",
-            "from_ms" => "cli.replay.from_ms",
-            "to_ms" => "cli.replay.to_ms",
-            "summary" => "cli.replay.summary",
-            "csv" => "cli.replay.csv",
-        }
-    }
 }
 
 impl Cli {
@@ -171,12 +148,6 @@ fn requested_language(args: impl Iterator<Item = std::ffi::OsString>) -> String 
     let explicit = options.config.is_some();
     let path = options.config.or_else(crate::sources::config_path);
     crate::config::Settings::load(path.as_deref(), explicit).language
-}
-
-#[derive(clap::Subcommand)]
-pub enum Command {
-    Record(crate::record::headless::Options),
-    Replay(crate::replay::Options),
 }
 
 #[cfg(test)]

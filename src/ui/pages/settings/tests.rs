@@ -203,7 +203,6 @@ fn insert_delete_and_escape_append_overrides() {
         ["q", "F8", "F9"]
     );
     page.handle(Down.into());
-    page.handle(Down.into());
     page.handle(Insert.into());
     assert!(matches!(page.handle(F(7).into()), ResultState::Saved));
     assert!(matches!(page.handle(Delete.into()), ResultState::Saved));
@@ -389,7 +388,7 @@ fn mouse_navigates_categories_choices_and_saves() {
     assert!(page.mouse(mouse(Down(Left), 48, 6)));
     assert!(matches!(page.draft, Some(Draft::Text(_))));
     page.handle(KeyCode::Esc.into());
-    page.select_field("keybindings.global", "record");
+    page.select_field("keybindings.global", "refresh");
     term.draw(|frame| page.render_test(frame)).unwrap();
     let y = 4 + (page.field_lines[page.row] - page.list.offset()) as u16;
     assert!(page.mouse(mouse(Down(Left), 48, y)));

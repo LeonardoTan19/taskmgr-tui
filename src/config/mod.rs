@@ -38,8 +38,6 @@ pub struct Settings {
     pub hide_unknown_connections: bool,
     pub keys: keys::Keys,
     pub level: String,
-    pub record_interval: Duration,
-    pub output_dir: String,
     pub log_dir: String,
     pub retain_days: usize,
     pub warning: Option<&'static str>,
@@ -137,14 +135,6 @@ impl Settings {
         })
         .as_integer()
         .unwrap() as u32;
-        let record_interval = duration(&get("record", "interval", |v| {
-            duration(v).is_some_and(|d| !d.is_zero())
-        }))
-        .unwrap();
-        let output_dir = get("record", "output_dir", Value::is_str)
-            .as_str()
-            .unwrap()
-            .to_owned();
         let history_window = duration(&get("history", "window", |v| {
             duration(v).is_some_and(|d| !d.is_zero())
         }))
@@ -215,8 +205,6 @@ impl Settings {
             hide_unknown_connections,
             process_view,
             level,
-            record_interval,
-            output_dir,
             log_dir,
             retain_days,
             keys,

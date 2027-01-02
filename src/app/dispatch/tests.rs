@@ -427,15 +427,11 @@ fn system_info_shares_performance_navigation_across_layouts() {
         assert!(state.pages.route(Route::Back));
         assert_eq!(state.pages.active, Domain::System);
         let mut small = test_terminal(22, 5);
-        state.pages.show(
-            &mut small,
-            &PageCtx {
-                recording: Some("● REC"),
-                ..PageCtx::read_only(&state.displayed)
-            },
-        );
+        state
+            .pages
+            .show(&mut small, &PageCtx::read_only(&state.displayed));
         let buf = small.backend().buffer();
-        let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "‹").unwrap();
+        let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "进").unwrap();
         assert!(state.pages.select_tab(mouse(Down(Left), x, 0)));
         assert_eq!(state.pages.active, Domain::Processes);
         assert!(state.pages.switch_to(Domain::Performance));

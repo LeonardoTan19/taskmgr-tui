@@ -9,11 +9,9 @@ fold_all = "全部展开/折叠"
 help = "帮助"
 page = "翻页"
 quit = "退出"
-record = "录制"
 refresh = "刷新"
 reload = "重载"
 select = "选择"
-stop = "停止录制"
 toggle = "展开/折叠"
 
 [app]
@@ -29,23 +27,6 @@ config = "从指定的 TOML 文件加载采样周期、历史点数与只读设�
 lang = "界面语言"
 log_level = "日志级别"
 readonly = "只允许查看，禁止结束进程、启停服务和切换启动项"
-
-[cli.record]
-about = "前台录制系统性能，可附加一个进程。按 Ctrl+C 停止"
-duration = "录制时长，默认手动停止"
-interval = "写入和采样间隔，如 100ms、1s 或 1m"
-output = "输出到指定的新文件"
-process = "附加指定 PID 的当前实例"
-process_name = "精确匹配进程名或可执行文件名，选择最新实例"
-
-[cli.replay]
-about = "只读回放 JSONL v2，支持区间统计与导出"
-compare = "按首个有效样本对齐第二份录制，比较区间统计"
-csv = "将区间样本导出到新 CSV 文件后退出"
-file = "JSONL v2 录制文件"
-from_ms = "区间起点（相对毫秒，含）"
-summary = "输出区间统计后退出"
-to_ms = "区间终点（相对毫秒，含）"
 
 [commands]
 executor_stopped = "命令执行器已停止"
@@ -80,24 +61,24 @@ resize_or_cancel = "请放大终端或 Esc 取消"
 title = " 确认操作 "
 
 [filter]
-not_equal = "不等于"
-excludes = "不包含"
-starts = "开头匹配"
-ends = "结尾匹配"
 and = "且"
-or = "或"
-not = "取反"
+complete = "补全"
+contains = "包含"
+edit = " 过滤 %{input}"
+ends = "结尾匹配"
+equals = "等于"
+excludes = "不包含"
+greater = "大于"
 group = "分组"
 invalid = "过滤语法错误"
-contains = "包含"
-equals = "等于"
-minimum = "大于等于"
-maximum = "小于等于"
-greater = "大于"
 less = "小于"
-complete = "补全"
-edit = " 过滤 %{input}"
 list = "过滤 %{filter}  (%{count})"
+maximum = "小于等于"
+minimum = "大于等于"
+not = "取反"
+not_equal = "不等于"
+or = "或"
+starts = "开头匹配"
 
 [inspector]
 command = "命令行"
@@ -214,7 +195,6 @@ kill = "结束"
 kill_tree = "结束进程树"
 list = "进程列表"
 network = "网络"
-record_process = "录制进程"
 tree = "进程树"
 
 [processes.confirmation]
@@ -238,24 +218,6 @@ failed = "结束进程 %{pid} 失败：%{error}"
 skipped = "进程 %{pid} 已退出或身份已变，已跳过"
 summary = "退出 %{exited}  跳过 %{skipped}  取消 %{cancelled}  失败 %{failed}  超时 %{timeout}"
 waiting_for_exit = "正在等待进程 %{pid} 退出…"
-
-[recording]
-active = "录制中"
-failed = "录制失败"
-samples_saved = "已保存 %{count} 条样本"
-saved = "已保存"
-unverified_process = "无法核验进程实例"
-
-[replay]
-help = "空格 播放/暂停  ←/→ 单步  PgUp/PgDn ±10秒  Home/End 首尾  +/- 倍速\n[ ] 选区  s 统计/对比/返回  ↑/↓ 滚动  q 退出"
-stats = "最小 / 平均 / 最大 @ 峰值位置(ms)   有效样本数"
-title = "录制回放"
-
-[replay.warnings]
-clock_rollback = "时钟回拨"
-corrupt_lines = "损坏行"
-gap = "疑似断档"
-invalid_footer = "缺少有效 footer"
 
 [sampling]
 error = "采集失败：%{error}"
@@ -319,7 +281,6 @@ history_forward = "前进"
 next_tab = "下一页"
 prev_tab = "上一页"
 quit = "退出"
-record = "开始或停止录制"
 refresh = "刷新"
 reload = "重载配置"
 settings = "打开设置"
@@ -365,7 +326,6 @@ inspect = "完整详情"
 kill = "结束进程"
 kill_tree = "结束进程树"
 network = "网络"
-record = "录制进程"
 tree = "切换进程视图"
 
 [settings.fields.keybindings.services]
@@ -395,10 +355,6 @@ dir = "日志目录"
 level = "日志级别"
 retain_days = "日志保留天数"
 
-[settings.fields.record]
-interval = "录制间隔"
-output_dir = "录制目录"
-
 [settings.fields.safety]
 confirm_dangerous = "危险操作确认"
 readonly = "只读模式"
@@ -427,13 +383,12 @@ keybindings = "快捷键"
 "keybindings.startup" = "启动项"
 "keybindings.system" = "系统信息"
 logging = "日志"
-record = "录制"
 safety = "安全"
 ui = "界面"
 
 [settings.hints]
 duration = "正时长，例如500ms、1s、2m"
-gpu_interval = "on_demand:1s 性能、系统信息或录制时采样 · 1s 前后台"
+gpu_interval = "on_demand:1s 性能或系统信息时采样 · 1s 前后台"
 list_interval = "on_demand 事件刷新 · on_demand:5s 仅前台 · 5s 前后台"
 positive_integer = "正整数"
 sampling_interval = "至少250ms，可用ms、s、m"

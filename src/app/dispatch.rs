@@ -10,7 +10,6 @@ use super::{confirmation::Pending, keymap::Action};
 /// action additionally keeps its own row across an arbitrary number of frames.
 #[derive(Default)]
 pub(super) struct State {
-    pub recording: Option<crate::record::Recorder>,
     pub pages: Pages,
     pub displayed: Snapshot,
     pub skip_confirmation: bool,
@@ -20,7 +19,6 @@ pub(super) struct State {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Effect {
     Copy(String),
-    Record { process: bool },
     Redraw,
     Quit,
     Reload,
@@ -52,7 +50,6 @@ impl State {
                 }
                 Effect::Redraw
             }
-            Action::Record { process } => Effect::Record { process },
             Action::Reload => Effect::Reload,
             Action::Select(tab) => {
                 let Some(domain) = tab.domain() else {
@@ -82,7 +79,6 @@ impl State {
                     readonly,
                     confirm: None,
                     message: None,
-                    recording: None,
                     sidebar_collapsed: false,
                     termination: "",
                 };

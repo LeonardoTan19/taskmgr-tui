@@ -78,7 +78,6 @@ impl Preview<'_> {
             sidebar_collapsed: self.collapsed,
             message: None,
             confirm: None,
-            recording: None,
             termination: "",
         };
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

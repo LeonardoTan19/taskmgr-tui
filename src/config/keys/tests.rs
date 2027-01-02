@@ -40,7 +40,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         assert!(!aliases.is_empty(), "{path}");
         for focus in focuses {
             let active = match binding {
-                Help | Quit | Refresh | Reload | Settings | Record | NextTab | PrevTab => true,
+                Help | Quit | Refresh | Reload | Settings | NextTab | PrevTab => true,
                 HistoryBack | HistoryForward => {
                     !matches!(focus, Focus::Settings | Focus::SettingsOption)
                 }
@@ -69,7 +69,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 ToggleSystem => matches!(focus, Focus::Performance | Focus::System),
                 SystemCopy | SystemToggle | ShowChart => focus == Focus::System,
                 ShowOwner | ToggleUnknownConnections => focus == Focus::Network,
-                RecordProcess | Kill => matches!(focus, Focus::Processes | Focus::Inspector),
+                Kill => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,
                 ShowNetwork | Inspect | Tree | Descendants | KillTree | Fold | FoldAll => {
                     focus == Focus::Processes

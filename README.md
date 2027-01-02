@@ -26,7 +26,6 @@
 - **性能监控**　实时查看 CPU、内存、磁盘、网络和 GPU 的负载曲线。
 - **网络排查**　查找占用端口的进程，查看它的网络连接。
 - **系统管理**　启停服务，管理启动项。
-- <a id="性能录制"></a>**录制回放**　记录整机或单个进程的负载，[回放、对比时段或导出 CSV](docs/REPLAY.md)。
 
 <a id="安装"></a>
 
@@ -78,7 +77,7 @@ cargo build --release --locked
 
 ```bash
 taskmgr-tui               # 打开进程页
-taskmgr-tui --readonly    # 只读查看，仍可录制
+taskmgr-tui --readonly    # 只读查看
 taskmgr-tui --help        # 查看命令行选项
 ```
 ## 🛠 文档

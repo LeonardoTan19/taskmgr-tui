@@ -8,10 +8,6 @@ services = "on_demand:10s"
 startup = "on_demand"
 background_multiplier = 2
 
-[record]
-interval = "1s"
-output_dir = ""
-
 [history]
 points = 300
 window = "60s"
@@ -34,7 +30,6 @@ retain_days = 7
 
 [keybindings.global]
 quit = "q"
-record = "o"
 refresh = ["r", "F5"]
 reload = "R"
 settings = "F3"
@@ -61,7 +56,6 @@ right = "Right"
 sort = "Space"
 
 [keybindings.processes]
-record = "O"
 tree = "t"
 descendants = "d"
 kill = ["x", "Delete"]

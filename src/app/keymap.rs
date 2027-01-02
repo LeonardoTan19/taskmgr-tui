@@ -13,7 +13,6 @@ pub enum Action {
     Help,
     HelpMove(PageAction),
     Quit,
-    Record { process: bool },
     Select(Tab),
     SettingsKey(KeyEvent, Option<Binding>),
     SettingsClick(crate::ui::Control),
@@ -129,9 +128,6 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
     Some(match binding {
         Help => Action::Help,
         Quit => Action::Quit,
-        Record | RecordProcess => Action::Record {
-            process: binding == RecordProcess,
-        },
         Refresh => Action::Refresh,
         Reload => Action::Reload,
         Settings => Action::Select(Tab::Settings),

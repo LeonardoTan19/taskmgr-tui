@@ -67,8 +67,6 @@ registry! {
     Refresh => "global.refresh", GLOBAL;
     Reload => "global.reload", GLOBAL;
     Settings => "global.settings", GLOBAL;
-    Record => "global.record", GLOBAL;
-    RecordProcess => "processes.record", ROWS | INSPECT;
     NextTab => "global.next_tab", GLOBAL;
     PrevTab => "global.prev_tab", GLOBAL;
     HistoryBack => "global.history_back", ALL & !SETTINGS;

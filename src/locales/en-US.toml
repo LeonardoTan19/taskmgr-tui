@@ -9,11 +9,9 @@ fold_all = "Toggle all"
 help = "Help"
 page = "Page"
 quit = "Quit"
-record = "Record"
 refresh = "Refresh"
 reload = "Reload"
 select = "Select"
-stop = "Stop recording"
 toggle = "Toggle"
 
 [app]
@@ -29,23 +27,6 @@ config = "Load sampling intervals, history points and read-only settings from a 
 lang = "Interface language"
 log_level = "Log level"
 readonly = "View only: block ending processes, starting/stopping services and toggling startup entries"
-
-[cli.record]
-about = "Record system performance in the foreground; optionally attach to a process. Stop with Ctrl+C"
-duration = "Recording duration, manual stop by default"
-interval = "Write and sampling interval, e.g. 100ms, 1s or 1m"
-output = "Write to a new file"
-process = "Attach to the current instance of the given PID"
-process_name = "Match process or executable name exactly, choosing the newest instance"
-
-[cli.replay]
-about = "Replay JSONL v2 recordings read-only, with interval statistics and export"
-compare = "Align a second recording by its first valid sample and compare interval statistics"
-csv = "Export interval samples to a new CSV file and exit"
-file = "JSONL v2 recording file"
-from_ms = "Interval start (relative ms, inclusive)"
-summary = "Print interval statistics and exit"
-to_ms = "Interval end (relative ms, inclusive)"
 
 [commands]
 executor_stopped = "Command executor stopped"
@@ -80,24 +61,24 @@ resize_or_cancel = "Resize or Esc to cancel"
 title = " Confirm action "
 
 [filter]
-not_equal = "Not equal"
-excludes = "Excludes"
-starts = "Starts with"
-ends = "Ends with"
 and = "All"
-or = "Either"
-not = "Negate"
+complete = "Complete"
+contains = "Contains"
+edit = " Filter %{input}"
+ends = "Ends with"
+equals = "Equals"
+excludes = "Excludes"
+greater = "Greater than"
 group = "Group"
 invalid = "Invalid filter"
-contains = "Contains"
-equals = "Equals"
-minimum = "At least"
-maximum = "At most"
-greater = "Greater than"
 less = "Less than"
-complete = "Complete"
-edit = " Filter %{input}"
 list = "Filter %{filter}  (%{count})"
+maximum = "At most"
+minimum = "At least"
+not = "Negate"
+not_equal = "Not equal"
+or = "Either"
+starts = "Starts with"
 
 [inspector]
 command = "Command line"
@@ -214,7 +195,6 @@ kill = "End"
 kill_tree = "End tree"
 list = "List"
 network = "Network"
-record_process = "Record PID"
 tree = "Tree"
 
 [processes.confirmation]
@@ -238,24 +218,6 @@ failed = "Failed to terminate process %{pid}: %{error}"
 skipped = "Skipped process %{pid}: exited or identity changed"
 summary = "Exited %{exited}  Skipped %{skipped}  Cancelled %{cancelled}  Failed %{failed}  Timeout %{timeout}"
 waiting_for_exit = "Waiting for process %{pid} to exit…"
-
-[recording]
-active = "Recording"
-failed = "Recording failed"
-samples_saved = "Saved %{count} samples"
-saved = "Saved"
-unverified_process = "Cannot verify process instance"
-
-[replay]
-help = "Space Play/Pause  ←/→ Step  PgUp/PgDn ±10s  Home/End  +/- Speed\n[ ] Range  s Stats/Compare/Back  ↑/↓ Scroll  q Quit"
-stats = "Min / mean / max @ peak time (ms)   valid samples"
-title = "Replay"
-
-[replay.warnings]
-clock_rollback = "Clock rollbacks"
-corrupt_lines = "Bad lines"
-gap = "Possible gaps"
-invalid_footer = "Missing/invalid footer"
 
 [sampling]
 error = "Sampling failed: %{error}"
@@ -319,7 +281,6 @@ history_forward = "Go forward"
 next_tab = "Next tab"
 prev_tab = "Previous tab"
 quit = "Quit"
-record = "Toggle recording"
 refresh = "Refresh"
 reload = "Reload configuration"
 settings = "Open settings"
@@ -365,7 +326,6 @@ inspect = "Full details"
 kill = "End process"
 kill_tree = "End process tree"
 network = "Network"
-record = "Record process"
 tree = "Cycle process views"
 
 [settings.fields.keybindings.services]
@@ -395,10 +355,6 @@ dir = "Log directory"
 level = "Log level"
 retain_days = "Log retention (days)"
 
-[settings.fields.record]
-interval = "Recording interval"
-output_dir = "Recording directory"
-
 [settings.fields.safety]
 confirm_dangerous = "Confirm dangerous actions"
 readonly = "Read-only mode"
@@ -427,13 +383,12 @@ keybindings = "Keybindings"
 "keybindings.startup" = "Startup"
 "keybindings.system" = "System info"
 logging = "Logging"
-record = "Recording"
 safety = "Safety"
 ui = "Interface"
 
 [settings.hints]
 duration = "Positive duration (500ms, 1s, 2m)"
-gpu_interval = "on_demand:1s performance, system or recording · 1s always"
+gpu_interval = "on_demand:1s performance or system · 1s always"
 list_interval = "on_demand events · on_demand:5s visible · 5s always"
 positive_integer = "Positive integer"
 sampling_interval = "Minimum 250ms (ms, s, m)"

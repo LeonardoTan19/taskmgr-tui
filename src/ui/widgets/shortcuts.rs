@@ -68,17 +68,16 @@ impl Shortcuts {
         frame: &mut Frame<'_>,
         area: Rect,
         actions: &[(B, &'static str)],
-        ctx: &crate::ui::PageCtx<'_>,
+        _ctx: &crate::ui::PageCtx<'_>,
         toolbar: Option<Rect>,
     ) {
         self.menu.clear();
-        if ctx.recording.is_some() {
-            self.menu.push((B::Record, tr("actions.stop")));
-        }
-        self.menu
-            .extend(actions.iter().copied().filter(|&(key, label)| {
-                !label.is_empty() && !(ctx.recording.is_some() && key == B::RecordProcess)
-            }));
+        self.menu.extend(
+            actions
+                .iter()
+                .copied()
+                .filter(|&(_, label)| !label.is_empty()),
+        );
         let local_count = self.menu.len();
         let header = actions.iter().any(|(key, _)| *key == B::Sort);
         if !header {
@@ -102,11 +101,8 @@ impl Shortcuts {
             (B::Settings, tr("settings.title")),
             (B::Refresh, tr("actions.refresh")),
             (B::Reload, tr("actions.reload")),
+            (B::Quit, tr("actions.quit")),
         ]);
-        if ctx.recording.is_none() {
-            self.menu.push((B::Record, tr("actions.record")));
-        }
-        self.menu.push((B::Quit, tr("actions.quit")));
         let buttons = toolbar
             .map(|title| self.toolbar_actions(frame, title))
             .unwrap_or_default();
@@ -128,10 +124,7 @@ impl Shortcuts {
                 || buttons
                     .iter()
                     .any(|(_, control)| *control == Control::Key(key))
-                || matches!(
-                    key,
-                    B::PageUp | B::RecordProcess | B::KillTree | B::ShowNetwork | B::FoldAll
-                )
+                || matches!(key, B::PageUp | B::KillTree | B::ShowNetwork | B::FoldAll)
             {
                 continue;
             }

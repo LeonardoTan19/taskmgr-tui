@@ -1,9 +1,6 @@
 use std::{
     io,
-    sync::{
-        Arc, Mutex, Weak,
-        mpsc::{Receiver, SyncSender, sync_channel},
-    },
+    sync::{Arc, mpsc::SyncSender},
     time::{Duration, Instant},
 };
 
@@ -47,7 +44,6 @@ pub struct SamplingConfig {
 struct Schedule {
     sampling: SamplingConfig,
     active: Domain,
-    recording: bool,
 }
 
 impl Schedule {
@@ -55,8 +51,7 @@ impl Schedule {
         if kind == Sampling::Traffic {
             return super::worker::PAUSED;
         }
-        let active = kind.active_on(self.active)
-            || self.recording && matches!(kind.domain(), Domain::Performance | Domain::Processes);
+        let active = kind.active_on(self.active);
         match self.sampling.intervals.get(kind) {
             Interval::Periodic(base) | Interval::Foreground(base) if active => base,
             Interval::Periodic(base) if kind != Sampling::Endpoints => {
@@ -75,34 +70,12 @@ impl Schedule {
     }
 }
 
-// The recording owns this request. Dropping it restores list-only sampling
-// even when the writer exits with an error.
-pub struct Tracking {
-    pid: u32,
-    instance: u64,
-    first: Mutex<Option<SyncSender<Option<String>>>>,
-}
-type Requests = Arc<Mutex<Weak<Tracking>>>;
-
 pub struct Sampler {
-    requests: Requests,
     store: Arc<Store>,
     workers: Vec<(Sampling, Worker)>,
 }
 
 impl Sampler {
-    pub fn track(&self, pid: u32, instance: u64) -> (Arc<Tracking>, Receiver<Option<String>>) {
-        let (tx, rx) = sync_channel(1);
-        let tracking = Arc::new(Tracking {
-            pid,
-            instance,
-            first: Mutex::new(Some(tx)),
-        });
-        *self.requests.lock().unwrap() = Arc::downgrade(&tracking);
-        self.refresh(Domain::Processes);
-        (tracking, rx)
-    }
-
     pub fn store(&self) -> Arc<Store> {
         self.store.clone()
     }
@@ -111,7 +84,6 @@ impl Sampler {
         let plan = Schedule {
             sampling,
             active: Domain::default(),
-            recording: false,
         };
         let mut sampler = Self::performance(plan, points.max(1))?;
         let store = &sampler.store;
@@ -121,14 +93,7 @@ impl Sampler {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         sampler.workers.extend([
             plan.worker(Sampling::Processes, |interval| {
-                Self::processes(
-                    store,
-                    interval,
-                    None,
-                    sampler.requests.clone(),
-                    process_source,
-                    ProcessDemand::List,
-                )
+                Self::processes(store, interval, None, process_source, ProcessDemand::List)
             })?,
             plan.worker(Sampling::Services, |interval| {
                 Worker::spawn(
@@ -180,48 +145,16 @@ impl Sampler {
         Ok(sampler)
     }
 
-    pub fn headless(
-        sampling: SamplingConfig,
-        first: Option<SyncSender<Snapshot>>,
-        pid: Option<u32>,
-    ) -> io::Result<Self> {
-        let plan = Schedule {
-            sampling,
-            active: Domain::Processes,
-            recording: true,
-        };
-        let mut sampler = Self::performance(plan, 0)?;
-        if first.is_some() {
-            sampler
-                .workers
-                .push(plan.worker(Sampling::Processes, |interval| {
-                    Self::processes(
-                        &sampler.store,
-                        interval,
-                        first,
-                        sampler.requests.clone(),
-                        process_source,
-                        pid.map_or(ProcessDemand::Discover, |pid| ProcessDemand::Details {
-                            pid,
-                            instance: None,
-                        }),
-                    )
-                })?);
-        }
-        Ok(sampler)
-    }
-
     #[cfg(test)]
     pub(crate) fn sample_once<S: ProcessSource + 'static>(
         store: &Arc<Store>,
         factory: impl FnOnce() -> S + Send + std::panic::UnwindSafe + 'static,
     ) {
-        let (tx, rx) = sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let worker = Self::processes(
             store,
             Duration::from_secs(60),
             Some(tx),
-            Requests::default(),
             factory,
             ProcessDemand::List,
         )
@@ -234,7 +167,6 @@ impl Sampler {
         store: &Arc<Store>,
         interval: Duration,
         first: Option<SyncSender<Snapshot>>,
-        requests: Requests,
         factory: impl FnOnce() -> S + Send + std::panic::UnwindSafe + 'static,
         mut initial: ProcessDemand,
     ) -> io::Result<Worker> {
@@ -251,15 +183,8 @@ impl Sampler {
                 let mut inspector = crate::sources::Inspector::default();
                 let mut rates = super::traffic::ListRates::default();
                 move |interval| {
-                    let request = requests.lock().unwrap().upgrade();
-                    let demand = request
-                        .as_ref()
-                        .map_or(initial, |r| ProcessDemand::Details {
-                            pid: r.pid,
-                            instance: Some(r.instance),
-                        });
                     source.applications(subscriptions.applications());
-                    let mut result = source.sample(demand);
+                    let mut result = source.sample(initial);
                     if let Ok(rows) = &mut result {
                         let target = subscriptions.inspection.lock().unwrap().target;
                         inspector.enrich(rows, target);
@@ -277,20 +202,6 @@ impl Sampler {
                     }
                     if result.is_ok() {
                         initial = ProcessDemand::List;
-                    }
-                    if let Some(r) = request
-                        && let Some(tx) = r.first.lock().unwrap().take()
-                    {
-                        let exe = result
-                            .as_ref()
-                            .ok()
-                            .and_then(|rows| {
-                                rows.iter().find(|row| {
-                                    row.key.pid == r.pid && row.instance == Some(r.instance)
-                                })
-                            })
-                            .and_then(|row| row.metrics.as_ref()?.exe.clone());
-                        let _ = tx.try_send(exe);
                     }
                     result
                 }
@@ -364,11 +275,7 @@ impl Sampler {
             })?,
             Self::gpu_worker(plan, &store, points)?,
         ];
-        Ok(Self {
-            store,
-            workers,
-            requests: Default::default(),
-        })
+        Ok(Self { store, workers })
     }
 
     pub fn update_frame(&self, frame: &mut Snapshot, domain: Domain, window: Duration) -> bool {
@@ -410,15 +317,10 @@ impl Sampler {
         sampling: SamplingConfig,
         points: usize,
         active: Domain,
-        recording: bool,
         switched: bool,
         inspection: (Option<crate::core::ProcessTarget>, bool),
     ) {
-        let plan = Schedule {
-            sampling,
-            active,
-            recording,
-        };
+        let plan = Schedule { sampling, active };
         self.store.subscriptions.process_rates.store(
             active == Domain::Processes,
             std::sync::atomic::Ordering::Relaxed,
@@ -478,8 +380,6 @@ impl Sampler {
                 },
                 if *kind == Sampling::Traffic {
                     changed_target && target.is_some()
-                } else if *kind == Sampling::Gpus && recording {
-                    false
                 } else {
                     (switched && kind.active_on(active)) || (changed && domain == active)
                 },
@@ -527,12 +427,11 @@ mod tests {
             }
         }
         let store = Arc::new(Store::default());
-        let (tx, rx) = sync_channel(1);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let worker = Sampler::processes(
             &store,
             Duration::from_secs(60),
             Some(tx),
-            Requests::default(),
             || Retry(false),
             ProcessDemand::Discover,
         )
@@ -566,10 +465,9 @@ mod tests {
         let plan = Schedule {
             sampling,
             active: Domain::Processes,
-            recording: false,
         };
         let store = Arc::new(Store::default());
-        let (tx, rx) = sync_channel(8);
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
         let startup = plan
             .worker(Sampling::Startup, |interval| {
                 Worker::spawn(
@@ -589,12 +487,11 @@ mod tests {
             })
             .unwrap();
         let sampler = Sampler {
-            requests: Default::default(),
             store,
             workers: vec![startup],
         };
-        let configure = |active, recording, switched| {
-            sampler.configure(sampling, 1, active, recording, switched, (None, false));
+        let configure = |active, switched| {
+            sampler.configure(sampling, 1, active, switched, (None, false));
         };
         let idle = || {
             assert_eq!(
@@ -604,26 +501,26 @@ mod tests {
         };
         let sample = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
 
-        configure(Domain::Processes, true, false);
+        configure(Domain::Processes, false);
         idle();
-        configure(Domain::Startup, true, true);
+        configure(Domain::Startup, true);
         sample();
-        configure(Domain::Startup, false, false);
+        configure(Domain::Startup, false);
         idle();
         sampler.refresh(Domain::Startup);
         sample();
-        configure(Domain::Processes, false, true);
+        configure(Domain::Processes, true);
         // A command can finish after the user has left the page.
         sampler.refresh(Domain::Startup);
         sample();
         idle();
-        configure(Domain::Startup, false, true);
+        configure(Domain::Startup, true);
         sample();
         sampler.stop();
     }
 
     #[test]
-    fn gpu_foreground_interval_includes_system_info_and_recording() {
+    fn gpu_foreground_interval_includes_system_info() {
         let period = Duration::from_millis(750);
         let mut intervals = list_intervals(Interval::OnDemand);
         intervals.gpus = Interval::Foreground(period);
@@ -633,19 +530,10 @@ mod tests {
                 background_multiplier: 3,
             },
             active: Domain::Processes,
-            recording: false,
         };
         for page in [Domain::Processes, Domain::Services, Domain::Network] {
             plan.active = page;
             assert_eq!(plan.interval(Sampling::Gpus), super::super::worker::PAUSED);
-            assert_eq!(
-                Schedule {
-                    recording: true,
-                    ..plan
-                }
-                .interval(Sampling::Gpus),
-                period
-            );
         }
         for page in [Domain::Performance, Domain::System] {
             plan.active = page;
@@ -654,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn inactive_domains_scale_their_own_intervals_except_during_recording() {
+    fn inactive_domains_scale_their_own_intervals() {
         use Sampling::*;
         let secs = Duration::from_secs;
         let intervals = Intervals {
@@ -682,41 +570,31 @@ mod tests {
                 let mut plan = Schedule {
                     sampling,
                     active: Domain::Network,
-                    recording: false,
                 };
                 assert_eq!(plan.interval(kind), secs(base * scale));
                 assert_eq!(plan.interval(Endpoints), secs(2));
-                plan.recording = true;
-                assert_eq!(plan.interval(kind), secs(base));
                 plan.active = kind.domain();
-                plan.recording = false;
                 assert_eq!(plan.interval(kind), secs(base));
                 assert_eq!(plan.interval(Endpoints), super::super::worker::PAUSED);
             }
             let process_page = Schedule {
                 sampling,
                 active: Domain::Processes,
-                recording: false,
             };
-            for recording in [false, true] {
-                for (kind, base) in [(Services, 9), (Startup, 60)] {
-                    let mut plan = Schedule {
-                        recording,
-                        ..process_page
-                    };
-                    assert_eq!(plan.interval(kind), secs(base) * multiplier);
+            for (kind, base) in [(Services, 9), (Startup, 60)] {
+                let mut plan = process_page;
+                assert_eq!(plan.interval(kind), secs(base) * multiplier);
+                plan.active = kind.domain();
+                assert_eq!(plan.interval(kind), secs(base));
+                for (mode, expected) in [
+                    (Interval::OnDemand, super::super::worker::PAUSED),
+                    (Interval::Foreground(secs(7)), secs(7)),
+                ] {
+                    plan.sampling.intervals = list_intervals(mode);
+                    plan.active = Domain::Processes;
+                    assert_eq!(plan.interval(kind), super::super::worker::PAUSED);
                     plan.active = kind.domain();
-                    assert_eq!(plan.interval(kind), secs(base));
-                    for (mode, expected) in [
-                        (Interval::OnDemand, super::super::worker::PAUSED),
-                        (Interval::Foreground(secs(7)), secs(7)),
-                    ] {
-                        plan.sampling.intervals = list_intervals(mode);
-                        plan.active = Domain::Processes;
-                        assert_eq!(plan.interval(kind), super::super::worker::PAUSED);
-                        plan.active = kind.domain();
-                        assert_eq!(plan.interval(kind), expected);
-                    }
+                    assert_eq!(plan.interval(kind), expected);
                 }
             }
             assert_eq!(process_page.interval(System), secs(1));

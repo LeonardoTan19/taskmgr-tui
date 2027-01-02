@@ -364,10 +364,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         crate::i18n::select("zh-CN");
         let mut pages = Pages::default();
         let empty = crate::collect::Snapshot::default();
-        let ctx = PageCtx {
-            recording: Some("● REC 00:00:05"),
-            ..PageCtx::read_only(&empty)
-        };
+        let ctx = PageCtx::read_only(&empty);
         let mut term = test_terminal(22, 5);
         let settings = Some(crate::ui::Control::Select(Tab::Settings));
         for tab in Tab::ORDER {
@@ -376,18 +373,27 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
             let buf = term.backend().buffer();
             let screen = term.backend().to_string();
             let title = screen.lines().next().unwrap();
-            assert!(title.contains("● REC") && title.contains("只读"), "{title}");
-            let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "›").unwrap();
+            assert!(title.contains("只读"), "{title}");
+            let next = tab.adjacent(false).labels().1;
+            let x = (0..22).find(|&x| buf[(x, 0)].symbol() == next).unwrap();
             let click = mouse(Down(Left), x, 0);
             assert!(pages.select_tab(click));
             assert!(!pages.select_tab(click), "stale hit area");
         }
         assert_eq!(pages.tab(), Tab::Processes);
         pages.show(&mut term, &ctx);
-        assert_eq!(pages.shortcut(mouse(Down(Left), 0, 0)), settings);
+        let buf = term.backend().buffer();
+        let settings_x = (0..22)
+            .find(|&x| buf[(x, 0)].symbol() == Tab::Settings.labels().1)
+            .unwrap();
+        assert_eq!(pages.shortcut(mouse(Down(Left), settings_x, 0)), settings);
         pages.settings = Some(test_settings());
         pages.show(&mut term, &ctx);
-        assert!(pages.select_tab(mouse(Down(Left), 0, 0)));
+        let buf = term.backend().buffer();
+        let network_x = (0..22)
+            .find(|&x| buf[(x, 0)].symbol() == Tab::Network.labels().1)
+            .unwrap();
+        assert!(pages.select_tab(mouse(Down(Left), network_x, 0)));
         assert_eq!(pages.active, Domain::Network);
     }
 
@@ -530,7 +536,7 @@ fn footer_and_help_route_visible_actions_without_readonly_writes() {
     for key in [B::Filter, B::Tree, B::Help, B::Quit] {
         assert!(actions.contains(&crate::ui::Control::Key(key)), "{key:?}");
     }
-    for key in [B::Record, B::Reload, B::Settings, B::Inspect, B::Kill] {
+    for key in [B::Reload, B::Settings, B::Inspect, B::Kill] {
         assert!(!actions.contains(&crate::ui::Control::Key(key)));
     }
     pages.handle(PageAction::Filter(FilterAction::Begin), &ctx);
@@ -564,7 +570,7 @@ fn footer_and_help_route_visible_actions_without_readonly_writes() {
                 controls.extend((2..10).filter_map(|y| pages.shortcut(click(20, y))));
                 assert!(pages.mouse(mouse(MouseEventKind::ScrollDown, 3, 4)));
             }
-            for key in [B::Up, B::Down, B::Settings, B::Quit, B::Reload, B::Record] {
+            for key in [B::Up, B::Down, B::Settings, B::Quit, B::Reload] {
                 assert!(controls.contains(&Key(key)), "{lang} {key:?}");
             }
         }
@@ -670,12 +676,10 @@ fn service_filter_accepts_localized_and_native_status_after_locale_change() {
 }
 
 #[test]
-fn recording_and_notices_keep_the_last_row_visible() {
+fn notices_keep_the_last_row_visible() {
     use crate::{
         collect::{SampleState, Snapshot},
-        config::keys::Binding as B,
         core::Entry,
-        ui::Control::Key,
     };
     let mut data = Snapshot::default();
     data.services.state = SampleState::Ready;
@@ -698,18 +702,13 @@ fn recording_and_notices_keep_the_last_row_visible() {
         };
         for (w, h) in [(80, 24), (160, 50), (40, 12)] {
             let mut terminal = test_terminal(w, h);
-            let mut ctx = PageCtx {
-                recording: Some("● REC 00:00:05"),
-                ..PageCtx::read_only(&data)
-            };
+            let mut ctx = PageCtx::read_only(&data);
             pages.show(&mut terminal, &ctx);
             pages.handle(PageAction::End, &ctx);
             for message in [None, Some("done"), None] {
                 ctx.message = message;
                 pages.show(&mut terminal, &ctx);
                 let buf = terminal.backend().buffer();
-                let title = (0..w).map(|x| buf[(x, 0)].symbol()).collect::<String>();
-                assert!(title.contains("● REC 00:00:05"));
                 assert!(
                     terminal
                         .backend()
@@ -726,11 +725,6 @@ fn recording_and_notices_keep_the_last_row_visible() {
                         .collect::<String>(),
                     "user-99"
                 );
-                assert!((0..w).any(|x| pages.shortcut(mouse(
-                    MouseEventKind::Down(Left),
-                    x,
-                    h - 1
-                )) == Some(Key(B::Record))));
             }
         }
     }

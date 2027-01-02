@@ -89,14 +89,6 @@ impl Inspector {
                         ""
                     },
                 ),
-                (
-                    B::RecordProcess,
-                    if self.state == State::Live {
-                        tr("processes.actions.record_process")
-                    } else {
-                        ""
-                    },
-                ),
             ],
         );
         // Drawing the footer resets the shortcut map.

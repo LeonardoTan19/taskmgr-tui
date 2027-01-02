@@ -57,7 +57,6 @@ pub struct PageCtx<'a> {
     pub readonly: bool,
     pub message: Option<&'a str>,
     pub confirm: Option<Dialog<'a>>,
-    pub recording: Option<&'a str>,
     pub termination: &'a str,
 }
 

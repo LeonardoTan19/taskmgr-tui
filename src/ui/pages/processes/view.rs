@@ -220,7 +220,6 @@ impl ProcessPage {
                     && !row.exited
                 {
                     hints.push((B::ShowNetwork, tr("processes.actions.network")));
-                    hints.push((B::RecordProcess, tr("processes.actions.record_process")));
                     if !ctx.readonly
                         && row.target().is_some()
                         && ctx.snapshot.processes.state == SampleState::Ready

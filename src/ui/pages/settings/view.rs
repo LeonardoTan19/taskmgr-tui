@@ -210,7 +210,7 @@ impl SettingsPage {
             ("intervals", "services" | "startup") => tr("settings.hints.list_interval"),
             ("intervals", "gpus") => tr("settings.hints.gpu_interval"),
             ("intervals", _) => tr("settings.hints.sampling_interval"),
-            ("history", "window") | ("record", "interval") => tr("settings.hints.duration"),
+            ("history", "window") => tr("settings.hints.duration"),
             ("logging", "dir" | "retain_days") => tr("config.restart_required"),
             ("history", "points") => tr("settings.hints.positive_integer"),
             _ if group.is_keybindings() => &msg!(

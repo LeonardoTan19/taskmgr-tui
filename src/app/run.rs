@@ -88,10 +88,8 @@ fn run_loop(
     });
     let mut stopped = Vec::new();
     let mut dirty = true;
-    let mut displayed_recording = None;
     let mut displayed_age = None;
     let mut active = state.pages.active;
-    let mut recording = false;
     let mut reloaded = false;
     let mut applications = None;
     let mut inspection = (None, false);
@@ -118,15 +116,6 @@ fn run_loop(
                 dirty = true;
             }
         }
-        if state.recording.as_ref().is_some_and(|r| r.finished()) {
-            notice = Some((state.stop_recording(), now + Duration::from_secs(6)));
-            dirty = true;
-        }
-        let progress = state
-            .recording
-            .as_ref()
-            .map(|r| r.start.elapsed().as_secs());
-        dirty |= displayed_recording != progress;
         let want_apps = state.pages.active == crate::core::Domain::Processes
             && state.pages.processes.applications();
         if want_apps != applications.is_some() {
@@ -139,10 +128,9 @@ fn run_loop(
         }
         let switched = active != state.pages.active;
         let wanted = state.pages.processes.inspection();
-        if switched || recording != progress.is_some() || reloaded || wanted != inspection {
+        if switched || reloaded || wanted != inspection {
             inspection = wanted;
             active = state.pages.active;
-            recording = progress.is_some();
             sampler.configure(
                 SamplingConfig {
                     intervals: settings.intervals,
@@ -150,7 +138,6 @@ fn run_loop(
                 },
                 settings.history_points,
                 active,
-                recording,
                 switched,
                 inspection,
             );
@@ -163,19 +150,9 @@ fn run_loop(
         let changed = sampler.update_frame(&mut state.displayed, active, settings.history_window);
         let age = state.pages.status_age(&state.displayed);
         if changed || dirty || age != displayed_age || state.pages.prepare_chart_tick(now) {
-            displayed_recording = progress;
-            let recording = progress.map(|seconds| {
-                format!(
-                    "● REC {:02}:{:02}:{:02}",
-                    seconds / 3600,
-                    seconds / 60 % 60,
-                    seconds % 60
-                )
-            });
             let ctx = PageCtx {
                 snapshot: &state.displayed,
                 readonly: executor.is_readonly(),
-                recording: recording.as_deref(),
                 message: notice.as_ref().map(|(text, _)| text.as_str()),
                 confirm: state.pending.as_ref().map(|p| p.dialog()),
                 sidebar_collapsed: false,
@@ -237,7 +214,6 @@ fn run_loop(
         dirty = true;
         let message = match state.dispatch(action, executor.is_readonly()) {
             Effect::Quit => break,
-            Effect::Record { process } => state.toggle_recording(process, sampler, &settings),
             Effect::Copy(text) => {
                 use crossterm::clipboard::CopyToClipboard;
                 if crossterm::execute!(std::io::stdout(), CopyToClipboard::to_clipboard_from(text))
@@ -278,8 +254,5 @@ fn run_loop(
 
     executor.set_readonly(true);
     terminal.stop_mouse();
-    if let Some(mut recording) = state.recording.take() {
-        recording.stop()?;
-    }
     Ok(())
 }
