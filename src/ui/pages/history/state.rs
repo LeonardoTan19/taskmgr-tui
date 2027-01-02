@@ -15,7 +15,7 @@ use crate::{
     query::field::{Accessor, Field, Searchable},
     ui::{
         Page, PageAction, PageCtx, PageIntent,
-        widgets::{filter::FilterState, input::Regions},
+        widgets::{filter::FilterState, input::Regions, scroll::ScrollArea},
     },
 };
 
@@ -83,6 +83,14 @@ pub(super) enum DisplayProcessRow {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ChartDrag {
+    start_col: u16,
+    start_ms: i64,
+    last_col: u16,
+    dragged: bool,
+}
+
 pub struct HistoryPage {
     pub metric: MetricKind,
     /// Index into `ZOOM_PRESETS_MS` (default 1 = 15 minutes).
@@ -103,9 +111,13 @@ pub struct HistoryPage {
     pub expanded_groups: HashSet<String>,
     pub overlay: Option<OverlayTarget>,
     pub(super) shortcuts: crate::ui::widgets::shortcuts::Shortcuts,
+    pub(super) scroll: ScrollArea,
     pub(super) metric_areas: [(MetricKind, Rect); 5],
+    pub(super) header_metric_areas: Vec<(Rect, MetricKind)>,
+    pub(super) name_col_x: Option<u16>,
     pub(super) chart_area: Rect,
     pub(super) table_area: Rect,
+    chart_drag: Option<ChartDrag>,
     pub(super) dirty: bool,
     pub(super) last_query_ms: i64,
     /// Last request sequence assigned by `HistoryService::request_query`.
@@ -140,9 +152,13 @@ impl Default for HistoryPage {
             expanded_groups: HashSet::new(),
             overlay: None,
             shortcuts: Default::default(),
+            scroll: ScrollArea::default(),
             metric_areas: [(MetricKind::Cpu, Rect::default()); 5],
+            header_metric_areas: Vec::new(),
+            name_col_x: None,
             chart_area: Rect::default(),
             table_area: Rect::default(),
+            chart_drag: None,
             dirty: true,
             last_query_ms: 0,
             pending_seq: 0,
@@ -180,6 +196,7 @@ impl HistoryPage {
             self.cursor_ms = None;
             self.window_end_ms = self.known_latest_ms().unwrap_or_else(now_ms);
         }
+        self.chart_drag = None;
         self.in_flight = false;
         self.dirty = true;
     }
@@ -187,6 +204,7 @@ impl HistoryPage {
     /// Drops cached chart buckets and process rows after leaving the History
     /// tab to keep idle memory footprint low while preserving user preferences.
     pub fn release_cached_response(&mut self) {
+        self.chart_drag = None;
         self.in_flight = false;
         if self.response.take().is_some() {
             self.dirty = true;
@@ -831,6 +849,7 @@ impl HistoryPage {
         self.range_start_ms = None;
         self.range_end_ms = None;
         self.cursor_ms = None;
+        self.chart_drag = None;
         self.dirty = true;
         true
     }
@@ -866,6 +885,7 @@ impl HistoryPage {
                 if self.has_range() {
                     self.range_start_ms = None;
                     self.range_end_ms = None;
+                    self.chart_drag = None;
                     self.dirty = true;
                 } else {
                     return false;
@@ -877,6 +897,7 @@ impl HistoryPage {
                 self.cursor_ms = None;
                 self.range_start_ms = None;
                 self.range_end_ms = None;
+                self.chart_drag = None;
                 self.window_end_ms = self.known_latest_ms().unwrap_or_else(now_ms);
                 self.dirty = true;
             }
@@ -932,6 +953,15 @@ impl HistoryPage {
 impl Regions for HistoryPage {
     fn at(&self, x: u16, y: u16) -> Option<Rect> {
         let pos = (x, y).into();
+        for (_, area) in self.metric_areas {
+            if !area.is_empty() && area.contains(pos) {
+                return Some(area);
+            }
+        }
+        if let Some((_, area)) = crate::ui::widgets::input::region(&self.header_metric_areas, x, y)
+        {
+            return Some(area);
+        }
         let plot = self.chart_area;
         if plot.contains(pos) {
             let (start, end) = self.bucket_bounds_for(self.chart_time_at(x))?;
@@ -954,6 +984,8 @@ impl Page for HistoryPage {
     fn input(&self) -> crate::ui::PageInput<'_> {
         crate::ui::PageInput {
             editing: self.filter.draft.is_some(),
+            scroll: Some(&self.scroll),
+            header_row: (!self.header_metric_areas.is_empty()).then_some(self.table_area.y),
             regions: Some(self),
             ..crate::ui::PageInput::new(&self.shortcuts, crate::config::keys::Focus::History)
         }
@@ -962,53 +994,133 @@ impl Page for HistoryPage {
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         use crossterm::event::{MouseButton::Left, MouseEventKind};
         if self.shortcuts.advance(event) {
+            self.chart_drag = None;
             return true;
         }
         let pos = (event.column, event.row).into();
+        let current = self.table_state.selected().unwrap_or(0);
         match event.kind {
             MouseEventKind::Down(Left) => {
+                self.chart_drag = None;
                 for (metric, area) in self.metric_areas {
                     if !area.is_empty() && area.contains(pos) {
                         self.handle_history(HistoryAction::SelectMetric(metric));
                         return true;
                     }
                 }
+                if let Some((i, _)) = crate::ui::widgets::input::region(
+                    &self.header_metric_areas,
+                    event.column,
+                    event.row,
+                ) {
+                    let metric = self.header_metric_areas[i].1;
+                    self.handle_history(HistoryAction::SelectMetric(metric));
+                    return true;
+                }
                 if !self.chart_area.is_empty() && self.chart_area.contains(pos) {
                     let target = self.chart_time_at(event.column);
                     self.follow = false;
                     self.cursor_ms = Some(target);
+                    self.chart_drag = Some(ChartDrag {
+                        start_col: event.column,
+                        start_ms: target,
+                        last_col: event.column,
+                        dragged: false,
+                    });
                     self.dirty = true;
                     return true;
                 }
-                if !self.table_area.is_empty() && self.table_area.contains(pos) {
-                    let offset = self.table_state.offset();
-                    let row_in_body = event.row.saturating_sub(self.table_area.y + 1) as usize;
-                    let len = self.display_rows().len();
-                    if len > 0 && event.row > self.table_area.y {
-                        self.table_state
-                            .select(Some((offset + row_in_body).min(len - 1)));
+                if let Some(hit) = self.scroll.hit(event, current) {
+                    *self.table_state.offset_mut() = hit.offset;
+                    self.table_state.select(Some(hit.index));
+                    if hit.clicked
+                        && let Some(name_x) = self.name_col_x
+                        && (name_x..name_x.saturating_add(2)).contains(&event.column)
+                        && matches!(
+                            self.display_rows().get(hit.index),
+                            Some(DisplayProcessRow::Group { .. })
+                        )
+                    {
+                        self.toggle_selected_group();
                     }
                     return true;
                 }
                 false
             }
-            MouseEventKind::ScrollUp => {
-                if self.chart_area.contains(pos) {
-                    let anchor = (!self.follow).then(|| self.chart_time_at(event.column));
-                    self.zoom_around(true, anchor);
-                } else {
-                    self.move_process_selection(-3);
+            MouseEventKind::Drag(Left) => {
+                if let Some(mut drag) = self.chart_drag {
+                    if self.chart_area.is_empty() {
+                        self.chart_drag = None;
+                        return false;
+                    }
+                    let col = event
+                        .column
+                        .clamp(self.chart_area.x, self.chart_area.right().saturating_sub(1));
+                    if (!drag.dragged && col == drag.start_col)
+                        || (drag.dragged && col == drag.last_col)
+                    {
+                        return false;
+                    }
+                    drag.dragged = true;
+                    drag.last_col = col;
+                    self.chart_drag = Some(drag);
+                    let target = self.chart_time_at(col);
+                    let (a, b) = (drag.start_ms.min(target), drag.start_ms.max(target));
+                    let rs = self.bucket_bounds_for(a).map_or(a, |(s, _)| s);
+                    let re = self.bucket_bounds_for(b).map_or(b, |(_, e)| e);
+                    self.range_start_ms = Some(rs);
+                    self.range_end_ms = Some(re);
+                    self.cursor_ms = Some(target);
+                    self.follow = false;
+                    self.dirty = true;
+                    return true;
                 }
-                true
+                if let Some(hit) = self.scroll.hit(event, current) {
+                    *self.table_state.offset_mut() = hit.offset;
+                    self.table_state.select(Some(hit.index));
+                    return true;
+                }
+                false
             }
-            MouseEventKind::ScrollDown => {
-                if self.chart_area.contains(pos) {
-                    let anchor = (!self.follow).then(|| self.chart_time_at(event.column));
-                    self.zoom_around(false, anchor);
-                } else {
-                    self.move_process_selection(3);
+            MouseEventKind::Up(Left) => {
+                self.chart_drag = None;
+                let _ = self.scroll.hit(event, current);
+                false
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = event.kind == MouseEventKind::ScrollUp;
+                if self
+                    .metric_areas
+                    .iter()
+                    .any(|(_, a)| !a.is_empty() && a.contains(pos))
+                {
+                    let action = if up {
+                        HistoryAction::PrevMetric
+                    } else {
+                        HistoryAction::NextMetric
+                    };
+                    self.handle_history(action);
+                    return true;
                 }
-                true
+                if !self.chart_area.is_empty() && self.chart_area.contains(pos) {
+                    let anchor = (!self.follow).then(|| self.chart_time_at(event.column));
+                    self.zoom_around(up, anchor);
+                    return true;
+                }
+                if let Some(hit) = self.scroll.hit(event, current) {
+                    *self.table_state.offset_mut() = hit.offset;
+                    self.table_state.select(Some(hit.index));
+                    return true;
+                }
+                if !self.table_area.is_empty()
+                    && self.table_area.contains(pos)
+                    && event.row == self.table_area.y
+                    && !self.display_rows().is_empty()
+                {
+                    self.move_process_selection(if up { -3 } else { 3 });
+                    return true;
+                }
+                false
             }
             _ => false,
         }

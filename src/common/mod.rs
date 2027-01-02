@@ -123,15 +123,3 @@ pub fn data_dir() -> Option<std::path::PathBuf> {
         .or_else(|| std::env::home_dir().map(|p| p.join(".local/share")));
     Some(root?.join("taskmgr-tui"))
 }
-
-/// Never truncate existing data or expose new files to other users on Unix.
-pub fn private_file_options() -> std::fs::OpenOptions {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-}

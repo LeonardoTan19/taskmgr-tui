@@ -44,9 +44,14 @@ pub struct ProcessMetrics {
     pub network_partial: bool,
     pub profile: Option<Box<Profile>>,
     pub application: Option<Application>,
+    // Extended sampling is tested internally. Keep these fields on exported ProcessRow metrics.
+    #[cfg(any(test, feature = "query", feature = "bench"))]
     pub exe: Option<String>,
+    #[cfg(any(test, feature = "query", feature = "bench"))]
     pub virtual_memory: u64,
+    #[cfg(any(test, feature = "query", feature = "bench"))]
     pub read_bps: Option<u64>,
+    #[cfg(any(test, feature = "query", feature = "bench"))]
     pub write_bps: Option<u64>,
 }
 

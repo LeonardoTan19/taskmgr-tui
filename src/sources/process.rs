@@ -12,6 +12,7 @@ pub(super) struct History {
     users: HashMap<sysinfo::Uid, Arc<str>>,
     users_updated: Option<Instant>,
     previous: HashSet<(ProcessKey, Option<u64>)>,
+    #[cfg(test)]
     details: Option<Details>,
 }
 
@@ -34,14 +35,19 @@ impl History {
 
     pub fn clear(&mut self) {
         self.previous.clear();
-        self.details = None;
+        #[cfg(test)]
+        {
+            self.details = None;
+        }
     }
 
     pub fn batch(&mut self, demand: ProcessDemand, cores: usize) -> Batch<'_> {
         // Only a verified detail request carries the I/O baseline into the next sample.
+        #[cfg(test)]
         let previous_details = self.details.take();
         Batch {
             history: self,
+            #[cfg(test)]
             previous_details,
             demand,
             cores,
@@ -63,6 +69,7 @@ pub(super) fn refresh_kind(discover: bool) -> ProcessRefreshKind {
 
 pub(super) struct Batch<'a> {
     history: &'a mut History,
+    #[cfg(test)]
     previous_details: Option<Details>,
     demand: ProcessDemand,
     cores: usize,
@@ -87,11 +94,13 @@ impl Batch<'_> {
             (self.history.previous.contains(&(key, instance)) && cores > 0 && cpu.is_finite())
                 .then(|| (cpu / cores as f32).clamp(0.0, 100.0));
         let metrics = match self.demand {
+            #[cfg(test)]
             ProcessDemand::Discover => Some(Box::new(ProcessMetrics {
                 exe: p.exe().map(|v| v.to_string_lossy().into_owned()),
                 virtual_memory: p.virtual_memory(),
                 ..Default::default()
             })),
+            #[cfg(test)]
             ProcessDemand::Details {
                 pid,
                 instance: expected,
@@ -144,7 +153,7 @@ impl Batch<'_> {
     pub fn finish(self, rows: &mut [ProcessRow]) {
         rows.sort_unstable_by_key(|row| row.key.pid);
         self.history.previous.clear();
-        if !matches!(self.demand, ProcessDemand::Discover) {
+        if !self.demand.is_discovery() {
             self.history
                 .previous
                 .extend(rows.iter().map(|r| (r.key, r.instance)));
@@ -242,11 +251,14 @@ impl Details {
                 })
             }),
             application: None,
+            #[cfg(test)]
             exe: p
                 .exe()
                 .filter(|_| !inspect)
                 .map(|v| v.to_string_lossy().into_owned()),
+            #[cfg(test)]
             read_bps,
+            #[cfg(test)]
             write_bps,
             ..Default::default()
         })

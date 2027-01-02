@@ -31,7 +31,6 @@ crossterm = { version = "0.29.0", features = ["osc52"] }
 ratatui = "0.30.2"
 rust-i18n = "4.2"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.157"
 sysinfo = "0.40.5"
 toml = "1.2.3"
 unicode-segmentation = "1.13"
@@ -43,6 +42,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [target."cfg(windows)".dependencies]
+serde_json = "1.0.157"
 ntapi = "0.4.3"
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Services", "Win32_System_Registry", "Win32_Storage_FileSystem"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Threading", "Win32_System_Console", "Win32_System_Time", "Win32_System_RemoteDesktop", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
@@ -52,6 +52,7 @@ libc = "0.2"
 signal-hook = "0.3"
 
 [dev-dependencies]
+serde_json = "1.0.157"
 # Exercise Windows disk and network metadata parsing on Linux too.
 windows-sys = { version = "0.61.2", features = ["Win32_System_Ioctl", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
 criterion = { version = "0.8.2", features = ["html_reports"] }

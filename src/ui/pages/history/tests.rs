@@ -637,6 +637,199 @@ fn history_footer_hides_storage_and_other_writer_hints_and_snaps_to_latest_data(
 }
 
 #[test]
+fn history_mouse_supports_hover_metrics_headers_chart_drag_wheel_groups_and_scrollbar() {
+    use crate::ui::testing::mouse;
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+
+    let base = 1_700_000_000_000i64;
+    let empty = Snapshot::default();
+    let ctx = PageCtx::read_only(&empty);
+    let mut pages = Pages::default();
+    pages.switch_to(Domain::History);
+    pages.history.set_status(HistoryStatus {
+        enabled: true,
+        mode: WriterMode::Writing,
+        range_start_ms: Some(base),
+        range_end_ms: Some(base + 15_000),
+        ..HistoryStatus::default()
+    });
+    pages.history.window_end_ms = base + 15_000;
+
+    // Build a response with enough rows to overflow the process table scrollbar
+    // and two instances of the same program name for group marker testing.
+    let mut resp = sample_response(base, DetailScope::Window, 10_000);
+    let template = resp.interval.as_ref().unwrap().processes[0].clone();
+    for i in 0..16u32 {
+        let mut row = template.clone();
+        row.instance_key = format!("inst:extra-{i}");
+        row.pid = 5000 + i;
+        row.name = if i == 0 {
+            template.name.clone()
+        } else {
+            format!("worker-{i:02}")
+        };
+        row.cpu_avg = Some(10.0 - i as f64 * 0.2);
+        row.cpu_peak = Some(12.0 - i as f64 * 0.2);
+        row.exited = false;
+        resp.interval.as_mut().unwrap().processes.push(row);
+    }
+    pages.history.mark_query_sent(1);
+    assert!(pages.history.apply_response(resp));
+
+    let mut term = test_terminal(100, 24);
+    pages.show(&mut term, &ctx);
+
+    // 1. Metric tabs: hover highlights, click switches, wheel cycles.
+    let (_, mem_rect) = pages.history.metric_areas[1];
+    assert!(pages.mouse(mouse(Moved, mem_rect.x + 1, mem_rect.y)));
+    pages.show(&mut term, &ctx);
+    assert_eq!(pages.history.metric, MetricKind::Cpu);
+    assert!(pages.mouse(mouse(Down(Left), mem_rect.x + 1, mem_rect.y)));
+    assert_eq!(pages.history.metric, MetricKind::Memory);
+    assert!(pages.mouse(mouse(ScrollDown, mem_rect.x + 1, mem_rect.y)));
+    assert_eq!(pages.history.metric, MetricKind::Disk);
+    assert!(pages.mouse(mouse(ScrollUp, mem_rect.x + 1, mem_rect.y)));
+    assert_eq!(pages.history.metric, MetricKind::Memory);
+    pages.show(&mut term, &ctx);
+
+    // 2. Table metric column headers: hover highlights, click switches metric/sort.
+    let (net_hdr, net_metric) = *pages
+        .history
+        .header_metric_areas
+        .iter()
+        .find(|(_, m)| *m == MetricKind::Network)
+        .expect("network column header rect");
+    assert!(pages.mouse(mouse(Moved, net_hdr.x + 1, net_hdr.y)));
+    assert!(pages.mouse(mouse(Down(Left), net_hdr.x + 1, net_hdr.y)));
+    assert_eq!(pages.history.metric, net_metric);
+    let (cpu_hdr, _) = *pages
+        .history
+        .header_metric_areas
+        .iter()
+        .find(|(_, m)| *m == MetricKind::Cpu)
+        .expect("cpu column header rect");
+    assert!(pages.mouse(mouse(Down(Left), cpu_hdr.x + 1, cpu_hdr.y)));
+    assert_eq!(pages.history.metric, MetricKind::Cpu);
+    pages.show(&mut term, &ctx);
+
+    // 3. Hover outside the loaded buckets stays local to the pointed column.
+    let chart = pages.history.chart_area;
+    let cx = chart.x + chart.width / 3;
+    let cy = chart.y + chart.height / 2;
+    let before_same_col = term.backend().buffer()[(cx, cy)].style();
+    let before_other_col = term.backend().buffer()[(cx + 2, cy)].style();
+    assert!(pages.mouse(mouse(Moved, cx, cy)));
+    pages.show(&mut term, &ctx);
+    assert_ne!(term.backend().buffer()[(cx, cy)].style(), before_same_col);
+    assert_eq!(
+        term.backend().buffer()[(cx + 2, cy)].style(),
+        before_other_col
+    );
+
+    // 4. Plain click on chart pauses follow and sets cursor WITHOUT creating a range.
+    assert!(pages.history.follow);
+    assert!(pages.mouse(mouse(Down(Left), cx, cy)));
+    assert!(!pages.history.follow);
+    assert!(pages.history.cursor_ms.is_some());
+    assert!(!pages.history.has_range());
+    assert!(!pages.mouse(mouse(Up(Left), cx, cy)));
+
+    // 5. Dragging left-to-right and right-to-left selects a bucket-snapped range.
+    let c_left = chart.x + 5;
+    let c_right = chart.x + chart.width - 5;
+    assert!(pages.mouse(mouse(Down(Left), c_left, cy)));
+    assert!(pages.mouse(mouse(Drag(Left), c_right, cy)));
+    let (rs1, re1) = pages.history.active_range().expect("drag range");
+    assert!(re1 > rs1);
+    // Repeated drag in the same column is a no-op (avoids redundant queries).
+    assert!(!pages.mouse(mouse(Drag(Left), c_right, cy)));
+    assert!(!pages.mouse(mouse(Up(Left), c_right, cy)));
+
+    assert!(pages.mouse(mouse(Down(Left), c_right, cy)));
+    assert!(pages.mouse(mouse(Drag(Left), c_left, cy)));
+    let (rs2, re2) = pages.history.active_range().expect("reverse drag range");
+    assert_eq!((rs1, re1), (rs2, re2));
+    assert!(!pages.mouse(mouse(Up(Left), c_left, cy)));
+
+    // 6. Scroll wheel on chart zooms in and out.
+    let zoom_before = pages.history.zoom_ms();
+    assert!(pages.mouse(mouse(ScrollUp, cx, cy)));
+    assert!(pages.history.zoom_ms() < zoom_before);
+    assert!(pages.mouse(mouse(ScrollDown, cx, cy)));
+    assert_eq!(pages.history.zoom_ms(), zoom_before);
+
+    // 7. Table row hover + click + scrollbar wheel/click/drag.
+    let table = pages.history.table_area;
+    let row2_y = table.y + 2;
+    let row2_before = term.backend().buffer()[(table.x + 1, row2_y)].style();
+    assert!(pages.mouse(mouse(Moved, table.x + 4, row2_y)));
+    pages.show(&mut term, &ctx);
+    assert_ne!(
+        term.backend().buffer()[(table.x + 1, row2_y)].style(),
+        row2_before
+    );
+    assert!(pages.mouse(mouse(Down(Left), table.x + 4, row2_y)));
+    assert_eq!(pages.history.table_state.selected(), Some(1));
+
+    let scrollbar_x = table.right() - 1;
+    assert_eq!(
+        term.backend().buffer()[(scrollbar_x, table.y + 1)].symbol(),
+        "█"
+    );
+    assert!(pages.mouse(mouse(ScrollDown, table.x + 4, row2_y)));
+    assert!(pages.history.table_state.offset() > 0);
+    pages.show(&mut term, &ctx);
+    // Click near the bottom of the scrollbar track to jump to the end.
+    assert!(pages.mouse(mouse(Down(Left), scrollbar_x, table.bottom() - 1)));
+    let offset_after_bar = pages.history.table_state.offset();
+    assert!(offset_after_bar > 0);
+    pages.show(&mut term, &ctx);
+    assert!(pages.mouse(mouse(ScrollUp, table.x + 4, row2_y)));
+    assert!(pages.history.table_state.offset() < offset_after_bar);
+    pages.show(&mut term, &ctx);
+    // Drag scrollbar thumb back toward the top.
+    let thumb_y = ((table.y + 1)..table.bottom())
+        .find(|&y| term.backend().buffer()[(scrollbar_x, y)].symbol() == "█")
+        .expect("scrollbar thumb");
+    assert!(!pages.mouse(mouse(Down(Left), scrollbar_x, thumb_y)));
+    assert!(pages.mouse(mouse(Drag(Left), scrollbar_x, table.y + 1)));
+    assert_eq!(pages.history.table_state.offset(), 0);
+    assert!(!pages.mouse(mouse(Up(Left), scrollbar_x, table.y + 1)));
+    pages.show(&mut term, &ctx);
+
+    // 8. Group mode: clicking the `▸ ` marker toggles expand/collapse; clicking name only selects.
+    pages.history.handle_history(HistoryAction::ToggleGroup);
+    pages.show(&mut term, &ctx);
+    assert!(pages.history.group_by_name);
+    let grouped_len = pages.history.display_rows().len();
+    let name_x = pages.history.name_col_x.expect("name column x");
+    let first_row_y = table.y + 1;
+    // Clicking the name text (past the marker) selects without expanding.
+    assert!(pages.mouse(mouse(Down(Left), name_x + 4, first_row_y)));
+    assert_eq!(pages.history.display_rows().len(), grouped_len);
+    // Clicking the `▸` marker expands the group.
+    assert!(pages.mouse(mouse(Down(Left), name_x, first_row_y)));
+    assert_eq!(pages.history.display_rows().len(), grouped_len + 2);
+    // Clicking `▾` collapses it back.
+    assert!(pages.mouse(mouse(Down(Left), name_x, first_row_y)));
+    assert_eq!(pages.history.display_rows().len(), grouped_len);
+
+    // 9. Narrow terminal (50x16): metric tabs and footer shortcuts remain clickable.
+    let mut narrow = test_terminal(50, 16);
+    pages.show(&mut narrow, &ctx);
+    let (_, disk_rect) = pages.history.metric_areas[2];
+    assert!(pages.mouse(mouse(Down(Left), disk_rect.x + 1, disk_rect.y)));
+    assert_eq!(pages.history.metric, MetricKind::Disk);
+    pages.show(&mut narrow, &ctx);
+    // In narrow mode, single metric header is not advertised as a separate switch target.
+    assert!(pages.history.header_metric_areas.is_empty());
+    assert_eq!(
+        pages.shortcut(mouse(Down(Left), 1, narrow.size().unwrap().height - 1)),
+        Some(crate::ui::Control::Key(Binding::Filter))
+    );
+}
+
+#[test]
 fn history_range_highlights_only_columns_rendering_the_selected_bucket() {
     let base = 1_700_000_000_000;
     let empty = Snapshot::default();

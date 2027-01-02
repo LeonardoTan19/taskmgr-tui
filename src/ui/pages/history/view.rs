@@ -2,7 +2,7 @@ use ratatui::{
     Frame,
     layout::{
         Constraint::{Fill, Length},
-        Layout, Rect,
+        Flex, Layout, Rect,
     },
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
@@ -20,7 +20,7 @@ use crate::{
         PageCtx, Tab, layout,
         text::{pct, rate},
         theme::{self, palette},
-        widgets::{footer::Footer, status_bar, tabs},
+        widgets::{footer::Footer, scroll::ScrollArea, status_bar, tabs},
     },
 };
 
@@ -662,12 +662,15 @@ impl HistoryPage {
         let inner = block.inner(area);
         frame.render_widget(block, area);
         self.table_area = inner;
+        self.header_metric_areas.clear();
+        self.name_col_x = None;
         let narrow = inner.width < 72;
 
         let interval = self.response.as_ref().and_then(|r| r.interval.as_ref());
         let rows_data = self.display_rows();
 
         if rows_data.is_empty() {
+            self.scroll.draw_table(frame, Rect::default(), 0, 0);
             let msg = if !self.status.enabled {
                 tr("history.disabled")
             } else if self.response.is_none() {
@@ -920,13 +923,47 @@ impl HistoryPage {
             ]
         };
 
+        let table_rect = ScrollArea::table(inner, rows_data.len());
+        let [_, cols_area] = Layout::horizontal([Length(2), Fill(1)]).areas(table_rect);
+        let col_rects = Layout::horizontal(widths.clone())
+            .flex(Flex::Start)
+            .spacing(1)
+            .split(cols_area);
+        if let Some(name_rect) = col_rects.get(1) {
+            self.name_col_x = Some(name_rect.x);
+        }
+        if !narrow {
+            for (idx, metric) in [
+                (2, MetricKind::Cpu),
+                (3, MetricKind::Memory),
+                (4, MetricKind::Disk),
+                (5, MetricKind::Network),
+            ] {
+                if let Some(r) = col_rects.get(idx)
+                    && !r.is_empty()
+                {
+                    self.header_metric_areas
+                        .push((Rect::new(r.x, table_rect.y, r.width, 1), metric));
+                }
+            }
+            if show_gpu
+                && let Some(r) = col_rects.get(6)
+                && !r.is_empty()
+            {
+                self.header_metric_areas
+                    .push((Rect::new(r.x, table_rect.y, r.width, 1), MetricKind::Gpu));
+            }
+        }
+
         let table = Table::new(table_rows, widths)
             .header(header)
             .highlight_spacing(HighlightSpacing::Always)
             .highlight_symbol("▎ ".fg(p.accent))
             .row_highlight_style(Style::new().bg(theme::ROW_HIGHLIGHT));
-        frame.render_stateful_widget(table, inner, &mut self.table_state);
-        if let Some(header_row) = inner.rows().next() {
+        frame.render_stateful_widget(table, table_rect, &mut self.table_state);
+        self.scroll
+            .draw_table(frame, inner, rows_data.len(), self.table_state.offset());
+        if let Some(header_row) = table_rect.rows().next() {
             frame
                 .buffer_mut()
                 .set_style(header_row, theme::RULE_UNDERLINE);

@@ -25,7 +25,7 @@ impl ProcessSource for Sampler {
 
         self.history.refresh_users();
         let identities = Identities::before_refresh();
-        let discover = matches!(demand, ProcessDemand::Discover);
+        let discover = demand.is_discovery();
         let system = self.system.as_mut().ok_or(SourceError::Unavailable)?;
         let count = system.refresh_processes_specifics(
             ProcessesToUpdate::All,

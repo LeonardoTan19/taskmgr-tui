@@ -68,11 +68,20 @@ pub(crate) struct TcpCounters {
 pub enum ProcessDemand {
     #[default]
     List,
+    #[cfg(test)]
     Discover,
-    Details {
-        pid: u32,
-        instance: Option<u64>,
-    },
+    #[cfg(test)]
+    Details { pid: u32, instance: Option<u64> },
+}
+
+impl ProcessDemand {
+    fn is_discovery(self) -> bool {
+        match self {
+            #[cfg(test)]
+            Self::Discover => true,
+            _ => false,
+        }
+    }
 }
 
 pub trait ProcessSource {

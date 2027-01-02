@@ -50,7 +50,9 @@ fn discovery_metrics_and_cpu_baseline_do_not_carry_over_to_the_list() {
         .iter()
         .find(|r| r.key.pid == std::process::id())
         .unwrap();
-    assert!(me.metrics.is_some());
+    let metrics = me.metrics.as_ref().unwrap();
+    assert!(metrics.exe.is_some());
+    assert!(metrics.virtual_memory > 0);
     let rows = source.sample(ProcessDemand::List).unwrap();
     assert!(
         rows.iter()
@@ -86,7 +88,9 @@ fn extended_metrics_follow_the_verified_instance_only() {
     assert!(extended.next().is_none());
     assert_eq!(row.key.pid, pid);
     assert!(row.target().is_none());
-    assert_eq!(row.metrics.as_ref().unwrap().read_bps, None);
+    let metrics = row.metrics.as_ref().unwrap();
+    assert_eq!(metrics.read_bps, None);
+    assert_eq!(metrics.write_bps, None);
     let stale = ProcessDemand::Details {
         pid,
         instance: Some(instance ^ 1),

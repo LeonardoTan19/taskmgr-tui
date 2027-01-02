@@ -80,14 +80,6 @@ impl Granularity {
             _ => None,
         }
     }
-
-    pub fn duration_ms(self, short_interval_ms: i64) -> i64 {
-        match self {
-            Self::Raw => 0,
-            Self::Short => short_interval_ms.max(1000),
-            Self::Long => 60_000,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
