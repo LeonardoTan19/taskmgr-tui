@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.9](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.8...v0.3.9) - 2027-01-02
+
+### Added
+
+- *(history)* 优化历史视图交互、分桶对齐与进程分析
+- *(history)* 引入自动资源历史记录与历史视图
+- *(query)* 统一 Searchable 字段元数据并支持别名查询与补全
+- *(filter)* 支持组合查询、语法高亮和响应式补全
+- *(process)* 从网络页定位所属进程并支持在详情页结束进程
+- *(system)* 展示网卡链路参数并在设备移除后保护原选择
+
+### Fixed
+
+- *(tests)* 同步 Windows 测试中的 Sampler 接口变更
+- 完善历史页鼠标交互并消除构建警告
+- *(history)* 让光标、悬浮和选区高亮与图表时间区间对齐
+- *(settings)* 选项组件失焦后提交保存，与文本输入框行为一致
+- *(history)* 修复历史加载与并发进程分组并拆分设置分类
+
+### Other
+
+- *(history)* 移除手动录制与离线回放
+- *(terminal)* 修正桌面布局输入坐标并验证高连接数下的采集开销
+- *(process)* 用隔离进程验证单进程与进程树操作的安全边界
+- 规划以自动资源历史替代手动录制与回放
+- *(release)* 自动提交 WinGet 更新并补充安装说明
+
 ## [0.3.8](https://github.com/LeonardoTan19/taskmgr-tui/compare/v0.3.7...v0.3.8) - 2026-12-27
 
 ### Added
