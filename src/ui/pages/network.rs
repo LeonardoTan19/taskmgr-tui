@@ -44,7 +44,7 @@ impl Page for NetworkPage {
     fn draw(&mut self, frame: &mut ratatui::Frame<'_>, ctx: &PageCtx<'_>) {
         let mut actions = Vec::with_capacity(2);
         if self.list.selected(&ctx.snapshot.endpoints).is_some() {
-            actions.push((Binding::ShowOwner, tr("actions.detail")));
+            actions.push((Binding::ShowOwner, Binding::ShowOwner.description()));
         }
         actions.push((
             Binding::ToggleUnknownConnections,

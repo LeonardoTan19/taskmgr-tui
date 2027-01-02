@@ -331,7 +331,7 @@ page_up = "Page up"
 up = "Move up"
 
 [settings.fields.keybindings.network]
-detail = "Process details"
+detail = "Go to process"
 hide_unknown_connections = "Toggle connections without a known PID"
 
 [settings.fields.keybindings.performance]

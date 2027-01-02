@@ -95,6 +95,7 @@
 | `←` / `→` | 在概览、性能、连接之间循环切换 | `inspector.previous` / `inspector.next` |
 | `Space` | 在概览中显示或隐藏命令行 | `inspector.reveal` |
 | `c` | 复制完整字段或整行连接信息，隐藏的命令行无法复制。需终端支持 OSC 52 | `inspector.copy` |
+| `x` / `Delete` | 结束当前查看的进程 | `processes.kill` |
 | `Esc` | 返回来源列表 | `list.clear` |
 
 ### 性能页
@@ -133,7 +134,7 @@
 
 按 `u`（`network.hide_unknown_connections`）隐藏或显示没有归属 PID 的 TCP 和 UDP 连接。有 PID 但缺少进程名的连接仍会显示。默认显示全部，在 `[ui]` 中设置 `hide_unknown_connections = true` 可改为默认隐藏。
 
-按 `Enter`（`network.detail`）打开所选端点所属进程的详情，归属未知时留在网络页。按 `Esc` 返回来源列表。
+按 `Enter`（`network.detail`）跳到进程页，按 PID 筛选并选中所选端点的所属进程。再次按 `Enter` 查看详情。在进程列表按 `Esc` 返回网络页。归属未知时留在网络页。
 
 ### 设置页
 

@@ -84,7 +84,7 @@ registry! {
     Tree => "processes.tree", ROWS;
     Header => "header.toggle", TABLES;
     Descendants => "processes.descendants", ROWS;
-    Kill => "processes.kill", ROWS;
+    Kill => "processes.kill", ROWS | INSPECT;
     KillTree => "processes.kill_tree", ROWS;
     Inspect => "processes.inspect", ROWS;
     Reveal => "inspector.reveal", INSPECT;

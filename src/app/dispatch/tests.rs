@@ -725,4 +725,22 @@ fn enter_inspects_and_escape_restores_selection_across_refresh() {
     assert_eq!(displayed_target(&state), selected);
 }
 
+#[test]
+fn inspector_confirms_only_the_displayed_process() {
+    use crossterm::event::KeyCode::*;
+    let mut state = State::default();
+    draw(&mut state, family(2), 80);
+    let target = displayed_target(&state);
+    press(&mut state, Enter);
+    draw(&mut state, family(2), 80);
+    assert_eq!(lookup(&state, Char('X')), None);
+    assert_eq!(press(&mut state, Char('x')), Effect::Redraw);
+    draw(&mut state, family(2), 80);
+    assert!(state.pages.confirm_visible());
+    assert_eq!(
+        press(&mut state, Char('y')),
+        Effect::Submit(Request::Processes(vec![target]))
+    );
+}
+
 mod process_safety;

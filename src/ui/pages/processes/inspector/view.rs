@@ -23,7 +23,7 @@ impl Inspector {
         frame: &mut Frame<'_>,
         ctx: &PageCtx<'_>,
         shortcuts: &mut shortcuts::Shortcuts,
-    ) {
+    ) -> Rect {
         let [tabs, body, _, footer] =
             layout::page_regions(frame.area(), false, ctx.sidebar_collapsed);
         tabs::draw(
@@ -82,6 +82,14 @@ impl Inspector {
                 ),
                 (B::CopyField, tr("inspector.copy")),
                 (
+                    B::Kill,
+                    if !ctx.readonly && self.state == State::Live && self.row.target().is_some() {
+                        tr("processes.actions.kill")
+                    } else {
+                        ""
+                    },
+                ),
+                (
                     B::RecordProcess,
                     if self.state == State::Live {
                         tr("processes.actions.record_process")
@@ -95,6 +103,7 @@ impl Inspector {
         if let Some(rect) = command_button {
             shortcuts.add(rect, B::Reveal);
         }
+        footer
     }
 
     fn draw_header(&mut self, frame: &mut Frame<'_>, header: Rect) -> Option<&'static str> {

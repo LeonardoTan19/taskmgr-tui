@@ -16,7 +16,10 @@ use crate::ui::{Page, PageAction, PageCtx, PageIntent};
 impl Page for ProcessPage {
     fn input(&self) -> crate::ui::PageInput<'_> {
         if let Some(page) = &self.inspector {
-            return page.input(&self.shortcuts);
+            return crate::ui::PageInput {
+                confirming: self.confirm_visible,
+                ..page.input(&self.shortcuts)
+            };
         }
         crate::ui::PageInput::table(
             &self.shortcuts,

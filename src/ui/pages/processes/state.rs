@@ -146,9 +146,6 @@ impl ProcessPage {
             self.selection = None;
             if let Some(index) = self.visible.iter().position(|v| !rows[v.index].exited) {
                 self.select(index, rows);
-                self.inspector = Some(Box::new(super::inspector::Inspector::new(
-                    &rows[self.visible[index].index],
-                )));
             }
         }
     }

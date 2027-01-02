@@ -835,9 +835,15 @@ fn network_round_trips_restore_both_pages_after_refresh() {
     let pending = PageCtx::read_only(&empty);
     pages.show(&mut term, &pending);
     pages.show(&mut term, &ctx);
-    assert!(pages.processes.inspecting());
+    assert!(!pages.processes.inspecting());
     assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 7);
     assert_eq!(pages.processes.visible.len(), 1);
+    pages.handle(PageAction::Processes(ProcessAction::Inspect), &ctx);
+    assert!(pages.processes.inspecting());
+    pages.handle(PageAction::Processes(ProcessAction::Clear), &ctx);
+    assert_eq!(pages.active, Domain::Processes);
+    assert!(!pages.processes.inspecting());
+    assert_eq!(pages.processes.selected(&data).unwrap().key.pid, 7);
 
     let mut refreshed = snapshot(vec![row(8, 3), row(70, 2)]);
     refreshed.endpoints.state = SampleState::Ready;

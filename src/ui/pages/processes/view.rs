@@ -39,11 +39,25 @@ use crate::{
 impl ProcessPage {
     pub fn draw(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         self.confirm_visible = false;
-        let area = frame.area();
-        if let Some(page) = &mut self.inspector {
-            page.draw(frame, ctx, &mut self.shortcuts);
-            return;
+        let available = if let Some(page) = &mut self.inspector {
+            Some(page.draw(frame, ctx, &mut self.shortcuts))
+        } else {
+            self.draw_list(frame, ctx)
+        };
+        if let (Some(keys), Some(crate::ui::Dialog::Process(target, count))) =
+            (available, &ctx.confirm)
+        {
+            if count.is_some() && frame.area().width < 36 {
+                frame.render_widget(tr("confirmation.resize_or_cancel"), keys);
+                return;
+            }
+            modal::confirm_process(frame, target, ctx.termination, *count, &mut self.shortcuts);
+            self.confirm_visible = true;
         }
+    }
+
+    fn draw_list(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) -> Option<Rect> {
+        let area = frame.area();
         let warning = status_bar::health(&ctx.snapshot.processes).filter(|status| {
             !self.visible.is_empty() || !matches!(status, status_bar::Status::Loading)
         });
@@ -150,7 +164,7 @@ impl ProcessPage {
             warning,
             toolbar: desktop.then_some(title),
         };
-        let available = footer.draw_list(
+        footer.draw_list(
             frame,
             ctx,
             &mut self.shortcuts,
@@ -216,17 +230,7 @@ impl ProcessPage {
                     }
                 }
             },
-        );
-        if let (Some(keys), Some(crate::ui::Dialog::Process(target, count))) =
-            (available, &ctx.confirm)
-        {
-            if count.is_some() && area.width < 36 {
-                frame.render_widget(tr("confirmation.resize_or_cancel"), keys);
-                return;
-            }
-            modal::confirm_process(frame, target, ctx.termination, *count, &mut self.shortcuts);
-            self.confirm_visible = true;
-        }
+        )
     }
 }
 

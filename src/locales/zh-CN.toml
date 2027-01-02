@@ -331,7 +331,7 @@ page_up = "上一屏"
 up = "上移"
 
 [settings.fields.keybindings.network]
-detail = "进程详情"
+detail = "转到进程"
 hide_unknown_connections = "显示或隐藏未知连接"
 
 [settings.fields.keybindings.performance]

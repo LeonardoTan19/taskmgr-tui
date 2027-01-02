@@ -172,10 +172,7 @@ impl Pages {
 
     pub fn handle(&mut self, action: PageAction, ctx: &PageCtx<'_>) -> Option<PageIntent> {
         use crate::ui::{FilterAction, ProcessAction};
-        if self.active == Domain::Processes
-            && self.processes.inspecting()
-            && self.router.saved.is_none()
-        {
+        if self.active == Domain::Processes && self.processes.inspecting() {
             return Page::handle(&mut self.processes, action, ctx);
         }
         if self.router.saved.is_some()
