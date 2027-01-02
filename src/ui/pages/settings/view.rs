@@ -29,6 +29,7 @@ use ratatui::{
 fn group_label(name: &str) -> String {
     match name {
         "advanced" => tr("settings.groups.advanced").to_owned(),
+        "performance" => tr("settings.groups.performance").to_owned(),
         "" => "TOML".to_owned(),
         _ => label("groups", name, name),
     }
@@ -225,8 +226,8 @@ impl SettingsPage {
             ("intervals", "services" | "startup") => tr("settings.hints.list_interval"),
             ("intervals", "gpus") => tr("settings.hints.gpu_interval"),
             ("intervals", _) => tr("settings.hints.sampling_interval"),
-            ("history", "window") => tr("settings.hints.duration"),
-            ("history", "points") => tr("settings.hints.positive_integer"),
+            ("history", "window") => tr("settings.hints.performance_window"),
+            ("history", "points") => tr("settings.hints.performance_points"),
             ("history", "enabled") => tr("settings.hints.history_enabled"),
             ("history", "interval_secs") => tr("settings.hints.history_interval"),
             ("history", "recent_minutes") => tr("settings.hints.history_recent"),

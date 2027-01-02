@@ -278,14 +278,14 @@ fn run_loop(
         }
         if active == crate::core::Domain::History {
             state.pages.history.set_status(history.status());
-            if let Some(req) = state.pages.history.take_query_request(wall_now_ms(), false) {
-                let seq = history.request_query(req);
-                state.pages.history.mark_query_sent(seq);
-            }
             if let Some(resp) = history.try_query_result()
                 && state.pages.history.apply_response(resp)
             {
                 dirty = true;
+            }
+            if let Some(req) = state.pages.history.take_query_request(wall_now_ms(), false) {
+                let seq = history.request_query(req);
+                state.pages.history.mark_query_sent(seq);
             }
         }
         let changed = sampler.update_frame(&mut state.displayed, active, settings.history_window);

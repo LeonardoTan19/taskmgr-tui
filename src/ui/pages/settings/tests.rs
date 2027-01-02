@@ -606,5 +606,28 @@ fn settings_history_clear_uses_binding_and_clicks_align_below_summary() {
     // Confirming with 'y' emits Outcome::ClearHistory.
     let outcome = page.input(KeyCode::Char('y').into(), None);
     assert!(matches!(outcome, Outcome::ClearHistory));
+
+    // Performance live-chart fields (`points`, `window`) are separated from Auto History.
+    let perf_idx = page
+        .menu
+        .iter()
+        .position(|c| c.name == "performance")
+        .expect("performance settings category");
+    assert_ne!(perf_idx, hist_idx);
+    let perf_keys: Vec<&str> = page.menu[perf_idx]
+        .rows
+        .iter()
+        .map(|&(g, f)| page.editor.groups[g].fields[f].key.as_str())
+        .collect();
+    assert_eq!(perf_keys, vec!["points", "window"]);
+    let hist_keys: Vec<&str> = page.menu[hist_idx]
+        .rows
+        .iter()
+        .map(|&(g, f)| page.editor.groups[g].fields[f].key.as_str())
+        .collect();
+    assert!(!hist_keys.contains(&"points"));
+    assert!(!hist_keys.contains(&"window"));
+    assert!(hist_keys.contains(&"enabled"));
+
     let _ = std::fs::remove_file(&path);
 }

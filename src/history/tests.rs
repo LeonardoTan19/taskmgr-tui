@@ -1398,3 +1398,298 @@ fn overlay_query_tracks_single_instance_and_grouped_program_series() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn concurrent_process_group_aggregation_avoids_summing_sequential_instances() {
+    let dir = temp_dir("concurrent-groups");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    // 1) Persisted Short frames:
+    // Frame 0 [base, base+5s): rustc PID 101 (40% CPU, 200B mem, 1000B disk, exited)
+    //                        + rustc PID 102 (30% CPU, 150B mem, 500B disk, live) -> 2 concurrent!
+    let mut f0 = empty_frame("s", Granularity::Short, base, base + 5_000, 70.0);
+    f0.processes = vec![
+        ProcessFrame {
+            instance_key: "inst:r1".into(),
+            pid: 101,
+            start_time: 1,
+            name: "rustc".into(),
+            identity_verified: true,
+            cpu: Stat::single(40.0, base + 2_000).unwrap(),
+            memory: Stat::single(200.0, base + 2_000).unwrap(),
+            disk_bps: Stat::single(200.0, base + 2_000).unwrap(),
+            disk_bytes_est: 1_000,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5_000,
+            partial: false,
+            exited: true,
+        },
+        ProcessFrame {
+            instance_key: "inst:r2".into(),
+            pid: 102,
+            start_time: 2,
+            name: "rustc".into(),
+            identity_verified: true,
+            cpu: Stat::single(30.0, base + 2_000).unwrap(),
+            memory: Stat::single(150.0, base + 2_000).unwrap(),
+            disk_bps: Stat::single(100.0, base + 2_000).unwrap(),
+            disk_bytes_est: 500,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5_000,
+            partial: false,
+            exited: false,
+        },
+    ];
+    // Frame 1 [base+5s, base+10s): rustc PID 103 alone (50% CPU, 300B mem, 2000B disk, exited) -> 1 concurrent!
+    let mut f1 = empty_frame("s", Granularity::Short, base + 5_000, base + 10_000, 50.0);
+    f1.processes = vec![ProcessFrame {
+        instance_key: "inst:r3".into(),
+        pid: 103,
+        start_time: 3,
+        name: "rustc".into(),
+        identity_verified: true,
+        cpu: Stat::single(50.0, base + 7_000).unwrap(),
+        memory: Stat::single(300.0, base + 7_000).unwrap(),
+        disk_bps: Stat::single(400.0, base + 7_000).unwrap(),
+        disk_bytes_est: 2_000,
+        network_bps: Stat::default(),
+        network_bytes_est: 0,
+        network_partial: false,
+        gpu: Stat::default(),
+        recorded_ms: 5_000,
+        partial: false,
+        exited: true,
+    }];
+    storage::write_frame(&mut conn, &f0).unwrap();
+    storage::write_frame(&mut conn, &f1).unwrap();
+
+    // 2) Persisted Long (1m) frame with 3 sequential 5s `cc1` jobs (never concurrent: 1 at a time):
+    let mut long_f = empty_frame("s", Granularity::Long, base - 60_000, base, 60.0);
+    long_f.processes = (0..3)
+        .map(|i| ProcessFrame {
+            instance_key: format!("inst:cc{i}"),
+            pid: 200 + i,
+            start_time: 10 + u64::from(i),
+            name: "cc1".into(),
+            identity_verified: true,
+            cpu: Stat::single(60.0, base - 50_000 + i64::from(i) * 10_000).unwrap(),
+            memory: Stat::single(250.0, base - 50_000 + i64::from(i) * 10_000).unwrap(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 100,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5_000,
+            partial: true,
+            exited: true,
+        })
+        .collect();
+    storage::write_frame(&mut conn, &long_f).unwrap();
+
+    // 3) Raw in-memory tier [base+10s, base+12s): two sequential single-instance `rustc` ticks:
+    //    t=11s: PID 104 (60% CPU, 100B mem)
+    //    t=12s: PID 105 (80% CPU, 400B mem)
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 60_000)));
+    {
+        let mut col = Collector::new("s".into());
+        let mut buf = recent.write().unwrap();
+        for (dt, pid, key, cpu, mem) in [
+            (11_000, 104, "inst:r4", 60.0, 100u64),
+            (12_000, 105, "inst:r5", 80.0, 400u64),
+        ] {
+            if let Some(a) = col.accept(sys_event(base + dt, dt as u64, Some(cpu), 4000)) {
+                buf.push(a);
+            }
+            if let Some(a) = col.accept(proc_event(
+                base + dt,
+                dt as u64,
+                vec![proc_row(
+                    key,
+                    pid,
+                    u64::from(pid),
+                    "rustc",
+                    Some(cpu),
+                    mem,
+                    None,
+                    None,
+                    true,
+                )],
+            )) {
+                buf.push(a);
+            }
+        }
+    }
+
+    // Query covering Short [base, base+10s) + Raw [base+10s, base+12s) (12s total):
+    let resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 12_000,
+            buckets: 12,
+            cursor_ms: None,
+            range: Some((base, base + 12_000)),
+            overlay: None,
+        },
+    );
+    let iv = resp.interval.expect("interval stats");
+    let rustc = iv
+        .process_groups
+        .iter()
+        .find(|g| g.name == "rustc")
+        .expect("rustc group stats");
+    // 5 total historical instances, but at most 2 ever ran concurrently (f0).
+    assert_eq!(rustc.total_instances, 5);
+    assert_eq!(rustc.max_concurrent, 2);
+    // Peak CPU is max(70, 50, 60, 80) = 80%, NOT 40+30+50+60+80 = 260%!
+    assert!((rustc.cpu_peak.unwrap() - 80.0).abs() < 1e-6, "{rustc:?}");
+    // Duration-weighted avg CPU = (70*5 + 50*5 + 60*1 + 80*1) / 12 = 740 / 12 = 61.6667%
+    assert!(
+        (rustc.cpu_avg.unwrap() - (740.0 / 12.0)).abs() < 1e-3,
+        "{rustc:?}"
+    );
+    // Peak memory is max(350, 300, 100, 400) = 400, NOT 1150!
+    assert!(
+        (rustc.memory_peak.unwrap() - 400.0).abs() < 1e-6,
+        "{rustc:?}"
+    );
+    // Disk bytes ARE additive over time: 1000 + 500 + 2000 = 3500.
+    assert_eq!(rustc.disk_bytes_est, 3_500);
+    // Total covered presence duration across all frames/ticks = 5s + 5s + 2s = 12s.
+    assert_eq!(rustc.recorded_ms, 12_000);
+    assert!(!rustc.all_exited);
+
+    // Query covering the Long (1m) frame with 3 sequential 5s cc1 jobs:
+    let long_resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 2,
+            metric: MetricKind::Cpu,
+            start_ms: base - 60_000,
+            end_ms: base,
+            buckets: 10,
+            cursor_ms: None,
+            range: Some((base - 60_000, base)),
+            overlay: Some(query::OverlayTarget::Program { name: "cc1".into() }),
+        },
+    );
+    let long_iv = long_resp.interval.expect("long interval");
+    let cc1 = long_iv
+        .process_groups
+        .iter()
+        .find(|g| g.name == "cc1")
+        .expect("cc1 group stats");
+    assert_eq!(cc1.total_instances, 3);
+    // Sequential 5s jobs summing to 15s <= 60s frame => max_concurrent = 1, peak = 60% / 250B (NOT 180% / 750B!).
+    assert_eq!(cc1.max_concurrent, 1);
+    assert!((cc1.cpu_peak.unwrap() - 60.0).abs() < 1e-6, "{cc1:?}");
+    assert!((cc1.cpu_avg.unwrap() - 60.0).abs() < 1e-6, "{cc1:?}");
+    assert!((cc1.memory_peak.unwrap() - 250.0).abs() < 1e-6, "{cc1:?}");
+    assert_eq!(cc1.recorded_ms, 15_000);
+    assert!(cc1.all_exited);
+    // Program overlay curve uses the same concurrent peak (60%, not 180%).
+    let ov_cc1 = long_resp.overlay_chart.expect("cc1 overlay");
+    assert!(
+        ov_cc1.iter().flatten().all(|&v| (v - 60.0).abs() < 1e-6),
+        "{ov_cc1:?}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn readonly_service_loads_wal_history_and_burst_queries_never_starve() {
+    let dir = temp_dir("ro-wal-burst");
+    let db = dir.join("history.sqlite");
+    let base = 1_700_000_000_000i64;
+
+    // Hold the writer lock and an active WAL-mode RW connection (simulating another writer).
+    let _lock = match storage::acquire_writer_lock(&dir) {
+        storage::LockResult::Acquired(lock) => lock,
+        _ => panic!("expected writer lock"),
+    };
+    let mut writer_conn = storage::open_rw(&db).unwrap();
+    for i in 0..10i64 {
+        let mut f = empty_frame(
+            "other-writer",
+            Granularity::Short,
+            base + i * 5_000,
+            base + (i + 1) * 5_000,
+            30.0 + i as f64,
+        );
+        f.processes.push(ProcessFrame {
+            instance_key: "inst:live".into(),
+            pid: 777,
+            start_time: 10,
+            name: "app-worker".into(),
+            identity_verified: true,
+            cpu: Stat::single(30.0 + i as f64, base + i * 5_000 + 1_000).unwrap(),
+            memory: Stat::single(128.0 * 1024.0 * 1024.0, base + i * 5_000 + 1_000).unwrap(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 0,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5_000,
+            partial: false,
+            exited: false,
+        });
+        storage::write_frame(&mut writer_conn, &f).unwrap();
+    }
+
+    // Start a secondary HistoryService against the same DB (ReadOnlyOtherWriter).
+    let svc = HistoryService::start_at(Some(db.clone()), HistoryConfig::default());
+
+    // Fire a burst of 40 rapid queries (well above old channel capacity of 16);
+    // the latest query must NEVER be dropped and must load all WAL frames cleanly.
+    let mut last_seq = 0;
+    for _ in 0..40 {
+        last_seq = svc.request_query(QueryRequest {
+            seq: 0,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 50_000,
+            buckets: 20,
+            cursor_ms: None,
+            range: None,
+            overlay: None,
+        });
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let resp = loop {
+        if let Some(r) = svc.try_query_result() {
+            break r;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "query timed out waiting for seq {last_seq}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(resp.seq, last_seq);
+    assert_eq!(resp.db_range, Some((base, base + 50_000)));
+    assert!(
+        resp.chart.iter().any(|b| b.count > 0),
+        "WAL frames must be loaded in read-only mode"
+    );
+    let iv = resp.interval.expect("interval stats loaded from WAL");
+    assert!(iv.processes.iter().any(|p| p.name == "app-worker"));
+
+    svc.shutdown();
+    drop(writer_conn);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -59,12 +59,19 @@ fn field_label(path: &str) -> String {
     let Some((section, key)) = path.rsplit_once('.') else {
         return path.to_owned();
     };
-    let group = section.strip_prefix("keybindings.").unwrap_or(section);
+    let display_section = if section == "history" && matches!(key, "points" | "window") {
+        "performance"
+    } else {
+        section
+    };
+    let group = display_section
+        .strip_prefix("keybindings.")
+        .unwrap_or(display_section);
     format!(
         "{} › {}",
         label(
             "groups",
-            section,
+            display_section,
             if group.is_empty() { "TOML" } else { group }
         ),
         label("fields", path, key)

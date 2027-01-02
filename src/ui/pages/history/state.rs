@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -9,8 +9,8 @@ use ratatui::{layout::Rect, widgets::TableState};
 use crate::{
     common::clean_name,
     history::{
-        HistoryStatus, MetricKind, OverlayTarget, ProcessSnapshotRow, QueryRequest, QueryResponse,
-        ZOOM_PRESETS_MS,
+        HistoryStatus, MetricKind, OverlayTarget, ProcessGroupStats, ProcessSnapshotRow,
+        QueryRequest, QueryResponse, ZOOM_PRESETS_MS,
     },
     query::field::{Accessor, Field, Searchable},
     ui::{Page, PageAction, PageCtx, PageIntent, widgets::filter::FilterState},
@@ -107,6 +107,8 @@ pub struct HistoryPage {
     pub(super) last_query_ms: i64,
     /// Last request sequence assigned by `HistoryService::request_query`.
     pub(super) pending_seq: u64,
+    /// True while a query with `pending_seq` has not yet returned a response.
+    pub(super) in_flight: bool,
 }
 
 fn now_ms() -> i64 {
@@ -141,6 +143,7 @@ impl Default for HistoryPage {
             dirty: true,
             last_query_ms: 0,
             pending_seq: 0,
+            in_flight: false,
         }
     }
 }
@@ -174,12 +177,14 @@ impl HistoryPage {
             self.cursor_ms = None;
             self.window_end_ms = self.known_latest_ms().unwrap_or_else(now_ms);
         }
+        self.in_flight = false;
         self.dirty = true;
     }
 
     /// Drops cached chart buckets and process rows after leaving the History
     /// tab to keep idle memory footprint low while preserving user preferences.
     pub fn release_cached_response(&mut self) {
+        self.in_flight = false;
         if self.response.take().is_some() {
             self.dirty = true;
         }
@@ -193,12 +198,23 @@ impl HistoryPage {
     }
 
     pub fn set_status(&mut self, status: HistoryStatus) {
+        let range_changed = self.status.range_end_ms != status.range_end_ms
+            || self.status.range_start_ms != status.range_start_ms;
         self.status = status;
+        if range_changed
+            && self
+                .response
+                .as_ref()
+                .is_none_or(|r| r.chart.iter().all(|b| b.count == 0))
+        {
+            self.dirty = true;
+        }
     }
 
     /// Records the sequence assigned by `HistoryService::request_query`.
     pub fn mark_query_sent(&mut self, seq: u64) {
         self.pending_seq = seq;
+        self.in_flight = true;
     }
 
     pub fn known_latest_ms(&self) -> Option<i64> {
@@ -229,6 +245,16 @@ impl HistoryPage {
         if resp.seq < self.pending_seq {
             return false;
         }
+        self.in_flight = false;
+        // If we opened Follow mode before discovering the DB's latest timestamp
+        // and queried an empty future window, snap directly to `latest_ms`.
+        let snap_to_latest = self.follow
+            && resp.chart.iter().all(|b| b.count == 0)
+            && resp.latest_ms.is_some_and(|latest| latest < resp.start_ms);
+        if snap_to_latest && let Some(latest) = resp.latest_ms {
+            self.window_end_ms = latest;
+            self.dirty = true;
+        }
         self.response = Some(resp);
         let len = self.display_rows().len();
         if len == 0 {
@@ -242,23 +268,23 @@ impl HistoryPage {
     }
 
     pub fn take_query_request(&mut self, now_wall_ms: i64, force: bool) -> Option<QueryRequest> {
-        // Refresh at 1s for 5m/15m live views and 5s for >=1h windows.
+        // Refresh at 1s for 5m/15m live views and 5s for >=1h windows,
+        // without canceling an already in-flight query.
         let refresh_ms = if self.zoom_ms() <= 900_000 {
             1_000
         } else {
             5_000
         };
-        let refresh_due =
-            self.follow && now_wall_ms.saturating_sub(self.last_query_ms) >= refresh_ms;
+        let refresh_due = self.follow
+            && !self.in_flight
+            && now_wall_ms.saturating_sub(self.last_query_ms) >= refresh_ms;
         if !self.dirty && !force && !refresh_due {
             return None;
         }
         self.dirty = false;
         self.last_query_ms = now_wall_ms;
         if self.follow {
-            self.window_end_ms = self
-                .known_latest_ms()
-                .map_or(now_wall_ms, |e| e.max(now_wall_ms));
+            self.window_end_ms = self.known_latest_ms().unwrap_or(now_wall_ms);
             self.cursor_ms = None;
         }
         let (start_ms, end_ms) = self.window_bounds();
@@ -334,6 +360,33 @@ impl HistoryPage {
         })
     }
 
+    pub fn total_group_count(&self) -> usize {
+        let Some(resp) = self.response.as_ref() else {
+            return 0;
+        };
+        if let Some(iv) = &resp.interval {
+            if !iv.process_groups.is_empty() {
+                return iv.process_groups.len();
+            }
+            let names: HashSet<_> = iv.processes.iter().map(|p| clean_name(&p.name)).collect();
+            names.len()
+        } else if let Some(snap) = &resp.snapshot {
+            let names: HashSet<_> = snap.processes.iter().map(|p| clean_name(&p.name)).collect();
+            names.len()
+        } else {
+            0
+        }
+    }
+
+    pub fn matched_group_count(&self) -> usize {
+        let names: HashSet<_> = self
+            .sorted_processes()
+            .into_iter()
+            .map(|p| clean_name(&p.name))
+            .collect();
+        names.len()
+    }
+
     pub(super) fn display_rows(&self) -> Vec<DisplayProcessRow> {
         let rows = self.sorted_processes();
         if !self.group_by_name {
@@ -352,6 +405,18 @@ impl HistoryPage {
             grouped.entry(key).or_default().push(row);
         }
 
+        let concurrent_groups: HashMap<&str, &ProcessGroupStats> = self
+            .response
+            .as_ref()
+            .and_then(|r| r.interval.as_ref())
+            .map(|iv| {
+                iv.process_groups
+                    .iter()
+                    .map(|g| (g.name.as_str(), g))
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let metric = self.metric;
         let is_interval = self.response.as_ref().is_some_and(|r| r.interval.is_some());
         let sum_opt = |acc: Option<f64>, v: Option<f64>| match (acc, v) {
@@ -359,6 +424,10 @@ impl HistoryPage {
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
             (None, None) => None,
+        };
+        let cap_opt = |val: Option<f64>, cap: Option<f64>| match (val, cap) {
+            (Some(v), Some(c)) => Some(v.min(c)),
+            (v, _) => v,
         };
 
         let mut entries: Vec<(f64, String, Vec<&ProcessSnapshotRow>, DisplayProcessRow)> = grouped
@@ -396,33 +465,103 @@ impl HistoryPage {
                     );
                 }
 
-                let mut cpu_avg = None;
-                let mut cpu_peak = None;
-                let mut memory_peak = None;
-                let mut disk_bps = None;
-                let mut disk_bytes_est = 0u64;
-                let mut network_bps = None;
-                let mut network_bytes_est = 0u64;
-                let mut network_partial = false;
-                let mut gpu_avg = None;
-                let mut recorded_ms = 0u64;
-                let mut partial = false;
-                let mut all_exited = true;
+                let (
+                    count,
+                    cpu_avg,
+                    cpu_peak,
+                    memory_peak,
+                    disk_bps,
+                    disk_bytes_est,
+                    network_bps,
+                    network_bytes_est,
+                    network_partial,
+                    gpu_avg,
+                    recorded_ms,
+                    partial,
+                    all_exited,
+                ) = if let Some(g) = concurrent_groups.get(name.as_str())
+                    && members.len() >= g.total_instances
+                {
+                    (
+                        g.max_concurrent,
+                        g.cpu_avg,
+                        g.cpu_peak,
+                        g.memory_peak,
+                        g.disk_bps,
+                        g.disk_bytes_est,
+                        g.network_bps,
+                        g.network_bytes_est,
+                        g.network_partial,
+                        g.gpu_avg,
+                        g.recorded_ms,
+                        g.partial,
+                        g.all_exited,
+                    )
+                } else {
+                    let mut cpu_avg = None;
+                    let mut cpu_peak = None;
+                    let mut memory_peak = None;
+                    let mut disk_bps = None;
+                    let mut disk_bytes_est = 0u64;
+                    let mut network_bps = None;
+                    let mut network_bytes_est = 0u64;
+                    let mut network_partial = false;
+                    let mut gpu_avg = None;
+                    let mut recorded_ms = 0u64;
+                    let mut partial = false;
+                    let mut all_exited = true;
 
-                for m in &members {
-                    cpu_avg = sum_opt(cpu_avg, m.cpu_avg);
-                    cpu_peak = sum_opt(cpu_peak, m.cpu_peak);
-                    memory_peak = sum_opt(memory_peak, m.memory_peak);
-                    disk_bps = sum_opt(disk_bps, m.disk_bps);
-                    disk_bytes_est = disk_bytes_est.saturating_add(m.disk_bytes_est);
-                    network_bps = sum_opt(network_bps, m.network_bps);
-                    network_bytes_est = network_bytes_est.saturating_add(m.network_bytes_est);
-                    network_partial |= m.network_partial;
-                    gpu_avg = sum_opt(gpu_avg, m.gpu_avg);
-                    recorded_ms = recorded_ms.max(m.recorded_ms);
-                    partial |= m.partial;
-                    all_exited &= m.exited;
-                }
+                    for m in &members {
+                        cpu_avg = sum_opt(cpu_avg, m.cpu_avg);
+                        cpu_peak = sum_opt(cpu_peak, m.cpu_peak);
+                        memory_peak = sum_opt(memory_peak, m.memory_peak);
+                        disk_bps = sum_opt(disk_bps, m.disk_bps);
+                        disk_bytes_est = disk_bytes_est.saturating_add(m.disk_bytes_est);
+                        network_bps = sum_opt(network_bps, m.network_bps);
+                        network_bytes_est = network_bytes_est.saturating_add(m.network_bytes_est);
+                        network_partial |= m.network_partial;
+                        gpu_avg = sum_opt(gpu_avg, m.gpu_avg);
+                        recorded_ms = recorded_ms.max(m.recorded_ms);
+                        partial |= m.partial;
+                        all_exited &= m.exited;
+                    }
+
+                    // If a filter narrowed the group to a strict subset, bound
+                    // its count and peaks by the interval's true concurrent ceiling.
+                    if let Some(g) = concurrent_groups.get(name.as_str()) {
+                        (
+                            members.len().min(g.max_concurrent).max(1),
+                            cap_opt(cpu_avg, g.cpu_peak),
+                            cap_opt(cpu_peak, g.cpu_peak),
+                            cap_opt(memory_peak, g.memory_peak),
+                            disk_bps,
+                            disk_bytes_est.min(g.disk_bytes_est),
+                            network_bps,
+                            network_bytes_est.min(g.network_bytes_est),
+                            network_partial,
+                            gpu_avg,
+                            recorded_ms.min(g.recorded_ms),
+                            partial,
+                            all_exited,
+                        )
+                    } else {
+                        (
+                            members.len(),
+                            cpu_avg,
+                            cpu_peak,
+                            memory_peak,
+                            disk_bps,
+                            disk_bytes_est,
+                            network_bps,
+                            network_bytes_est,
+                            network_partial,
+                            gpu_avg,
+                            recorded_ms,
+                            partial,
+                            all_exited,
+                        )
+                    }
+                };
 
                 let sort_val = match metric {
                     MetricKind::Cpu => cpu_peak.or(cpu_avg).unwrap_or(-1.0),
@@ -446,7 +585,7 @@ impl HistoryPage {
                 let expanded = self.expanded_groups.contains(&name);
                 let head = DisplayProcessRow::Group {
                     name: name.clone(),
-                    count: members.len(),
+                    count,
                     expanded,
                     cpu_avg,
                     cpu_peak,

@@ -15,18 +15,49 @@ impl SettingsPage {
             name: "advanced".into(),
             rows: Vec::new(),
         };
+        let mut performance_rows = Vec::new();
         for (index, group) in editor.groups.iter().enumerate() {
-            let rows = (0..group.fields.len()).map(|field| (index, field));
             if group.is_keybindings() || matches!(group.name.as_str(), "intervals" | "logging") {
-                advanced.rows.extend(rows);
+                advanced
+                    .rows
+                    .extend((0..group.fields.len()).map(|field| (index, field)));
+            } else if group.name == "history" {
+                let mut history_rows = Vec::new();
+                for (field, item) in group.fields.iter().enumerate() {
+                    if matches!(item.key.as_str(), "points" | "window") {
+                        performance_rows.push((index, field));
+                    } else {
+                        history_rows.push((index, field));
+                    }
+                }
+                if !history_rows.is_empty() {
+                    menu.push(Category {
+                        name: group.name.clone(),
+                        rows: history_rows,
+                    });
+                }
             } else {
                 menu.push(Category {
                     name: group.name.clone(),
-                    rows: rows.collect(),
+                    rows: (0..group.fields.len())
+                        .map(|field| (index, field))
+                        .collect(),
                 });
             }
         }
-        menu.sort_by_key(|category| category.name != "ui");
+        if !performance_rows.is_empty() {
+            menu.push(Category {
+                name: "performance".into(),
+                rows: performance_rows,
+            });
+        }
+        menu.sort_by_key(|category| match category.name.as_str() {
+            "ui" => 0,
+            "performance" => 1,
+            "history" => 2,
+            "safety" => 3,
+            _ => 4,
+        });
         menu.push(advanced);
         let unknown_keys = editor.unknown_keys();
         let confirm_unknown = !unknown_keys.is_empty();

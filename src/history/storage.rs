@@ -165,13 +165,19 @@ pub fn open_rw(db_path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Opens the database in strict read-only mode (for query thread and
-/// secondary instances).
+/// Opens the database in strict read-only query mode (for the query thread and
+/// secondary instances). Prefers RW open + `PRAGMA query_only = ON` so SQLite
+/// can safely attach/recover WAL `-shm` files even when no writer is active,
+/// falling back to `SQLITE_OPEN_READ_ONLY` on read-only filesystems.
 pub fn open_ro(db_path: &Path) -> rusqlite::Result<Connection> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(db_path, flags)?;
+    let rw_flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = match Connection::open_with_flags(db_path, rw_flags) {
+        Ok(c) => c,
+        Err(_) => Connection::open_with_flags(db_path, ro_flags)?,
+    };
     conn.busy_timeout(Duration::from_millis(1000))?;
-    let _ = conn.execute_batch("PRAGMA query_only = ON;");
+    conn.execute_batch("PRAGMA query_only = ON;")?;
     let _: i64 = conn.query_row("PRAGMA user_version;", [], |row| row.get(0))?;
     Ok(conn)
 }
@@ -772,6 +778,173 @@ pub fn aggregate_processes_for_range(
     rows.collect()
 }
 
+/// Per-program concurrent aggregate returned by SQL `GROUP BY s.id, pi.name`
+/// folded across frames, avoiding summing non-concurrent sequential instances.
+#[derive(Clone, Debug)]
+pub struct StoredProcessGroupAgg {
+    pub name: String,
+    pub max_concurrent: usize,
+    pub cpu_w_sum: f64,
+    pub cpu_w_ms: u64,
+    pub cpu_peak: Option<f64>,
+    pub memory_peak: Option<f64>,
+    pub disk_w_sum: f64,
+    pub disk_w_ms: u64,
+    pub disk_bytes_est: u64,
+    pub net_w_sum: f64,
+    pub net_w_ms: u64,
+    pub net_bytes_est: u64,
+    pub net_partial: bool,
+    pub gpu_w_sum: f64,
+    pub gpu_w_ms: u64,
+    pub recorded_ms: u64,
+    pub partial: bool,
+}
+
+/// Aggregates program-name groups per frame first (`GROUP BY s.id, pi.name`)
+/// and then folds across frames in `[start_ms, end_ms)` so sequential
+/// short-lived instances are never added together as if they ran concurrently.
+pub fn aggregate_process_groups_for_range(
+    conn: &Connection,
+    granularity: Granularity,
+    start_ms: i64,
+    end_ms: i64,
+    req_start_ms: i64,
+    req_end_ms: i64,
+) -> rusqlite::Result<Vec<StoredProcessGroupAgg>> {
+    let mut stmt = conn.prepare_cached(
+        "WITH per_frame AS (
+            SELECT
+                pi.name AS name,
+                COUNT(*) AS inst_count,
+                SUM(CASE WHEN ps.exited = 0 THEN 1 ELSE 0 END) AS live_count,
+                SUM(CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END) AS sum_rec,
+                MIN(
+                    MAX(s.recorded_ms, 1),
+                    SUM(CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                ) AS group_dur,
+                SUM(CASE WHEN ps.cpu_count > 0
+                         THEN (ps.cpu_sum / ps.cpu_count) * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                         ELSE 0.0 END) AS cpu_w_sum,
+                MAX(CASE WHEN ps.cpu_count > 0 THEN 1 ELSE 0 END) AS has_cpu,
+                SUM(ps.cpu_max) AS cpu_max_sum,
+                MAX(ps.cpu_max) AS cpu_max_one,
+                SUM(CASE WHEN ps.exited = 0 THEN ps.cpu_max ELSE NULL END) AS cpu_max_live,
+                SUM(CASE WHEN ps.cpu_max IS NOT NULL
+                         THEN ps.cpu_max * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                         ELSE 0.0 END) AS cpu_max_w,
+                SUM(ps.mem_max) AS mem_max_sum,
+                MAX(ps.mem_max) AS mem_max_one,
+                SUM(CASE WHEN ps.exited = 0 THEN ps.mem_max ELSE NULL END) AS mem_max_live,
+                SUM(CASE WHEN ps.mem_max IS NOT NULL
+                         THEN ps.mem_max * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                         ELSE 0.0 END) AS mem_max_w,
+                SUM(CASE WHEN ps.disk_count > 0
+                         THEN (ps.disk_sum / ps.disk_count) * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                         ELSE 0.0 END) AS disk_w_sum,
+                MAX(CASE WHEN ps.disk_count > 0 THEN 1 ELSE 0 END) AS has_disk,
+                SUM(ps.disk_bytes_est) AS disk_bytes,
+                SUM(CASE WHEN ps.net_count > 0
+                         THEN (ps.net_sum / ps.net_count) * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                         ELSE 0.0 END) AS net_w_sum,
+                MAX(CASE WHEN ps.net_count > 0 THEN 1 ELSE 0 END) AS has_net,
+                SUM(ps.net_bytes_est) AS net_bytes,
+                MAX(ps.net_partial) AS net_partial,
+                SUM(CASE WHEN ps.gpu_count > 0
+                         THEN (ps.gpu_sum / ps.gpu_count) * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                         ELSE 0.0 END) AS gpu_w_sum,
+                MAX(CASE WHEN ps.gpu_count > 0 THEN 1 ELSE 0 END) AS has_gpu,
+                MAX(CASE WHEN ps.partial != 0 OR s.window_start_ms < ?4 OR s.window_end_ms > ?5 THEN 1 ELSE 0 END) AS frame_partial
+            FROM system_samples s
+            JOIN process_samples ps ON ps.frame_id = s.id
+            JOIN process_instances pi ON pi.id = ps.instance_id
+            WHERE s.granularity = ?1 AND s.window_end_ms > ?2 AND s.window_start_ms < ?3
+            GROUP BY s.id, pi.name
+        ),
+        scored AS (
+            SELECT
+                name,
+                MAX(1, live_count, (sum_rec + group_dur - 1) / group_dur) AS conc,
+                inst_count,
+                group_dur,
+                cpu_w_sum,
+                CASE WHEN has_cpu != 0 THEN group_dur ELSE 0 END AS cpu_w_ms,
+                cpu_max_sum, cpu_max_one, cpu_max_live, cpu_max_w,
+                mem_max_sum, mem_max_one, mem_max_live, mem_max_w,
+                disk_w_sum,
+                CASE WHEN has_disk != 0 THEN group_dur ELSE 0 END AS disk_w_ms,
+                disk_bytes,
+                net_w_sum,
+                CASE WHEN has_net != 0 THEN group_dur ELSE 0 END AS net_w_ms,
+                net_bytes,
+                net_partial,
+                gpu_w_sum,
+                CASE WHEN has_gpu != 0 THEN group_dur ELSE 0 END AS gpu_w_ms,
+                frame_partial
+            FROM per_frame
+        )
+        SELECT
+            name,
+            MAX(conc),
+            SUM(cpu_w_sum),
+            SUM(cpu_w_ms),
+            MAX(CASE
+                WHEN cpu_max_one IS NULL THEN NULL
+                WHEN conc >= inst_count THEN cpu_max_sum
+                ELSE MAX(cpu_max_one, COALESCE(cpu_max_live, 0.0), cpu_max_w / group_dur)
+            END),
+            MAX(CASE
+                WHEN mem_max_one IS NULL THEN NULL
+                WHEN conc >= inst_count THEN mem_max_sum
+                ELSE MAX(mem_max_one, COALESCE(mem_max_live, 0.0), mem_max_w / group_dur)
+            END),
+            SUM(disk_w_sum),
+            SUM(disk_w_ms),
+            SUM(disk_bytes),
+            SUM(net_w_sum),
+            SUM(net_w_ms),
+            SUM(net_bytes),
+            MAX(net_partial),
+            SUM(gpu_w_sum),
+            SUM(gpu_w_ms),
+            SUM(group_dur),
+            MAX(frame_partial)
+        FROM scored
+        GROUP BY name",
+    )?;
+    let rows = stmt.query_map(
+        params![
+            i64::from(granularity as u8),
+            start_ms,
+            end_ms,
+            req_start_ms,
+            req_end_ms
+        ],
+        |r| {
+            Ok(StoredProcessGroupAgg {
+                name: r.get(0)?,
+                max_concurrent: r.get::<_, i64>(1)?.max(1) as usize,
+                cpu_w_sum: r.get::<_, Option<f64>>(2)?.unwrap_or(0.0),
+                cpu_w_ms: r.get::<_, Option<i64>>(3)?.unwrap_or(0).max(0) as u64,
+                cpu_peak: r.get(4)?,
+                memory_peak: r.get(5)?,
+                disk_w_sum: r.get::<_, Option<f64>>(6)?.unwrap_or(0.0),
+                disk_w_ms: r.get::<_, Option<i64>>(7)?.unwrap_or(0).max(0) as u64,
+                disk_bytes_est: r.get::<_, Option<i64>>(8)?.unwrap_or(0).max(0) as u64,
+                net_w_sum: r.get::<_, Option<f64>>(9)?.unwrap_or(0.0),
+                net_w_ms: r.get::<_, Option<i64>>(10)?.unwrap_or(0).max(0) as u64,
+                net_bytes_est: r.get::<_, Option<i64>>(11)?.unwrap_or(0).max(0) as u64,
+                net_partial: r.get::<_, Option<i64>>(12)?.unwrap_or(0) != 0,
+                gpu_w_sum: r.get::<_, Option<f64>>(13)?.unwrap_or(0.0),
+                gpu_w_ms: r.get::<_, Option<i64>>(14)?.unwrap_or(0).max(0) as u64,
+                recorded_ms: r.get::<_, Option<i64>>(15)?.unwrap_or(0).max(0) as u64,
+                partial: r.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
+            })
+        },
+    )?;
+    rows.collect()
+}
+
 /// Loads all frames for a granularity overlapping `[start_ms, end_ms)`.
 #[cfg(test)]
 pub fn load_frames(
@@ -882,23 +1055,58 @@ pub fn load_overlay_frames(
         MetricKind::Network => "ps.net_max",
         MetricKind::Gpu => "ps.gpu_max",
     };
-    let (filter_col, filter_val) = match (instance_key, program_name) {
-        (Some(key), _) => ("pi.instance_key", key),
-        (None, Some(name)) => ("pi.name", name),
+    let (filter_col, filter_val, is_program) = match (instance_key, program_name) {
+        (Some(key), _) => ("pi.instance_key", key, false),
+        (None, Some(name)) => ("pi.name", name, true),
         _ => return Ok(Vec::new()),
     };
-    let sql = format!(
-        "SELECT s.window_start_ms, s.window_end_ms, SUM({col})
-         FROM system_samples s
-         JOIN process_samples ps ON ps.frame_id = s.id
-         JOIN process_instances pi ON pi.id = ps.instance_id
-         WHERE s.granularity = ?1
-           AND s.window_end_ms > ?2 AND s.window_start_ms < ?3
-           AND {filter_col} = ?4
-           AND {col} IS NOT NULL
-         GROUP BY s.id
-         ORDER BY s.window_start_ms ASC"
-    );
+    let sql = if is_program {
+        format!(
+            "WITH per_frame AS (
+                SELECT s.window_start_ms AS ws, s.window_end_ms AS we,
+                       COUNT(*) AS inst_count,
+                       SUM(CASE WHEN ps.exited = 0 THEN 1 ELSE 0 END) AS live_count,
+                       SUM(CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END) AS sum_rec,
+                       MIN(
+                           MAX(s.recorded_ms, 1),
+                           SUM(CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)
+                       ) AS group_dur,
+                       SUM({col}) AS val_sum,
+                       MAX({col}) AS val_one,
+                       SUM(CASE WHEN ps.exited = 0 THEN {col} ELSE NULL END) AS val_live,
+                       SUM({col} * (CASE WHEN ps.recorded_ms > 0 THEN ps.recorded_ms ELSE 1 END)) AS val_w
+                FROM system_samples s
+                JOIN process_samples ps ON ps.frame_id = s.id
+                JOIN process_instances pi ON pi.id = ps.instance_id
+                WHERE s.granularity = ?1
+                  AND s.window_end_ms > ?2 AND s.window_start_ms < ?3
+                  AND {filter_col} = ?4
+                  AND {col} IS NOT NULL
+                GROUP BY s.id
+            )
+            SELECT ws, we,
+                   CASE
+                       WHEN MAX(1, live_count, (sum_rec + group_dur - 1) / group_dur) >= inst_count
+                       THEN val_sum
+                       ELSE MAX(val_one, COALESCE(val_live, 0.0), val_w / group_dur)
+                   END
+            FROM per_frame
+            ORDER BY ws ASC"
+        )
+    } else {
+        format!(
+            "SELECT s.window_start_ms, s.window_end_ms, SUM({col})
+             FROM system_samples s
+             JOIN process_samples ps ON ps.frame_id = s.id
+             JOIN process_instances pi ON pi.id = ps.instance_id
+             WHERE s.granularity = ?1
+               AND s.window_end_ms > ?2 AND s.window_start_ms < ?3
+               AND {filter_col} = ?4
+               AND {col} IS NOT NULL
+             GROUP BY s.id
+             ORDER BY s.window_start_ms ASC"
+        )
+    };
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         params![i64::from(granularity as u8), start_ms, end_ms, filter_val],

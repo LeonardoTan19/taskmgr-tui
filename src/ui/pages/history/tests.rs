@@ -4,7 +4,7 @@ use crate::{
     core::Domain,
     history::{
         DetailScope, Granularity, HistoryStatus, InstantSnapshot, IntervalStats, MetricKind,
-        ProcessSnapshotRow, QueryResponse, WriterMode, query::ChartBucket,
+        ProcessGroupStats, ProcessSnapshotRow, QueryResponse, WriterMode, query::ChartBucket,
     },
     ui::{Page, PageAction, PageCtx, Pages, testing::test_terminal},
 };
@@ -131,6 +131,7 @@ fn sample_response(base: i64, scope: DetailScope, covered_ms: u64) -> QueryRespo
             gpu_avg: None,
             gpu_peak: None,
             processes: vec![proc_row, bg_row],
+            process_groups: Vec::new(),
         }),
         db_range: Some((base, base + 15_000)),
         latest_ms: Some(base + 15_000),
@@ -458,7 +459,7 @@ fn history_filter_and_verified_jump_to_live_process_round_trip() {
 fn history_group_by_name_merges_instances_and_toggles_expansion() {
     let base = 1_700_000_000_000i64;
     let mut resp = sample_response(base, DetailScope::Window, 10_000);
-    // Add a second instance with the same program name as burst-worker.
+    // Add a second sequential (non-concurrent) instance with the same program name as burst-worker.
     let mut second = resp.interval.as_ref().unwrap().processes[0].clone();
     second.instance_key = "inst:burst-2".into();
     second.pid = 4243;
@@ -467,18 +468,71 @@ fn history_group_by_name_merges_instances_and_toggles_expansion() {
     second.memory_peak = Some(128.0 * 1024.0 * 1024.0);
     second.exited = false;
     resp.interval.as_mut().unwrap().processes.push(second);
+    resp.interval.as_mut().unwrap().process_groups = vec![
+        ProcessGroupStats {
+            name: "burst-worker".into(),
+            max_concurrent: 1,
+            total_instances: 2,
+            cpu_avg: Some(46.25),
+            cpu_peak: Some(96.0),
+            memory_peak: Some(256.0 * 1024.0 * 1024.0),
+            disk_bps: Some(12_000_000.0),
+            disk_bytes_est: 48_000_000,
+            network_bps: Some(4_000_000.0),
+            network_bytes_est: 16_000_000,
+            network_partial: false,
+            gpu_avg: None,
+            recorded_ms: 10_000,
+            partial: true,
+            all_exited: false,
+        },
+        ProcessGroupStats {
+            name: "bg-daemon".into(),
+            max_concurrent: 1,
+            total_instances: 1,
+            cpu_avg: Some(12.0),
+            cpu_peak: Some(15.0),
+            memory_peak: Some(64.0 * 1024.0 * 1024.0),
+            disk_bps: Some(0.0),
+            disk_bytes_est: 0,
+            network_bps: Some(0.0),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu_avg: None,
+            recorded_ms: 10_000,
+            partial: false,
+            all_exited: false,
+        },
+    ];
 
     let mut page = super::HistoryPage::default();
     page.mark_query_sent(1);
     assert!(page.apply_response(resp));
     assert_eq!(page.display_rows().len(), 3);
 
-    // Toggle grouping: 2 burst-worker instances merge into 1 group row + 1 bg-daemon = 2 rows.
+    // Toggle grouping: 2 sequential burst-worker instances merge into 1 group row + 1 bg-daemon = 2 rows,
+    // preserving true concurrent count (1, not 2) and peak CPU (96%, not 116%).
     page.handle_history(HistoryAction::ToggleGroup);
     assert!(page.group_by_name);
+    assert_eq!(page.total_group_count(), 2);
     let grouped = page.display_rows();
     assert_eq!(grouped.len(), 2);
     assert!(page.selected_is_group());
+    match &grouped[0] {
+        super::state::DisplayProcessRow::Group {
+            name,
+            count,
+            cpu_peak,
+            memory_peak,
+            ..
+        } => {
+            assert_eq!(name, "burst-worker");
+            assert_eq!(*count, 1);
+            assert_eq!(*cpu_peak, Some(96.0));
+            assert_eq!(*memory_peak, Some(256.0 * 1024.0 * 1024.0));
+        }
+        other => panic!("expected Group row, got {other:?}"),
+    }
 
     // Enter (toggle_selected_group) expands the group to reveal its 2 instances => 4 rows total.
     assert!(page.toggle_selected_group());
@@ -512,4 +566,72 @@ fn history_group_by_name_merges_instances_and_toggles_expansion() {
     assert!(!page.follow);
     assert_eq!(page.cursor_ms, Some(base + 5_000));
     assert!(page.group_by_name);
+}
+
+#[test]
+fn history_footer_hides_storage_and_other_writer_hints_and_snaps_to_latest_data() {
+    let base = 1_700_000_000_000i64;
+    let empty = Snapshot::default();
+    let ctx = PageCtx::read_only(&empty);
+    let mut pages = Pages::default();
+    pages.switch_to(Domain::History);
+    pages.history.set_status(HistoryStatus {
+        enabled: true,
+        mode: WriterMode::ReadOnlyOtherWriter,
+        owner_pid: Some(9876),
+        storage_bytes: 1_258_291,
+        range_start_ms: Some(base - 3_600_000),
+        range_end_ms: Some(base),
+        ..HistoryStatus::default()
+    });
+    pages.history.mark_query_sent(1);
+    assert!(pages.history.apply_response(sample_response(
+        base - 15_000,
+        DetailScope::Window,
+        10_000
+    )));
+
+    let mut term = test_terminal(100, 24);
+    pages.show(&mut term, &ctx);
+    let screen = term.backend().to_string();
+    assert!(
+        !screen.contains("9876") && !screen.contains("1.2 MiB"),
+        "other-writer warning and storage size hint should be omitted:\n{screen}"
+    );
+
+    // Periodic refresh must NOT fire while a query is already in flight.
+    let mut p = super::HistoryPage::default();
+    p.set_status(HistoryStatus {
+        enabled: true,
+        mode: WriterMode::ReadOnlyOtherWriter,
+        range_start_ms: Some(base - 3_600_000),
+        range_end_ms: Some(base),
+        ..HistoryStatus::default()
+    });
+    // Even if wall clock is 30 minutes later, Follow mode anchors to known_latest_ms (`base`).
+    let req1 = p
+        .take_query_request(base + 1_800_000, false)
+        .expect("initial query");
+    assert_eq!(req1.end_ms, base);
+    p.mark_query_sent(1);
+    // 2 seconds later while seq 1 is still in flight => must NOT supersede seq 1.
+    assert!(p.take_query_request(base + 1_802_000, false).is_none());
+
+    // If an initial query returned an empty future window before DB range was known,
+    // apply_response snaps window_end_ms to resp.latest_ms and marks dirty for re-query.
+    let mut p2 = super::HistoryPage::default();
+    p2.mark_query_sent(1);
+    let mut empty_future = sample_response(base + 1_800_000, DetailScope::Window, 0);
+    empty_future.chart.iter_mut().for_each(|b| {
+        b.count = 0;
+        b.avg = None;
+        b.max = None;
+    });
+    empty_future.latest_ms = Some(base);
+    empty_future.interval = None;
+    empty_future.snapshot = None;
+    p2.dirty = false;
+    assert!(p2.apply_response(empty_future));
+    assert_eq!(p2.window_end_ms, base);
+    assert!(p2.dirty);
 }

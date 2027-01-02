@@ -14,9 +14,8 @@ pub mod writer;
 use std::{
     path::PathBuf,
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Condvar, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{Receiver, SyncSender, sync_channel},
     },
     thread::{self, JoinHandle},
     time::{Duration, SystemTime},
@@ -27,8 +26,8 @@ pub use model::{
     RawSource, WriterMode, ZOOM_PRESETS_MS,
 };
 pub use query::{
-    DetailScope, InstantSnapshot, IntervalStats, OverlayTarget, ProcessSnapshotRow, QueryRequest,
-    QueryResponse,
+    DetailScope, InstantSnapshot, IntervalStats, OverlayTarget, ProcessGroupStats,
+    ProcessSnapshotRow, QueryRequest, QueryResponse,
 };
 
 use aggregate::WindowAssembler;
@@ -37,10 +36,11 @@ use query::QueryRunner;
 use recent::RecentBuffer;
 use writer::{WriterGuard, WriterHandle};
 
-enum QueryCmd {
-    Run(QueryRequest),
-    Invalidate,
-    Stop,
+#[derive(Default)]
+struct QueryInbox {
+    pending: Option<QueryRequest>,
+    invalidate: bool,
+    stop: bool,
 }
 
 struct IngestPipeline {
@@ -57,8 +57,8 @@ pub struct HistoryService {
     db_path: Option<PathBuf>,
     recent: Arc<RwLock<RecentBuffer>>,
     pipeline: Arc<Mutex<IngestPipeline>>,
-    query_tx: SyncSender<QueryCmd>,
-    result_rx: Receiver<QueryResponse>,
+    query_inbox: Arc<(Mutex<QueryInbox>, Condvar)>,
+    latest_result: Arc<Mutex<Option<QueryResponse>>>,
     latest_seq: Arc<AtomicU64>,
     writer: WriterGuard,
     query_thread: Option<JoinHandle<()>>,
@@ -160,9 +160,11 @@ impl HistoryService {
             disabled_at_ms: (!config.enabled).then(wall_now_ms),
         }));
 
-        let (query_tx, query_rx) = sync_channel(16);
-        let (result_tx, result_rx) = sync_channel(8);
+        let query_inbox = Arc::new((Mutex::new(QueryInbox::default()), Condvar::new()));
+        let latest_result: Arc<Mutex<Option<QueryResponse>>> = Arc::new(Mutex::new(None));
         let latest_seq = Arc::new(AtomicU64::new(0));
+        let inbox_for_q = query_inbox.clone();
+        let result_for_q = latest_result.clone();
         let latest_for_q = latest_seq.clone();
         let recent_for_q = recent.clone();
         let db_for_q = Some(effective_db.clone());
@@ -170,20 +172,32 @@ impl HistoryService {
             .name("history-query".into())
             .spawn(move || {
                 let mut runner = QueryRunner::new(db_for_q);
-                while let Ok(cmd) = query_rx.recv() {
-                    match cmd {
-                        QueryCmd::Run(req) => {
-                            // Drop superseded requests before touching SQLite.
-                            if req.seq < latest_for_q.load(Ordering::Acquire) {
-                                continue;
-                            }
-                            let resp = runner.execute(&recent_for_q, &req);
-                            if req.seq >= latest_for_q.load(Ordering::Acquire) {
-                                let _ = result_tx.try_send(resp);
-                            }
+                let (lock, cv) = &*inbox_for_q;
+                loop {
+                    let (req, invalidate, stop) = {
+                        let mut inbox = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while inbox.pending.is_none() && !inbox.invalidate && !inbox.stop {
+                            inbox = cv.wait(inbox).unwrap_or_else(|e| e.into_inner());
                         }
-                        QueryCmd::Invalidate => runner.invalidate(),
-                        QueryCmd::Stop => break,
+                        let stop = inbox.stop;
+                        let inv = std::mem::take(&mut inbox.invalidate);
+                        let req = if stop { None } else { inbox.pending.take() };
+                        (req, inv, stop)
+                    };
+                    if stop {
+                        break;
+                    }
+                    if invalidate {
+                        runner.invalidate();
+                    }
+                    if let Some(req) = req {
+                        if req.seq < latest_for_q.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        let resp = runner.execute(&recent_for_q, &req);
+                        if req.seq >= latest_for_q.load(Ordering::Acquire) {
+                            *result_for_q.lock().unwrap_or_else(|e| e.into_inner()) = Some(resp);
+                        }
                     }
                 }
             })
@@ -193,8 +207,8 @@ impl HistoryService {
             db_path: Some(effective_db),
             recent,
             pipeline,
-            query_tx,
-            result_rx,
+            query_inbox,
+            latest_result,
             latest_seq,
             writer,
             query_thread,
@@ -262,30 +276,38 @@ impl HistoryService {
 
     /// Submits an async query; assigns and returns the monotonic request sequence
     /// so UI state shares a single source of truth for discarding stale responses.
+    /// Uses a latest-slot mailbox so rapid bursts never drop the newest request.
     pub fn request_query(&self, mut req: QueryRequest) -> u64 {
+        let (lock, cv) = &*self.query_inbox;
+        let mut inbox = lock.lock().unwrap_or_else(|e| e.into_inner());
         let seq = self
             .latest_seq
             .fetch_add(1, Ordering::AcqRel)
             .wrapping_add(1);
         req.seq = seq;
-        let _ = self.query_tx.try_send(QueryCmd::Run(req));
+        inbox.pending = Some(req);
+        cv.notify_one();
         seq
     }
 
     /// Polls for the newest completed query response matching the latest issued `seq`.
     pub fn try_query_result(&self) -> Option<QueryResponse> {
-        let mut newest = None;
-        while let Ok(resp) = self.result_rx.try_recv() {
-            newest = Some(resp);
-        }
         let target = self.latest_seq.load(Ordering::Acquire);
-        newest.filter(|r| r.seq >= target)
+        let mut slot = self.latest_result.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|r| r.seq >= target) {
+            slot.take()
+        } else {
+            None
+        }
     }
 
     /// Closes the query thread's read-only SQLite connection to release page
     /// cache memory after leaving the History tab. Reopened lazily on next query.
     pub fn release_query_cache(&self) {
-        let _ = self.query_tx.try_send(QueryCmd::Invalidate);
+        let (lock, cv) = &*self.query_inbox;
+        let mut inbox = lock.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.invalidate = true;
+        cv.notify_one();
     }
 
     /// Returns current history status merged with in-memory recent range.
@@ -321,7 +343,7 @@ impl HistoryService {
             .clear();
         self.writer.handle.reset_dropped();
         let result = self.writer.handle.clear(Duration::from_secs(5));
-        let _ = self.query_tx.try_send(QueryCmd::Invalidate);
+        self.release_query_cache();
         result
     }
 
@@ -336,7 +358,13 @@ impl HistoryService {
         for frame in flushed {
             self.writer.handle.submit_frame(frame);
         }
-        let _ = self.query_tx.send(QueryCmd::Stop);
+        {
+            let (lock, cv) = &*self.query_inbox;
+            let mut inbox = lock.lock().unwrap_or_else(|e| e.into_inner());
+            inbox.stop = true;
+            inbox.pending = None;
+            cv.notify_one();
+        }
         if let Some(t) = self.query_thread.take() {
             crate::common::join_until(t, deadline);
         }

@@ -2,6 +2,8 @@
 //! recent window (default 10 minutes). Released on exit or manual clear.
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::common::clean_name;
+
 use super::model::{
     AcceptedEvent, GapMarker, GapReason, MetricKind, RawPayload, RawProcessSample, SpanSet, Stat,
     combine_pair,
@@ -55,6 +57,29 @@ pub struct RecentIntervalSummary {
     pub network_total: Stat,
     pub gpu: Stat,
     pub processes: Vec<ProcessRecentAgg>,
+    pub groups: Vec<ProcessGroupRecentAgg>,
+}
+
+/// Time-aligned concurrent program-group aggregate over a raw in-memory slice.
+#[derive(Clone, Debug)]
+pub struct ProcessGroupRecentAgg {
+    pub name: String,
+    pub max_concurrent: usize,
+    pub cpu_w_sum: f64,
+    pub cpu_w_ms: u64,
+    pub cpu_peak: Option<f64>,
+    pub memory_peak: Option<f64>,
+    pub disk_w_sum: f64,
+    pub disk_w_ms: u64,
+    pub disk_bytes_est: u64,
+    pub net_w_sum: f64,
+    pub net_w_ms: u64,
+    pub net_bytes_est: u64,
+    pub net_partial: bool,
+    pub gpu_w_sum: f64,
+    pub gpu_w_ms: u64,
+    pub recorded_ms: u64,
+    pub partial: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -398,6 +423,7 @@ impl RecentBuffer {
             return out;
         }
         let mut procs: BTreeMap<String, ProcessRecentAgg> = BTreeMap::new();
+        let mut groups: BTreeMap<String, ProcessGroupRecentAgg> = BTreeMap::new();
         let expected_span = (end_ms - start_ms) as u64;
 
         for e in &self.entries {
@@ -457,7 +483,25 @@ impl RecentBuffer {
                     }
                 }
                 RawPayload::Processes(rows) => {
+                    #[derive(Default)]
+                    struct TickGroup {
+                        count: usize,
+                        cpu_sum: f64,
+                        cpu_any: bool,
+                        mem_sum: f64,
+                        disk_bps_sum: f64,
+                        disk_bps_any: bool,
+                        disk_bytes_est: u64,
+                        net_bps_sum: f64,
+                        net_bps_any: bool,
+                        net_bytes_est: u64,
+                        net_partial: bool,
+                        gpu_sum: f64,
+                        gpu_any: bool,
+                    }
+
                     let secs = dur_ms as f64 / 1000.0;
+                    let mut tick_groups: BTreeMap<String, TickGroup> = BTreeMap::new();
                     for r in rows {
                         let agg = procs.entry(r.instance_key.clone()).or_insert_with(|| {
                             ProcessRecentAgg {
@@ -485,30 +529,97 @@ impl RecentBuffer {
                         agg.network_partial |= r.network_partial;
                         agg.partial |= clipped;
                         agg.recorded_ms = agg.recorded_ms.saturating_add(dur_ms).min(expected_span);
+
+                        let gname = clean_name(&r.name).into_owned();
+                        let tg = tick_groups.entry(gname).or_default();
+                        tg.count += 1;
+                        tg.net_partial |= r.network_partial;
+
                         if let Some(cpu) = r.cpu_percent {
                             agg.cpu.push(cpu, at_ms);
+                            tg.cpu_sum += cpu;
+                            tg.cpu_any = true;
                         }
                         agg.memory.push(r.memory_bytes as f64, at_ms);
+                        tg.mem_sum += r.memory_bytes as f64;
                         if let Some(bps) = r.disk_bps {
                             agg.disk_bps.push(bps as f64, at_ms);
-                            agg.disk_bytes_est = agg
-                                .disk_bytes_est
-                                .saturating_add((bps as f64 * secs).round() as u64);
+                            let est_bytes = (bps as f64 * secs).round() as u64;
+                            agg.disk_bytes_est = agg.disk_bytes_est.saturating_add(est_bytes);
+                            tg.disk_bps_sum += bps as f64;
+                            tg.disk_bps_any = true;
+                            tg.disk_bytes_est = tg.disk_bytes_est.saturating_add(est_bytes);
                         }
                         if let Some(bps) = r.network_bps {
                             agg.network_bps.push(bps as f64, at_ms);
-                            agg.network_bytes_est = agg
-                                .network_bytes_est
-                                .saturating_add((bps as f64 * secs).round() as u64);
+                            let est_bytes = (bps as f64 * secs).round() as u64;
+                            agg.network_bytes_est = agg.network_bytes_est.saturating_add(est_bytes);
+                            tg.net_bps_sum += bps as f64;
+                            tg.net_bps_any = true;
+                            tg.net_bytes_est = tg.net_bytes_est.saturating_add(est_bytes);
                         }
                         if let Some(gpu) = r.gpu_percent {
                             agg.gpu.push(gpu, at_ms);
+                            tg.gpu_sum += gpu;
+                            tg.gpu_any = true;
                         }
+                    }
+
+                    let w = dur_ms as f64;
+                    for (name, tg) in tick_groups {
+                        let g =
+                            groups
+                                .entry(name.clone())
+                                .or_insert_with(|| ProcessGroupRecentAgg {
+                                    name,
+                                    max_concurrent: 0,
+                                    cpu_w_sum: 0.0,
+                                    cpu_w_ms: 0,
+                                    cpu_peak: None,
+                                    memory_peak: None,
+                                    disk_w_sum: 0.0,
+                                    disk_w_ms: 0,
+                                    disk_bytes_est: 0,
+                                    net_w_sum: 0.0,
+                                    net_w_ms: 0,
+                                    net_bytes_est: 0,
+                                    net_partial: false,
+                                    gpu_w_sum: 0.0,
+                                    gpu_w_ms: 0,
+                                    recorded_ms: 0,
+                                    partial: false,
+                                });
+                        g.max_concurrent = g.max_concurrent.max(tg.count);
+                        if tg.cpu_any {
+                            g.cpu_w_sum += tg.cpu_sum * w;
+                            g.cpu_w_ms = g.cpu_w_ms.saturating_add(dur_ms);
+                            g.cpu_peak = Some(g.cpu_peak.map_or(tg.cpu_sum, |p| p.max(tg.cpu_sum)));
+                        }
+                        g.memory_peak =
+                            Some(g.memory_peak.map_or(tg.mem_sum, |p| p.max(tg.mem_sum)));
+                        if tg.disk_bps_any {
+                            g.disk_w_sum += tg.disk_bps_sum * w;
+                            g.disk_w_ms = g.disk_w_ms.saturating_add(dur_ms);
+                        }
+                        g.disk_bytes_est = g.disk_bytes_est.saturating_add(tg.disk_bytes_est);
+                        if tg.net_bps_any {
+                            g.net_w_sum += tg.net_bps_sum * w;
+                            g.net_w_ms = g.net_w_ms.saturating_add(dur_ms);
+                        }
+                        g.net_bytes_est = g.net_bytes_est.saturating_add(tg.net_bytes_est);
+                        g.net_partial |= tg.net_partial;
+                        if tg.gpu_any {
+                            g.gpu_w_sum += tg.gpu_sum * w;
+                            g.gpu_w_ms = g.gpu_w_ms.saturating_add(dur_ms);
+                        }
+                        g.recorded_ms = g.recorded_ms.saturating_add(dur_ms).min(expected_span);
+                        g.partial |= clipped;
                     }
                 }
             }
         }
         out.processes = procs.into_values().collect();
+        out.groups = groups.into_values().collect();
         out
     }
 }

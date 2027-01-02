@@ -636,7 +636,11 @@ impl HistoryPage {
     fn draw_processes(&mut self, frame: &mut Frame<'_>, area: Rect) {
         let p = palette();
         let total_count = self.total_process_count();
-        let matched_count = self.sorted_processes().len();
+        let (display_total, display_matched) = if self.group_by_name {
+            (self.total_group_count(), self.matched_group_count())
+        } else {
+            (total_count, self.sorted_processes().len())
+        };
         let filtered = !self.filter.is_empty();
         let group_tag = if self.group_by_name {
             format!(" · {}", tr("history.grouped"))
@@ -644,15 +648,15 @@ impl HistoryPage {
             String::new()
         };
 
-        let title = if total_count == 0 {
+        let title = if display_total == 0 {
             format!(" {}{group_tag} ", tr("tabs.processes"))
         } else if filtered {
             format!(
-                " {}{group_tag} ({matched_count}/{total_count}) ",
+                " {}{group_tag} ({display_matched}/{display_total}) ",
                 tr("tabs.processes")
             )
         } else {
-            format!(" {}{group_tag} ({total_count}) ", tr("tabs.processes"))
+            format!(" {}{group_tag} ({display_total}) ", tr("tabs.processes"))
         };
         let block = Block::new()
             .borders(Borders::TOP)
@@ -949,12 +953,6 @@ impl HistoryPage {
             return;
         }
         let warning = match self.status.mode {
-            WriterMode::ReadOnlyOtherWriter => {
-                Some(status_bar::Status::Warning(match self.status.owner_pid {
-                    Some(pid) => msg!("history.status.other_writer_pid", pid = pid),
-                    None => tr("history.status.other_writer").to_owned(),
-                }))
-            }
             WriterMode::ReadOnlyError => Some(status_bar::Status::Error(
                 self.status
                     .last_error
@@ -970,14 +968,6 @@ impl HistoryPage {
             ))),
             _ => None,
         };
-        let range = match (self.known_earliest_ms(), self.known_latest_ms()) {
-            (Some(a), Some(b)) => {
-                let d = needs_date(a, b);
-                format!("{} – {}", fmt_bound_time(a, d), fmt_bound_time(b, d))
-            }
-            _ => tr("history.status.empty").to_owned(),
-        };
-        let storage_bytes = self.status.storage_bytes;
         let filtered = !self.filter.is_empty();
         let matched = self.sorted_processes().len();
         let has_selected = matched > 0;
@@ -1052,13 +1042,7 @@ impl HistoryPage {
             frame,
             ctx,
             &mut self.shortcuts,
-            || {
-                if let Some(fs) = filter_summary {
-                    format!("{fs} · {range} · {}", bytes(storage_bytes))
-                } else {
-                    format!(" {range} · {}", bytes(storage_bytes))
-                }
-            },
+            || filter_summary.unwrap_or_default(),
             &actions,
         );
         if ctx.confirm.is_none()

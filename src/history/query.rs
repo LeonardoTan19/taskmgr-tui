@@ -15,6 +15,8 @@ use std::{
 
 use rusqlite::Connection;
 
+use crate::common::clean_name;
+
 use super::{
     aggregate::floor_window,
     model::{GapReason, Granularity, MetricKind, SpanSet, Stat, SystemFrame},
@@ -118,6 +120,27 @@ pub struct ProcessSnapshotRow {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ProcessGroupStats {
+    pub name: String,
+    /// Peak concurrent instances observed simultaneously in a sample or frame.
+    pub max_concurrent: usize,
+    /// Total distinct process instances belonging to this group in the interval.
+    pub total_instances: usize,
+    pub cpu_avg: Option<f64>,
+    pub cpu_peak: Option<f64>,
+    pub memory_peak: Option<f64>,
+    pub disk_bps: Option<f64>,
+    pub disk_bytes_est: u64,
+    pub network_bps: Option<f64>,
+    pub network_bytes_est: u64,
+    pub network_partial: bool,
+    pub gpu_avg: Option<f64>,
+    pub recorded_ms: u64,
+    pub partial: bool,
+    pub all_exited: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct InstantSnapshot {
     pub time_ms: i64,
     pub end_ms: i64,
@@ -158,6 +181,7 @@ pub struct IntervalStats {
     pub gpu_avg: Option<f64>,
     pub gpu_peak: Option<f64>,
     pub processes: Vec<ProcessSnapshotRow>,
+    pub process_groups: Vec<ProcessGroupStats>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,7 +237,12 @@ impl QueryRunner {
             && let Some(path) = self.db_path.as_deref()
             && path.exists()
         {
-            self.conn = storage::open_ro(path).ok();
+            match storage::open_ro(path) {
+                Ok(conn) => self.conn = Some(conn),
+                Err(err) => {
+                    tracing::warn!(%err, path = %path.display(), "history RO open failed");
+                }
+            }
         }
         self.conn.as_ref()
     }
@@ -224,13 +253,22 @@ impl QueryRunner {
         req: &QueryRequest,
     ) -> QueryResponse {
         let conn = self.ensure_conn();
+        let had_conn = conn.is_some();
         let resp = execute_with_conn(conn, recent, req);
-        // If DB file was replaced or temporarily unreadable, reopen next time.
-        if conn.is_some()
-            && resp.db_range.is_none()
-            && self.db_path.as_deref().is_some_and(|p| !p.exists())
-        {
-            self.conn = None;
+        // If DB file was replaced, removed, or an existing handle returned a
+        // SQL error while the file exists, close so the next query reopens cleanly.
+        if had_conn && resp.db_range.is_none() {
+            let needs_reopen = match self.db_path.as_deref() {
+                Some(p) if !p.exists() => true,
+                Some(_) => self
+                    .conn
+                    .as_ref()
+                    .is_some_and(|c| storage::db_range(c).is_err()),
+                None => false,
+            };
+            if needs_reopen {
+                self.conn = None;
+            }
         }
         resp
     }
@@ -277,10 +315,18 @@ pub fn execute_with_conn(
     let load_end = grid_end.max(end_ms);
 
     let short_frames = conn
-        .and_then(|c| storage::load_frames_only(c, Granularity::Short, load_start, load_end).ok())
+        .and_then(|c| {
+            storage::load_frames_only(c, Granularity::Short, load_start, load_end)
+                .map_err(|err| tracing::warn!(%err, "history short frame query failed"))
+                .ok()
+        })
         .unwrap_or_default();
     let long_frames = conn
-        .and_then(|c| storage::load_frames_only(c, Granularity::Long, load_start, load_end).ok())
+        .and_then(|c| {
+            storage::load_frames_only(c, Granularity::Long, load_start, load_end)
+                .map_err(|err| tracing::warn!(%err, "history long frame query failed"))
+                .ok()
+        })
         .unwrap_or_default();
 
     let (recent_range, raw_points, raw_mem_total) = {
@@ -783,6 +829,8 @@ fn query_interval(
     let mut dropped = 0u64;
     // Keyed by `(session_id, instance_key)` so cross-restart unverified PIDs never merge.
     let mut procs: BTreeMap<(String, String), ProcAccum> = BTreeMap::new();
+    // Keyed by normalized program name for true concurrent per-tick/per-frame aggregation.
+    let mut groups: BTreeMap<String, ProcessGroupAccum> = BTreeMap::new();
 
     let mut touch_bounds = |s: i64, e: i64| {
         actual_start = Some(actual_start.map_or(s, |a| a.min(s)));
@@ -846,6 +894,13 @@ fn query_interval(
                         acc.partial |= p.partial;
                         acc.exited |= p.exited;
                     }
+                    for g in raw.groups {
+                        let key = clean_name(&g.name).into_owned();
+                        let acc = groups
+                            .entry(key.clone())
+                            .or_insert_with(|| ProcessGroupAccum::new(key));
+                        acc.merge_raw(&g);
+                    }
                     if let Some((bs, be)) = raw.spans.bounds() {
                         touch_bounds(bs, be);
                     }
@@ -902,7 +957,7 @@ fn query_interval(
             (Granularity::Short, short_slice),
             (Granularity::Long, long_slice),
         ] {
-            let mut accepted_ids: HashMap<i64, bool> = HashMap::new();
+            let mut accepted_ids: HashMap<i64, (u64, bool)> = HashMap::new();
             let mut rejected_spans: Vec<(i64, i64)> = Vec::new();
             let mut acc_bounds: Option<(i64, i64)> = None;
 
@@ -915,7 +970,7 @@ fn query_interval(
                     continue;
                 }
                 let boundary_overflow = f.window_start_ms < start_ms || f.window_end_ms > end_ms;
-                accepted_ids.insert(id, boundary_overflow);
+                accepted_ids.insert(id, (f.coverage.recorded_ms.max(1), boundary_overflow));
                 acc_bounds = Some(match acc_bounds {
                     Some((lo, hi)) => (lo.min(f.window_start_ms), hi.max(f.window_end_ms)),
                     None => (f.window_start_ms, f.window_end_ms),
@@ -951,13 +1006,37 @@ fn query_interval(
                         merge_proc(&mut procs, session_id, p, false);
                     }
                 }
+                if let Ok(grows) = storage::aggregate_process_groups_for_range(
+                    conn, gran, acc_lo, acc_hi, start_ms, end_ms,
+                ) {
+                    for g in grows {
+                        let key = clean_name(&g.name).into_owned();
+                        let acc = groups
+                            .entry(key.clone())
+                            .or_insert_with(|| ProcessGroupAccum::new(key));
+                        acc.merge_stored(&g);
+                    }
+                }
             } else if let Ok(rows) = storage::load_processes_for_range(conn, gran, start_ms, end_ms)
             {
+                let mut per_frame: HashMap<(i64, String), FrameGroupScratch> = HashMap::new();
                 for (frame_id, session_id, p) in rows {
-                    let Some(&boundary_overflow) = accepted_ids.get(&frame_id) else {
+                    let Some(&(frame_rec_ms, boundary_overflow)) = accepted_ids.get(&frame_id)
+                    else {
                         continue;
                     };
+                    let gname = clean_name(&p.name).into_owned();
+                    per_frame
+                        .entry((frame_id, gname))
+                        .or_insert_with(|| FrameGroupScratch::new(frame_rec_ms))
+                        .push(&p, boundary_overflow);
                     merge_proc(&mut procs, session_id, p, boundary_overflow);
+                }
+                for ((_, name), scratch) in per_frame {
+                    let acc = groups
+                        .entry(name.clone())
+                        .or_insert_with(|| ProcessGroupAccum::new(name));
+                    scratch.fold_into(acc);
                 }
             }
         }
@@ -968,7 +1047,7 @@ fn query_interval(
         partial = true;
     }
 
-    let processes = procs
+    let processes: Vec<ProcessSnapshotRow> = procs
         .into_values()
         .map(|a| ProcessSnapshotRow {
             instance_key: a.instance_key,
@@ -988,6 +1067,48 @@ fn query_interval(
             recorded_ms: a.recorded_ms,
             partial: a.partial || a.recorded_ms < expected_ms,
             exited: a.exited,
+        })
+        .collect();
+
+    let mut group_meta: HashMap<String, (usize, bool)> = HashMap::new();
+    for p in &processes {
+        let key = clean_name(&p.name).into_owned();
+        let entry = group_meta.entry(key).or_insert((0, true));
+        entry.0 += 1;
+        entry.1 &= p.exited;
+    }
+    let process_groups = groups
+        .into_values()
+        .map(|a| {
+            let (total_instances, all_exited) = group_meta
+                .get(&a.name)
+                .copied()
+                .unwrap_or((a.max_concurrent.max(1), false));
+            let recorded_ms = a.recorded_ms.min(expected_ms);
+            let avg_or_none = |sum: f64, w_ms: u64| {
+                if w_ms > 0 {
+                    Some(sum / w_ms as f64)
+                } else {
+                    None
+                }
+            };
+            ProcessGroupStats {
+                name: a.name,
+                max_concurrent: a.max_concurrent.clamp(1, total_instances.max(1)),
+                total_instances,
+                cpu_avg: avg_or_none(a.cpu_w_sum, a.cpu_w_ms),
+                cpu_peak: a.cpu_peak,
+                memory_peak: a.memory_peak,
+                disk_bps: avg_or_none(a.disk_w_sum, a.disk_w_ms),
+                disk_bytes_est: a.disk_bytes_est,
+                network_bps: avg_or_none(a.net_w_sum, a.net_w_ms),
+                network_bytes_est: a.net_bytes_est,
+                network_partial: a.net_partial,
+                gpu_avg: avg_or_none(a.gpu_w_sum, a.gpu_w_ms),
+                recorded_ms,
+                partial: a.partial || recorded_ms < expected_ms,
+                all_exited,
+            }
         })
         .collect();
 
@@ -1013,6 +1134,248 @@ fn query_interval(
         gpu_avg: gpu.avg(),
         gpu_peak: gpu.peak().map(|(v, _)| v),
         processes,
+        process_groups,
+    }
+}
+
+struct ProcessGroupAccum {
+    name: String,
+    max_concurrent: usize,
+    cpu_w_sum: f64,
+    cpu_w_ms: u64,
+    cpu_peak: Option<f64>,
+    memory_peak: Option<f64>,
+    disk_w_sum: f64,
+    disk_w_ms: u64,
+    disk_bytes_est: u64,
+    net_w_sum: f64,
+    net_w_ms: u64,
+    net_bytes_est: u64,
+    net_partial: bool,
+    gpu_w_sum: f64,
+    gpu_w_ms: u64,
+    recorded_ms: u64,
+    partial: bool,
+}
+
+impl ProcessGroupAccum {
+    fn new(name: String) -> Self {
+        Self {
+            name,
+            max_concurrent: 0,
+            cpu_w_sum: 0.0,
+            cpu_w_ms: 0,
+            cpu_peak: None,
+            memory_peak: None,
+            disk_w_sum: 0.0,
+            disk_w_ms: 0,
+            disk_bytes_est: 0,
+            net_w_sum: 0.0,
+            net_w_ms: 0,
+            net_bytes_est: 0,
+            net_partial: false,
+            gpu_w_sum: 0.0,
+            gpu_w_ms: 0,
+            recorded_ms: 0,
+            partial: false,
+        }
+    }
+
+    fn merge_raw(&mut self, g: &super::recent::ProcessGroupRecentAgg) {
+        self.max_concurrent = self.max_concurrent.max(g.max_concurrent);
+        self.cpu_w_sum += g.cpu_w_sum;
+        self.cpu_w_ms = self.cpu_w_ms.saturating_add(g.cpu_w_ms);
+        if let Some(pk) = g.cpu_peak {
+            self.cpu_peak = Some(self.cpu_peak.map_or(pk, |cur| cur.max(pk)));
+        }
+        if let Some(pk) = g.memory_peak {
+            self.memory_peak = Some(self.memory_peak.map_or(pk, |cur| cur.max(pk)));
+        }
+        self.disk_w_sum += g.disk_w_sum;
+        self.disk_w_ms = self.disk_w_ms.saturating_add(g.disk_w_ms);
+        self.disk_bytes_est = self.disk_bytes_est.saturating_add(g.disk_bytes_est);
+        self.net_w_sum += g.net_w_sum;
+        self.net_w_ms = self.net_w_ms.saturating_add(g.net_w_ms);
+        self.net_bytes_est = self.net_bytes_est.saturating_add(g.net_bytes_est);
+        self.net_partial |= g.net_partial;
+        self.gpu_w_sum += g.gpu_w_sum;
+        self.gpu_w_ms = self.gpu_w_ms.saturating_add(g.gpu_w_ms);
+        self.recorded_ms = self.recorded_ms.saturating_add(g.recorded_ms);
+        self.partial |= g.partial;
+    }
+
+    fn merge_stored(&mut self, g: &storage::StoredProcessGroupAgg) {
+        self.max_concurrent = self.max_concurrent.max(g.max_concurrent);
+        self.cpu_w_sum += g.cpu_w_sum;
+        self.cpu_w_ms = self.cpu_w_ms.saturating_add(g.cpu_w_ms);
+        if let Some(pk) = g.cpu_peak {
+            self.cpu_peak = Some(self.cpu_peak.map_or(pk, |cur| cur.max(pk)));
+        }
+        if let Some(pk) = g.memory_peak {
+            self.memory_peak = Some(self.memory_peak.map_or(pk, |cur| cur.max(pk)));
+        }
+        self.disk_w_sum += g.disk_w_sum;
+        self.disk_w_ms = self.disk_w_ms.saturating_add(g.disk_w_ms);
+        self.disk_bytes_est = self.disk_bytes_est.saturating_add(g.disk_bytes_est);
+        self.net_w_sum += g.net_w_sum;
+        self.net_w_ms = self.net_w_ms.saturating_add(g.net_w_ms);
+        self.net_bytes_est = self.net_bytes_est.saturating_add(g.net_bytes_est);
+        self.net_partial |= g.net_partial;
+        self.gpu_w_sum += g.gpu_w_sum;
+        self.gpu_w_ms = self.gpu_w_ms.saturating_add(g.gpu_w_ms);
+        self.recorded_ms = self.recorded_ms.saturating_add(g.recorded_ms);
+        self.partial |= g.partial;
+    }
+}
+
+struct FrameGroupScratch {
+    frame_rec_ms: u64,
+    inst_count: usize,
+    live_count: usize,
+    sum_rec: u64,
+    cpu_w_sum: f64,
+    has_cpu: bool,
+    cpu_max_sum: f64,
+    cpu_max_one: Option<f64>,
+    cpu_max_live: f64,
+    cpu_max_w: f64,
+    mem_max_sum: f64,
+    mem_max_one: Option<f64>,
+    mem_max_live: f64,
+    mem_max_w: f64,
+    disk_w_sum: f64,
+    has_disk: bool,
+    disk_bytes_est: u64,
+    net_w_sum: f64,
+    has_net: bool,
+    net_bytes_est: u64,
+    net_partial: bool,
+    gpu_w_sum: f64,
+    has_gpu: bool,
+    partial: bool,
+}
+
+impl FrameGroupScratch {
+    fn new(frame_rec_ms: u64) -> Self {
+        Self {
+            frame_rec_ms: frame_rec_ms.max(1),
+            inst_count: 0,
+            live_count: 0,
+            sum_rec: 0,
+            cpu_w_sum: 0.0,
+            has_cpu: false,
+            cpu_max_sum: 0.0,
+            cpu_max_one: None,
+            cpu_max_live: 0.0,
+            cpu_max_w: 0.0,
+            mem_max_sum: 0.0,
+            mem_max_one: None,
+            mem_max_live: 0.0,
+            mem_max_w: 0.0,
+            disk_w_sum: 0.0,
+            has_disk: false,
+            disk_bytes_est: 0,
+            net_w_sum: 0.0,
+            has_net: false,
+            net_bytes_est: 0,
+            net_partial: false,
+            gpu_w_sum: 0.0,
+            has_gpu: false,
+            partial: false,
+        }
+    }
+
+    fn push(&mut self, p: &super::model::ProcessFrame, extra_partial: bool) {
+        let rec = p.recorded_ms.max(1);
+        let rec_f = rec as f64;
+        self.inst_count += 1;
+        if !p.exited {
+            self.live_count += 1;
+        }
+        self.sum_rec = self.sum_rec.saturating_add(rec);
+        if let Some(avg) = p.cpu.avg() {
+            self.cpu_w_sum += avg * rec_f;
+            self.has_cpu = true;
+        }
+        if let Some((pk, _)) = p.cpu.peak() {
+            self.cpu_max_sum += pk;
+            self.cpu_max_one = Some(self.cpu_max_one.map_or(pk, |cur| cur.max(pk)));
+            if !p.exited {
+                self.cpu_max_live += pk;
+            }
+            self.cpu_max_w += pk * rec_f;
+        }
+        if let Some((pk, _)) = p.memory.peak() {
+            self.mem_max_sum += pk;
+            self.mem_max_one = Some(self.mem_max_one.map_or(pk, |cur| cur.max(pk)));
+            if !p.exited {
+                self.mem_max_live += pk;
+            }
+            self.mem_max_w += pk * rec_f;
+        }
+        if let Some(avg) = p.disk_bps.avg() {
+            self.disk_w_sum += avg * rec_f;
+            self.has_disk = true;
+        }
+        self.disk_bytes_est = self.disk_bytes_est.saturating_add(p.disk_bytes_est);
+        if let Some(avg) = p.network_bps.avg() {
+            self.net_w_sum += avg * rec_f;
+            self.has_net = true;
+        }
+        self.net_bytes_est = self.net_bytes_est.saturating_add(p.network_bytes_est);
+        self.net_partial |= p.network_partial;
+        if let Some(avg) = p.gpu.avg() {
+            self.gpu_w_sum += avg * rec_f;
+            self.has_gpu = true;
+        }
+        self.partial |= p.partial || extra_partial;
+    }
+
+    fn fold_into(self, acc: &mut ProcessGroupAccum) {
+        let group_dur = self.frame_rec_ms.min(self.sum_rec.max(1));
+        let conc = 1usize
+            .max(self.live_count)
+            .max(self.sum_rec.div_ceil(group_dur) as usize);
+        acc.max_concurrent = acc.max_concurrent.max(conc);
+        if self.has_cpu {
+            acc.cpu_w_sum += self.cpu_w_sum;
+            acc.cpu_w_ms = acc.cpu_w_ms.saturating_add(group_dur);
+        }
+        if let Some(one) = self.cpu_max_one {
+            let pk = if conc >= self.inst_count {
+                self.cpu_max_sum
+            } else {
+                one.max(self.cpu_max_live)
+                    .max(self.cpu_max_w / group_dur as f64)
+            };
+            acc.cpu_peak = Some(acc.cpu_peak.map_or(pk, |cur| cur.max(pk)));
+        }
+        if let Some(one) = self.mem_max_one {
+            let pk = if conc >= self.inst_count {
+                self.mem_max_sum
+            } else {
+                one.max(self.mem_max_live)
+                    .max(self.mem_max_w / group_dur as f64)
+            };
+            acc.memory_peak = Some(acc.memory_peak.map_or(pk, |cur| cur.max(pk)));
+        }
+        if self.has_disk {
+            acc.disk_w_sum += self.disk_w_sum;
+            acc.disk_w_ms = acc.disk_w_ms.saturating_add(group_dur);
+        }
+        acc.disk_bytes_est = acc.disk_bytes_est.saturating_add(self.disk_bytes_est);
+        if self.has_net {
+            acc.net_w_sum += self.net_w_sum;
+            acc.net_w_ms = acc.net_w_ms.saturating_add(group_dur);
+        }
+        acc.net_bytes_est = acc.net_bytes_est.saturating_add(self.net_bytes_est);
+        acc.net_partial |= self.net_partial;
+        if self.has_gpu {
+            acc.gpu_w_sum += self.gpu_w_sum;
+            acc.gpu_w_ms = acc.gpu_w_ms.saturating_add(group_dur);
+        }
+        acc.recorded_ms = acc.recorded_ms.saturating_add(group_dur);
+        acc.partial |= self.partial;
     }
 }
 
