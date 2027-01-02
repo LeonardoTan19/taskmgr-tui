@@ -73,6 +73,10 @@ pub trait Page {
 pub enum FilterAction {
     Begin,
     Edit(crate::ui::TextEdit),
+    PreviousSuggestion,
+    NextSuggestion,
+    Complete,
+    PickSuggestion(usize),
     Apply,
     Cancel,
     Clear,

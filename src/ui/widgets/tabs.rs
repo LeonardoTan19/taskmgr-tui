@@ -86,31 +86,31 @@ pub fn search_box(screen: Rect, ctx: &PageCtx<'_>) -> Rect {
     Rect::new(screen.x + x, screen.y, width, 1)
 }
 
-pub fn search(
+pub fn search<R: crate::query::field::Searchable>(
     frame: &mut Frame<'_>,
     area: Rect,
-    value: &str,
-    draft: Option<&super::editor::TextInput>,
+    filter: &super::filter::FilterState<R>,
 ) {
     use super::editor::{Keep, clip};
     let width = area.width.saturating_sub(4).into();
-    let text = if let Some(input) = draft {
-        input.render(width)
-    } else if value.is_empty() {
+    let mut line = Line::from(" ⌕  ".fg(palette().accent));
+    let text = if let Some(input) = &filter.draft {
+        filter.render_input(input, width, frame.area())
+    } else if filter.is_empty() {
         let key = crate::config::keys::Binding::Filter.label();
-        clip(format!("{}  [{key}]", tr("app.search")), width, Keep::Start)
+        clip(format!("{}  [{key}]", tr("app.search")), width, Keep::Start).into()
     } else {
-        clip(value.into(), width, Keep::Start)
+        clip(filter.text().into(), width, Keep::Start).into()
     };
-    let line = Line::from(vec![" ⌕  ".fg(palette().accent), Span::raw(text)]);
+    line.spans.extend(text.spans);
     frame.render_widget(
-        Paragraph::new(line)
-            .bg(palette().selection)
-            .fg(if draft.is_some() || !value.is_empty() {
+        Paragraph::new(line).bg(palette().selection).fg(
+            if filter.draft.is_some() || !filter.is_empty() {
                 theme::TEXT
             } else {
                 theme::MUTED
-            }),
+            },
+        ),
         area,
     );
 }

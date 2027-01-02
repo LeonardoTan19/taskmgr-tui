@@ -29,6 +29,27 @@ fn compound_query_preserves_missing_cpu_and_uses_bytes() {
     })
     .collect::<Vec<_>>();
     snapshot.processes.data = Some(rows.into());
+    for (expr, expected) in [
+        (
+            "work && memory>=1KiB && (cpu>=0% || memory>=1025)",
+            vec![2, 3, 4],
+        ),
+        ("cpu!=0", vec![4, 5]),
+        ("NOT cpu=0", vec![1, 3, 4, 5]),
+        ("pid=1 OR pid=2 AND cpu>0", vec![1]),
+        ("(pid=1 OR pid=2) AND cpu>0", vec![]),
+    ] {
+        let query = Query::new(expr);
+        assert_eq!(
+            snapshot
+                .processes
+                .query(&query)
+                .map(|r| r.key.pid)
+                .collect::<Vec<_>>(),
+            expected,
+            "{expr}"
+        );
+    }
     let filter = Query::all(vec![
         Query::new("WORK"),
         Query::new("memory>=1KiB"),

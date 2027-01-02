@@ -94,6 +94,10 @@ impl TextInput {
         &self.text
     }
 
+    pub fn parts(&self) -> (&str, &str) {
+        self.text.split_at(self.cursor)
+    }
+
     pub fn into_text(self) -> String {
         self.text
     }
@@ -146,8 +150,13 @@ impl TextInput {
         if width == 0 {
             return String::new();
         }
-        let (before, after) = self.text.split_at(self.cursor);
-        let remaining = width - 1;
+        let (before, after) = self.render_parts(width);
+        format!("{before}▏{after}")
+    }
+
+    pub(super) fn render_parts(&self, width: usize) -> (String, String) {
+        let (before, after) = self.parts();
+        let remaining = width.saturating_sub(1);
         let right = Span::raw(after).width().min(remaining / 2);
         let before = clip(before.to_owned(), remaining - right, Keep::End);
         let after = clip(
@@ -155,7 +164,7 @@ impl TextInput {
             remaining - Span::raw(&before).width(),
             Keep::Start,
         );
-        format!("{before}▏{after}")
+        (before, after)
     }
 }
 

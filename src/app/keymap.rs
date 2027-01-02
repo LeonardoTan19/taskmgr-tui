@@ -49,6 +49,9 @@ pub fn map(key: KeyEvent, confirming: bool, pages: &Pages) -> Option<Action> {
         InputLayer::Filter => {
             let plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
             let edit = match key.code {
+                KeyCode::Tab if key.modifiers.is_empty() => FilterAction::Complete,
+                KeyCode::Up if plain => FilterAction::PreviousSuggestion,
+                KeyCode::Down if plain => FilterAction::NextSuggestion,
                 KeyCode::Enter if plain => FilterAction::Apply,
                 KeyCode::Esc if plain => FilterAction::Cancel,
                 _ => FilterAction::Edit(crate::ui::TextEdit::from_key(key)?),
@@ -105,6 +108,9 @@ pub fn click(control: crate::ui::Control, confirming: bool, pages: &Pages) -> Op
     Some(match (pages.input_layer(confirming), control) {
         (Confirmation, Accept) if pages.confirm_visible() => Action::Confirm,
         (Confirmation, Cancel) => Action::Cancel,
+        (Filter, Suggestion(index)) => {
+            Action::Navigate(PageAction::Filter(FilterAction::PickSuggestion(index)))
+        }
         (Filter, Accept) => Action::Navigate(PageAction::Filter(FilterAction::Apply)),
         (Filter, Cancel) => Action::Navigate(PageAction::Filter(FilterAction::Cancel)),
         (Page | Settings(Some(keys::Focus::Settings)), Select(tab)) => Action::Select(tab),

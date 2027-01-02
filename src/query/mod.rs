@@ -4,6 +4,10 @@ pub mod field;
 use field::{Accessor, Field, Searchable};
 use std::borrow::Cow;
 
+pub(crate) mod syntax;
+use std::sync::Arc;
+pub(crate) use syntax::split_condition;
+
 fn matches_text<R: Searchable>(row: &R, needle: &str, alias: Option<&Field<R>>) -> bool {
     R::FIELDS.iter().chain(alias).any(|(_, field)| match field {
         Accessor::Text(get) => get(row).is_some_and(|v| contains(&v, needle)),
@@ -29,6 +33,8 @@ fn contains(field: &str, needle: &str) -> bool {
     }
 }
 
+// None means the field is missing, distinct from a non-matching value.
+type FieldTest<R> = Box<dyn Fn(&R) -> Option<bool> + Send + Sync>;
 type Predicate<R> = Box<dyn Fn(&R) -> bool + Send + Sync>;
 
 /// A compiled predicate over a row. The caller owns any editing or display text.
@@ -55,53 +61,65 @@ impl<R: Searchable> Query<R> {
     }
 
     fn compile(text: &str, alias: Option<Field<R>>) -> Self {
-        if text.is_empty() {
-            return Self::default();
-        }
-        let predicate = Self::condition(text, alias.as_ref()).unwrap_or_else(|| {
-            let needle = text.to_lowercase();
-            Box::new(move |row: &R| matches_text(row, &needle, alias.as_ref()))
-        });
-        Self(Some(predicate))
+        let alias = alias.map(Arc::new);
+        Self::parse(text, alias.clone()).unwrap_or_else(|_| Self::keyword(text, alias))
     }
 
-    #[cfg(feature = "query")]
+    fn keyword(text: &str, alias: Option<Arc<Field<R>>>) -> Self {
+        let needle = text.to_lowercase();
+        Self(Some(Box::new(move |row| {
+            matches_text(row, &needle, alias.as_deref())
+        })))
+    }
+
+    pub(crate) fn error(text: &str) -> Option<usize> {
+        Self::parse(text, None).err()
+    }
+
+    fn parse(text: &str, alias: Option<Arc<Field<R>>>) -> Result<Self, usize> {
+        syntax::parse(text, |atom| {
+            if let Some((name, op, value)) = split_condition(atom) {
+                let mut fields = R::FIELDS
+                    .iter()
+                    .chain(R::NAMED_ONLY)
+                    .chain(alias.as_deref())
+                    .filter(|(id, _)| id.eq_ignore_ascii_case(name))
+                    .peekable();
+                if fields.peek().is_some() {
+                    let value = syntax::unquote(value)?;
+                    if value.is_empty() {
+                        return None;
+                    }
+                    let tests: Vec<_> = fields
+                        .filter_map(|(_, field)| field.compile(op, &value))
+                        .collect();
+                    tests.first()?;
+                    let negative = syntax::operator(op).starts_with('!');
+                    // A match on either endpoint or any status alias rules out inequality.
+                    return Some(Self(Some(Box::new(move |row| {
+                        let mut results = tests.iter().filter_map(|test| test(row)).peekable();
+                        results.peek().is_some() && results.any(|matched| matched) != negative
+                    }))));
+                }
+            }
+            Some(Self::keyword(&syntax::unquote(atom)?, alias.clone()))
+        })
+    }
+
+    fn negated(self) -> Self {
+        Self(Some(Box::new(move |row| !self.matches(row))))
+    }
+
     pub fn all(parts: Vec<Self>) -> Self {
         Self(Some(Box::new(move |row| {
             parts.iter().all(|p| p.matches(row))
         })))
     }
 
-    #[cfg(feature = "query")]
     pub fn any(parts: Vec<Self>) -> Self {
         Self(Some(Box::new(move |row| {
             parts.iter().any(|p| p.matches(row))
         })))
-    }
-
-    fn condition(text: &str, alias: Option<&Field<R>>) -> Option<Predicate<R>> {
-        let split = text.find([':', '=', '<', '>'])?;
-        let (name, rest) = text.split_at(split);
-        let op = [">=", "<=", ">", "<", "=", ":"]
-            .into_iter()
-            .find(|op| rest.starts_with(op))?;
-        let value = rest[op.len()..].trim();
-        if value.is_empty() {
-            return None;
-        }
-        let mut fields = R::FIELDS
-            .iter()
-            .chain(R::NAMED_ONLY)
-            .chain(alias)
-            .filter(|(id, _)| id.eq_ignore_ascii_case(name.trim()))
-            .filter_map(|(_, field)| field.compile(op, value))
-            .peekable();
-        let first = fields.next()?;
-        if fields.peek().is_none() {
-            return Some(first);
-        }
-        let all: Vec<_> = std::iter::once(first).chain(fields).collect();
-        Some(Box::new(move |row| all.iter().any(|test| test(row))))
     }
 
     pub fn matches(&self, row: &R) -> bool {
@@ -110,24 +128,21 @@ impl<R: Searchable> Query<R> {
 }
 
 impl<R: 'static> Accessor<R> {
-    fn compile(&self, op: &'static str, value: &str) -> Option<Predicate<R>> {
+    fn compile(&self, op: &str, value: &str) -> Option<FieldTest<R>> {
+        let op = self.unit().resolve(op)?;
         match *self {
-            Self::Text(get) if matches!(op, ":" | "=") => {
+            Self::Text(get) => {
                 let needle = value.to_lowercase();
                 Some(Box::new(move |row| {
-                    get(row).is_some_and(|s| {
-                        if op == ":" {
-                            contains(&s, &needle)
-                        } else {
-                            s.to_lowercase() == needle
-                        }
+                    get(row).map(|s| match op {
+                        ":" | "!:" => contains(&s, &needle),
+                        "^=" => s.to_lowercase().starts_with(&needle),
+                        "$=" => s.to_lowercase().ends_with(&needle),
+                        _ => s.to_lowercase() == needle,
                     })
                 }))
             }
-            Self::Identifier(get) if matches!(op, ":" | "=") => {
-                let id = value.parse().ok()?;
-                Some(Box::new(move |row| get(row) == Some(id)))
-            }
+            Self::Identifier(get) => Some(comparison(get, op, value.parse().ok()?)),
             Self::Percent(get) => {
                 let n: f32 = value
                     .strip_suffix('%')
@@ -138,7 +153,6 @@ impl<R: 'static> Accessor<R> {
                 n.is_finite().then(|| comparison(get, op, n))
             }
             Self::Bytes(get) => Some(comparison(get, op, parse_bytes(value)?)),
-            _ => None,
         }
     }
 }
@@ -147,9 +161,9 @@ fn comparison<R: 'static, T: PartialOrd + Send + Sync + 'static>(
     get: fn(&R) -> Option<T>,
     op: &'static str,
     n: T,
-) -> Predicate<R> {
+) -> FieldTest<R> {
     Box::new(move |row| {
-        get(row).is_some_and(|v| match op {
+        get(row).map(|v| match op {
             ">" => v > n,
             ">=" => v >= n,
             "<" => v < n,
@@ -159,7 +173,7 @@ fn comparison<R: 'static, T: PartialOrd + Send + Sync + 'static>(
     })
 }
 
-fn parse_bytes(value: &str) -> Option<u64> {
+pub(crate) fn parse_bytes(value: &str) -> Option<u64> {
     let split = value
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(value.len());
@@ -176,4 +190,92 @@ fn parse_bytes(value: &str) -> Option<u64> {
         _ => return None,
     };
     amount.parse::<u64>().ok()?.checked_mul(1 << shift)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{Entry, EntryStatus, ProcessRow, ServiceState};
+
+    fn sample() -> Entry {
+        Entry {
+            name: "Éditeur AND (worker)".into(),
+            detail: r#"C:\工具\file "a" || b"#.into(),
+            change: None,
+            status: EntryStatus::Service {
+                state: ServiceState::Running,
+                native: Some("active".into()),
+            },
+        }
+    }
+
+    #[test]
+    fn boolean_precedence_grouping_and_quotes() {
+        let row = sample();
+        for (expr, expected) in [
+            ("worker OR absent AND missing", true),
+            ("(worker OR absent) AND missing", false),
+            ("!(absent||missing)&&!!worker", true),
+            ("not worker and missing OR active", true),
+            ("NOT (name:worker OR status=stopped)", false),
+            (r#"name contains "AND (worker)" && status!=stopped"#, true),
+            (
+                r#"name="Éditeur AND (worker)" and detail contains "\"a\" || b""#,
+                true,
+            ),
+            (r#""AND (worker)" && detail^="C:\工具""#, true),
+            ("name not contains WORKER", false),
+            ("name NOT   CONTAINS worker", false),
+            ("name!:guest && name!=worker", true),
+            ("name startsWith éDI && detail ENDSWITH b", true),
+            (r#"name^=é && name$="er)""#, true),
+            ("status!=running", false),
+            ("status!:act", false),
+            ("status!=failed AND worker", true),
+        ] {
+            assert_eq!(Query::<Entry>::error(expr), None, "{expr}");
+            assert_eq!(Query::new(expr).matches(&row), expected, "{expr}");
+        }
+        for (expr, expected) in [
+            ("status!=运行中", false),
+            ("status=运行中 AND name:worker", true),
+        ] {
+            let q = Query::with_text_alias(expr, Entry::STATUS, |_| Some("运行中".into()));
+            assert_eq!(q.matches(&row), expected);
+        }
+    }
+
+    #[test]
+    fn invalid_expressions_are_reported_without_panics() {
+        for bad in [
+            "()",
+            "foo AND",
+            "OR foo",
+            "a && || b",
+            "(abc",
+            "abc)",
+            "NOT",
+            "name:\"abc",
+            "cpu>=bad",
+            "pid>3",
+            "memory^=1",
+            "pid contains 1",
+            "cpu!:10",
+            "memory>16EiB",
+            "name:",
+        ] {
+            assert!(Query::<ProcessRow>::error(bad).is_some(), "{bad}");
+        }
+        let deep = format!("{}x{}", "(".repeat(1000), ")".repeat(1000));
+        assert!(Query::<ProcessRow>::error(&deep).is_some());
+        for good in [
+            "[::1]:53",
+            ":8080",
+            "C:\\Windows",
+            "pid!=7 && (memory>1KiB || cpu<2%)",
+            "worker AND NOT user:root",
+        ] {
+            assert!(Query::<ProcessRow>::error(good).is_none(), "{good}");
+        }
+    }
 }

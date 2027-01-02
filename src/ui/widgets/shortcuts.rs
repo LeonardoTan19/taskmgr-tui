@@ -13,6 +13,7 @@ use ratatui::{
 pub enum Control {
     Key(B),
     Select(crate::ui::Tab),
+    Suggestion(usize),
     Accept,
     Cancel,
 }
@@ -36,6 +37,10 @@ impl Shortcuts {
             return true;
         }
         false
+    }
+
+    pub(super) fn suggestion(&mut self, area: Rect, index: usize) {
+        self.buttons.push((area, Control::Suggestion(index)));
     }
 
     pub fn add(&mut self, area: Rect, binding: B) {
@@ -246,32 +251,35 @@ impl Shortcuts {
         frame.render_widget(no.fg(palette().accent).bold(), right);
     }
 
-    pub fn editor(
+    pub fn editor<R: crate::query::field::Searchable>(
         &mut self,
         frame: &mut Frame<'_>,
         status: Rect,
         keys: Rect,
+        filter: &super::filter::FilterState<R>,
         input: &super::editor::TextInput,
     ) {
         if !status.is_empty() {
             let prefix = msg!("filter.edit", input = "");
             let width = usize::from(status.width).saturating_sub(Span::raw(&prefix).width());
+            let mut line = Line::from(prefix);
+            line.spans
+                .extend(filter.render_input(input, width, frame.area()).spans);
             frame.render_widget(
-                Paragraph::new(format!("{prefix}{}", input.render(width)))
+                Paragraph::new(line)
                     .bg(palette().panel)
                     .fg(palette().accent),
                 status,
             );
         }
-        self.render(
-            frame,
-            keys,
-            &[
-                ("Enter".into(), tr("actions.apply"), Control::Accept),
-                ("Esc".into(), tr("actions.cancel"), Control::Cancel),
-            ],
-            &[],
-        );
+        let actions = [
+            ("Enter".into(), tr("actions.apply"), Control::Accept),
+            ("Esc".into(), tr("actions.cancel"), Control::Cancel),
+        ];
+        let hint = filter.completion_hint(frame.area()).filter(|hint| {
+            actions.iter().map(size).sum::<usize>() + size(hint) <= usize::from(keys.width)
+        });
+        self.render(frame, keys, &actions, hint.as_slice());
     }
 
     /// Only expose actions offered by the current page for the displayed target.

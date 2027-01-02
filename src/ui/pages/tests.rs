@@ -31,10 +31,15 @@ fn filter_editor_owns_the_entire_status_line() {
                 .to_owned()
         };
         assert_eq!(status(&mut pages), ctx.message.unwrap());
+        let empty = match tab {
+            Domain::Processes => "Filter ▏pid=  Tab ↑↓",
+            Domain::Network => "Filter ▏protocol:  Tab ↑↓",
+            _ => "Filter ▏name:  Tab ↑↓",
+        };
         for (action, expected) in [
-            (FilterAction::Begin, "Filter ▏"),
+            (FilterAction::Begin, empty),
             (FilterAction::Edit(TextEdit::Insert('a')), "Filter a▏"),
-            (FilterAction::Edit(TextEdit::Backspace), "Filter ▏"),
+            (FilterAction::Edit(TextEdit::Backspace), empty),
             (FilterAction::Cancel, ctx.message.unwrap()),
         ] {
             pages.handle(PageAction::Filter(action), &ctx);
@@ -831,4 +836,51 @@ fn performance_and_tables_share_a_blank_underlined_spacer() {
             assert_eq!(cell.underline_color, crate::ui::theme::RULE);
         }
     }
+}
+
+#[test]
+fn filter_suggestions_follow_the_editor_and_keep_selection_across_resizes() {
+    use crate::{
+        collect::Snapshot,
+        ui::{Control, FilterAction::*, theme::palette},
+    };
+    let snapshot = Snapshot::default();
+    let ctx = PageCtx::test(&snapshot);
+    let mut pages = Pages::default();
+    let mut wide = test_terminal(100, 24);
+    let mut bottom = test_terminal(60, 14);
+    let mut short = test_terminal(60, 13);
+    pages.show(&mut wide, &ctx);
+    for action in [Begin, Edit(TextEdit::Insert('m')), NextSuggestion] {
+        pages.handle(PageAction::Filter(action), &ctx);
+    }
+    pages.show(&mut wide, &ctx);
+    let buf = wide.backend().buffer();
+    assert_eq!(buf[(27, 2)].fg, palette().accent);
+    assert_eq!(buf[(33, 2)].fg, palette().secondary);
+    assert_eq!(buf[(27, 2)].bg, palette().selection);
+    assert!(wide.backend().to_string().contains("› memory> "));
+    let click = |x, y| mouse(MouseEventKind::Down(Left), x, y);
+    assert_eq!(pages.shortcut(click(28, 2)), Some(Control::Suggestion(1)));
+    assert_eq!(pages.shortcut(click(28, 3)), Some(Control::Suggestion(2)));
+    assert_eq!(pages.shortcut(click(28, 4)), Some(Control::Accept));
+    pages.handle(PageAction::Filter(NextSuggestion), &ctx);
+    pages.show(&mut wide, &ctx);
+    assert_eq!(pages.shortcut(click(28, 1)), Some(Control::Suggestion(1)));
+    assert_eq!(pages.shortcut(click(28, 3)), Some(Control::Suggestion(3)));
+    assert!(wide.backend().to_string().contains("↑↓ 3/7  Tab"));
+    pages.show(&mut short, &ctx);
+    assert!(short.backend().to_string().contains("m▏emory<=  Tab ↑↓"));
+    assert_eq!(pages.shortcut(click(28, 2)), Some(Control::Accept));
+    pages.show(&mut bottom, &ctx);
+    assert_eq!(pages.shortcut(click(2, 8)), Some(Control::Accept));
+    assert_eq!(pages.shortcut(click(2, 9)), Some(Control::Suggestion(1)));
+    assert_eq!(pages.shortcut(click(2, 11)), Some(Control::Suggestion(3)));
+    pages.handle(PageAction::Filter(PreviousSuggestion), &ctx);
+    pages.show(&mut bottom, &ctx);
+    assert_eq!(pages.shortcut(click(2, 9)), Some(Control::Suggestion(0)));
+    pages.handle(PageAction::Filter(PickSuggestion(0)), &ctx);
+    pages.show(&mut bottom, &ctx);
+    assert!(bottom.backend().to_string().contains("memory>=▏"));
+    assert!(bottom.backend().to_string().contains("memory>=512MiB"));
 }

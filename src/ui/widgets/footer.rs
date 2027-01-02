@@ -50,8 +50,9 @@ impl Footer {
         let keys = self.keys;
         let search = filter.draw_search(frame, ctx);
         if let Some(input) = &filter.draft {
-            shortcuts.editor(frame, self.status, keys, input);
+            shortcuts.editor(frame, self.status, keys, filter, input);
             shortcuts.editor_area = search.unwrap_or(self.status);
+            filter.draw_suggestions(frame, shortcuts);
             return None;
         }
         let mut hints = Vec::new();

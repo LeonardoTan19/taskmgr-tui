@@ -281,6 +281,45 @@ fn freezes_hidden_children_and_rejects_unverifiable_batches() {
 }
 
 #[test]
+fn filter_completion_stays_in_the_editor_until_applied() {
+    use crossterm::event::KeyCode::*;
+    let mut state = State::default();
+    let data = family(1);
+    draw(&mut state, data.clone(), 100);
+    for key in [Char('f'), Char('p'), Down] {
+        press(&mut state, key);
+    }
+    assert!(render_snapshot(&mut state, &data, 100).contains("p▏pid=  Tab ↑↓"));
+    for key in [Up, Tab, Char('9')] {
+        press(&mut state, key);
+    }
+    assert!(render_snapshot(&mut state, &data, 79).contains("pid=9▏"));
+    assert!(state.pages.processes.selected(&state.displayed).is_some());
+    press(&mut state, Enter);
+    assert!(state.pages.processes.selected(&state.displayed).is_none());
+}
+
+#[test]
+fn clicking_a_suggestion_fills_the_draft_without_applying_it() {
+    use crate::ui::testing::mouse;
+    use crossterm::event::{KeyCode::*, MouseButton, MouseEventKind};
+    let mut state = State::default();
+    let data = family(1);
+    draw(&mut state, data.clone(), 60);
+    press(&mut state, Char('f'));
+    press(&mut state, Char('p'));
+    draw(&mut state, data.clone(), 60);
+    let event = mouse(MouseEventKind::Down(MouseButton::Left), 3, 13);
+    let button = state.pages.shortcut(event).unwrap();
+    let action = crate::app::keymap::click(button, false, &state.pages).unwrap();
+    state.dispatch(action, false);
+    assert!(render_snapshot(&mut state, &data, 60).contains("ppid=▏"));
+    press(&mut state, Esc);
+    press(&mut state, Char('f'));
+    assert!(render_snapshot(&mut state, &data, 60).contains("▏pid="));
+}
+
+#[test]
 fn filter_captures_global_and_destructive_shortcuts() {
     use crossterm::event::KeyCode::*;
     let mut state = State::default();
