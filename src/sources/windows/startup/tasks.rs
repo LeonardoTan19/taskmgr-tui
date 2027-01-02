@@ -164,7 +164,7 @@ fn default_process_page_skips_startup_powershell() {
     let points = settings.history_points;
     let sampler = Sampler::start(sampling, points).unwrap();
     let store = sampler.store();
-    let switch = |page| sampler.configure(sampling, points, page, false, true, (None, false));
+    let switch = |page| sampler.configure(sampling, points, page, true, (None, false));
     let idle = || {
         let before = store.view().processes.sampled_at;
         std::thread::sleep(Duration::from_secs(5));

@@ -40,11 +40,13 @@ fn gpu_idle_resume() {
     let plan = Schedule {
         sampling,
         active: Domain::Processes,
+        history: HistoryDemand::default(),
     };
     let gpu = Sampler::gpu_worker(plan, &store, 60).unwrap();
     let sampler = Sampler {
         store: store.clone(),
         workers: vec![gpu],
+        history: std::cell::Cell::new(HistoryDemand::default()),
     };
     let switch = |page| sampler.configure(sampling, 60, page, true, (None, false));
     let history = || store.frame_view().gpus.history;
