@@ -613,29 +613,45 @@ fn overlap_between_tiers_never_double_counts() {
 
 #[test]
 fn single_writer_lock_releases_on_disable_and_corrupt_db_stays_untouched() {
+    let wait_for = |svc: &HistoryService, pred: &dyn Fn(&super::model::HistoryStatus) -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = svc.status();
+            if pred(&status) {
+                return status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for history status, last={status:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let pid = std::process::id();
     let dir = temp_dir("lock");
     let db = dir.join("history.sqlite");
     let cfg = HistoryConfig::default();
     let svc1 = HistoryService::start_at(Some(db.clone()), cfg);
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(svc1.status().mode, WriterMode::Writing);
+    wait_for(&svc1, &|s| {
+        s.mode == WriterMode::Writing && s.owner_pid == Some(pid)
+    });
 
     let svc2 = HistoryService::start_at(Some(db.clone()), cfg);
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(svc2.status().mode, WriterMode::ReadOnlyOtherWriter);
-    assert_eq!(svc2.status().owner_pid, Some(std::process::id()));
+    let svc2_status = wait_for(&svc2, &|s| s.mode == WriterMode::ReadOnlyOtherWriter);
+    assert_eq!(svc2_status.owner_pid, Some(pid));
 
     // Disabling history on svc1 releases the writer lock so svc3 can take over.
     svc1.reconfigure(HistoryConfig {
         enabled: false,
         ..cfg
     });
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(svc1.status().mode, WriterMode::Disabled);
+    wait_for(&svc1, &|s| s.mode == WriterMode::Disabled);
 
     let svc3 = HistoryService::start_at(Some(db.clone()), cfg);
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(svc3.status().mode, WriterMode::Writing);
+    wait_for(&svc3, &|s| {
+        s.mode == WriterMode::Writing && s.owner_pid == Some(pid)
+    });
 
     svc3.shutdown();
     svc2.shutdown();
@@ -648,8 +664,7 @@ fn single_writer_lock_releases_on_disable_and_corrupt_db_stays_untouched() {
     let garbage = b"not a valid sqlite database file at all!!!";
     fs::write(&db, garbage).unwrap();
     let svc = HistoryService::start_at(Some(db.clone()), cfg);
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(svc.status().mode, WriterMode::ReadOnlyError);
+    wait_for(&svc, &|s| s.mode == WriterMode::ReadOnlyError);
     assert_eq!(fs::read(&db).unwrap(), garbage);
     svc.shutdown();
     let _ = fs::remove_dir_all(&dir);

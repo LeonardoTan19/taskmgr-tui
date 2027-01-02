@@ -100,8 +100,11 @@ fn try_lock_exclusive(file: &File) -> io::Result<bool> {
         Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
         System::IO::OVERLAPPED,
     };
+    // Lock a byte well past the PID text at offset 0 so other instances can
+    // still read the owner PID on Windows, where byte-range locks are mandatory.
     let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-    // SAFETY: valid handle owned by `file`, zeroed OVERLAPPED for offset 0.
+    overlapped.Anonymous.Anonymous.Offset = 0x1000;
+    // SAFETY: valid handle owned by `file`, OVERLAPPED selects offset 0x1000.
     let ok = unsafe {
         LockFileEx(
             file.as_raw_handle() as _,
