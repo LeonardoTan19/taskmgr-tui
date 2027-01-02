@@ -150,7 +150,7 @@ fn time_to_col(ms: i64, start_ms: i64, end_ms: i64, width: u16) -> Option<u16> {
         return None;
     }
     let ratio = (ms - start_ms) as f64 / (end_ms - start_ms) as f64;
-    Some(((ratio * width.saturating_sub(1) as f64).round() as u16).min(width - 1))
+    Some(((ratio * f64::from(width)).floor() as u16).min(width - 1))
 }
 
 fn sum_opt(a: Option<f64>, b: Option<f64>) -> Option<f64> {
@@ -492,25 +492,25 @@ impl HistoryPage {
 
         let buf = frame.buffer_mut();
         let range = self.active_range();
-        let cursor_col = if !self.follow {
+        let cursor_bucket = if !self.follow {
             self.cursor_ms
-                .and_then(|c| time_to_col(c, start_ms, end_ms, plot.width))
+                .filter(|c| (start_ms..=end_ms).contains(c))
+                .and_then(|c| self.bucket_bounds_for(c))
         } else {
             None
         };
         let anchor_col = if range.is_none() {
             self.range_start_ms
-                .or(self.range_end_ms)
+                .or_else(|| self.range_end_ms.map(|end| end.saturating_sub(1)))
                 .and_then(|a| time_to_col(a, start_ms, end_ms, plot.width))
         } else {
             None
         };
 
         for x in 0..plot.width {
-            let col_start = start_ms
-                + ((end_ms - start_ms) as f64 * (x as f64 / plot.width.max(1) as f64)) as i64;
-            let in_range = range.is_some_and(|(rs, re)| col_start >= rs && col_start <= re);
-            let is_cursor = cursor_col == Some(x);
+            let col_ms = self.chart_time_at(plot.x + x);
+            let in_range = range.is_some_and(|(rs, re)| (rs..re).contains(&col_ms));
+            let is_cursor = cursor_bucket.is_some_and(|(s, e)| (s..e).contains(&col_ms));
             let is_anchor = anchor_col == Some(x);
             let bg = if is_cursor {
                 p.selection
@@ -550,10 +550,7 @@ impl HistoryPage {
                 }
             };
             for x in 0..plot.width {
-                let col_ms = start_ms
-                    + (((f64::from(x) + 0.5) / f64::from(plot.width.max(1)))
-                        * (end_ms - start_ms) as f64)
-                        .floor() as i64;
+                let col_ms = self.chart_time_at(plot.x + x);
                 let bi = buckets.partition_point(|b| b.end_ms <= col_ms);
                 let Some(bucket) = buckets.get(bi) else {
                     continue;

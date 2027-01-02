@@ -13,7 +13,10 @@ use crate::{
         QueryRequest, QueryResponse, ZOOM_PRESETS_MS,
     },
     query::field::{Accessor, Field, Searchable},
-    ui::{Page, PageAction, PageCtx, PageIntent, widgets::filter::FilterState},
+    ui::{
+        Page, PageAction, PageCtx, PageIntent,
+        widgets::{filter::FilterState, input::Regions},
+    },
 };
 
 impl Searchable for ProcessSnapshotRow {
@@ -660,7 +663,7 @@ impl HistoryPage {
         }
     }
 
-    fn bucket_bounds_for(&self, cursor: i64) -> Option<(i64, i64)> {
+    pub(super) fn bucket_bounds_for(&self, cursor: i64) -> Option<(i64, i64)> {
         if let Some(resp) = &self.response
             && !resp.chart.is_empty()
         {
@@ -729,11 +732,12 @@ impl HistoryPage {
         self.dirty = true;
     }
 
-    fn chart_time_at(&self, column: u16) -> i64 {
+    /// Sample the column center for both rendering and mouse input.
+    pub(super) fn chart_time_at(&self, column: u16) -> i64 {
         let col = f64::from(column.saturating_sub(self.chart_area.x)) + 0.5;
         let rel = (col / f64::from(self.chart_area.width.max(1))).clamp(0.0, 1.0);
         let (start, end) = self.window_bounds();
-        start + ((end - start) as f64 * rel).round() as i64
+        start + ((end - start) as f64 * rel).floor() as i64
     }
 
     pub fn zoom(&mut self, zoom_in: bool) {
@@ -925,10 +929,32 @@ impl HistoryPage {
     }
 }
 
+impl Regions for HistoryPage {
+    fn at(&self, x: u16, y: u16) -> Option<Rect> {
+        let pos = (x, y).into();
+        let plot = self.chart_area;
+        if plot.contains(pos) {
+            let (start, end) = self.bucket_bounds_for(self.chart_time_at(x))?;
+            // Match the column centers used to draw the bucket, clipped to the plot.
+            let mut left = x;
+            let mut right = x + 1;
+            while left > plot.x && self.chart_time_at(left - 1) >= start {
+                left -= 1;
+            }
+            while right < plot.right() && self.chart_time_at(right) < end {
+                right += 1;
+            }
+            return Some(Rect::new(left, plot.y, right - left, plot.height));
+        }
+        None
+    }
+}
+
 impl Page for HistoryPage {
     fn input(&self) -> crate::ui::PageInput<'_> {
         crate::ui::PageInput {
             editing: self.filter.draft.is_some(),
+            regions: Some(self),
             ..crate::ui::PageInput::new(&self.shortcuts, crate::config::keys::Focus::History)
         }
     }

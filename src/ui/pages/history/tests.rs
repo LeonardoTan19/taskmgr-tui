@@ -635,3 +635,97 @@ fn history_footer_hides_storage_and_other_writer_hints_and_snaps_to_latest_data(
     assert_eq!(p2.window_end_ms, base);
     assert!(p2.dirty);
 }
+
+#[test]
+fn history_range_highlights_only_columns_rendering_the_selected_bucket() {
+    let base = 1_700_000_000_000;
+    let empty = Snapshot::default();
+    let ctx = PageCtx::read_only(&empty);
+    let mut pages = Pages::default();
+    pages.switch_to(Domain::History);
+    let mut term = test_terminal(100, 24);
+    pages.show(&mut term, &ctx);
+    let plot = pages.history.chart_area;
+    let page = &mut pages.history;
+    page.response = Some(sample_response(base, DetailScope::Window, 10_000));
+    page.follow = false;
+    page.custom_span_ms = Some(i64::from(plot.width) * 5_000);
+    page.cursor_ms = Some(base + 2_500);
+    page.handle_history(HistoryAction::RangeStart);
+    page.handle_history(HistoryAction::RangeEnd);
+    assert_eq!(page.active_range(), Some((base, base + 5_000)));
+
+    // Move the cursor away so its background cannot mask the selection.
+    page.cursor_ms = Some(base + 22_500);
+    // The first bucket is a measured zero, followed by a gap.
+    for offset in [0, 1_000] {
+        pages.history.window_end_ms = base - offset + pages.history.zoom_ms();
+        pages.show(&mut term, &ctx);
+        let buf = term.backend().buffer();
+        let y = plot.bottom() - 1;
+        assert_eq!(buf[(plot.x, y)].symbol(), "·");
+        assert_eq!(buf[(plot.x, y)].bg, crate::ui::theme::ROW_HIGHLIGHT);
+        assert_eq!(buf[(plot.x + 1, y)].bg, buf[(plot.x + 2, y)].bg);
+    }
+}
+
+#[test]
+fn history_cursor_highlights_all_three_columns_of_a_five_second_bucket() {
+    let base = 1_700_000_000_000;
+    let empty = Snapshot::default();
+    let ctx = PageCtx::read_only(&empty);
+    let mut pages = Pages::default();
+    pages.switch_to(Domain::History);
+    let mut term = test_terminal(100, 24);
+    pages.show(&mut term, &ctx);
+    let plot = pages.history.chart_area;
+    let page = &mut pages.history;
+    page.response = Some(sample_response(base, DetailScope::Window, 10_000));
+    page.custom_span_ms = Some(i64::from(plot.width) * 5_000 / 3);
+    page.window_end_ms = base - 5_000 + page.zoom_ms();
+    page.follow = false;
+
+    // The cursor can be anywhere inside the bucket, including its first millisecond.
+    for offset in [0, 2_500, 4_999, 5_000] {
+        pages.history.cursor_ms = Some(base + offset);
+        pages.show(&mut term, &ctx);
+        let buf = term.backend().buffer();
+        let selected = (0..plot.width)
+            .filter(|&x| buf[(plot.x + x, plot.y)].bg == crate::ui::theme::palette().selection)
+            .collect::<Vec<_>>();
+        let expected = if offset < 5_000 { [3, 4, 5] } else { [6, 7, 8] };
+        assert_eq!(selected, expected, "cursor offset {offset} ms");
+    }
+}
+
+#[test]
+fn history_hover_highlights_the_entire_bucket_and_moves_at_its_boundary() {
+    use crate::ui::testing::mouse;
+    use crossterm::event::MouseEventKind::Moved;
+
+    let base = 1_700_000_000_000;
+    let empty = Snapshot::default();
+    let ctx = PageCtx::read_only(&empty);
+    let mut pages = Pages::default();
+    pages.switch_to(Domain::History);
+    let mut term = test_terminal(100, 24);
+    pages.show(&mut term, &ctx);
+    let plot = pages.history.chart_area;
+    pages.history.response = Some(sample_response(base, DetailScope::Window, 10_000));
+    pages.history.custom_span_ms = Some(i64::from(plot.width) * 5_000 / 3);
+    pages.history.window_end_ms = base - 5_000 + pages.history.zoom_ms();
+    pages.show(&mut term, &ctx);
+    let before = term.backend().buffer().clone();
+    for (col, expected) in [(4, [3, 4, 5]), (5, [3, 4, 5]), (6, [6, 7, 8])] {
+        pages.mouse(mouse(Moved, plot.x + col, plot.y));
+        pages.show(&mut term, &ctx);
+        let buf = term.backend().buffer();
+        let changed = (0..plot.width)
+            .filter(|&x| {
+                let pos = (plot.x + x, plot.y);
+                buf[pos].style() != before[pos].style()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(changed, expected);
+    }
+}
