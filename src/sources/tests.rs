@@ -102,48 +102,72 @@ fn extended_metrics_follow_the_verified_instance_only() {
     }
 }
 
+const CHILD: &str = "TASKMGR_PROCESS_TEST_CHILD";
+
+#[test]
+fn isolated_process_fixture() {
+    if std::env::var_os(CHILD).is_some() {
+        thread::sleep(Duration::from_secs(30));
+    }
+}
+
+pub(crate) struct TestProcess(pub Child);
+
+impl Drop for TestProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl TestProcess {
+    pub fn spawn() -> Self {
+        Self(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "sources::tests::isolated_process_fixture"])
+                .env(CHILD, "1")
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    pub fn sample(children: &mut [Self]) -> Vec<ProcessRow> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut source = process_source();
+        loop {
+            let rows = source.sample(ProcessDemand::List).unwrap();
+            let selected: Option<Vec<_>> = children
+                .iter()
+                .map(|child| {
+                    rows.iter()
+                        .find(|row| row.key.pid == child.0.id() && row.target().is_some())
+                        .cloned()
+                })
+                .collect();
+            // Check liveness after sampling so a recycled PID cannot enter the fixture.
+            for child in &mut *children {
+                assert!(child.0.try_wait().unwrap().is_none());
+            }
+            if let Some(rows) = selected {
+                return rows;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "could not identify the test children"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 #[test]
 fn stale_or_expired_targets_do_not_terminate_our_child() {
-    // Run only this test in a fresh process, so the test needs no platform
-    // utilities and never targets anything except its own direct child.
-    const CHILD: &str = "TASKMGR_PROCESS_TEST_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        thread::sleep(Duration::from_secs(15));
-        return;
-    }
-    struct Guard(Child);
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let mut child = Guard(
-        Command::new(std::env::current_exe().unwrap())
-            .arg("stale_or_expired_targets_do_not_terminate_our_child")
-            .env(CHILD, "1")
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let pid = child.0.id();
+    let mut child = TestProcess::spawn();
+    let target = TestProcess::sample(std::slice::from_mut(&mut child))[0]
+        .target()
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut source = process_source();
-    let target = loop {
-        let rows = source.sample(ProcessDemand::List).unwrap();
-        if let Some(target) = rows
-            .iter()
-            .find(|r| r.key.pid == pid)
-            .and_then(|r| r.target())
-        {
-            break target;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "could not identify the test child"
-        );
-        thread::sleep(Duration::from_millis(250));
-    };
     let mut control = process_control();
     let stale = ProcessTarget {
         instance: target.instance ^ 1,

@@ -724,3 +724,5 @@ fn enter_inspects_and_escape_restores_selection_across_refresh() {
     assert!(!state.pages.processes.inspecting());
     assert_eq!(displayed_target(&state), selected);
 }
+
+mod process_safety;

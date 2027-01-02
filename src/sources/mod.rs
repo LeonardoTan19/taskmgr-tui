@@ -10,6 +10,8 @@ mod platform;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::TestProcess;
 
 // Exercise Windows layout parsing on Linux as well.
 #[cfg(all(test, target_os = "linux"))]
