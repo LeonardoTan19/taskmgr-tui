@@ -1,4 +1,5 @@
 mod help;
+pub(super) mod history;
 mod network;
 pub mod page;
 pub(super) mod performance;
@@ -105,6 +106,7 @@ register_pages! {
     Services => services: ServicesPage, "tabs.services", "tabs.services_short";
     Startup => startup: StartupPage, "tabs.startup", "tabs.startup_short";
     Network => network: NetworkPage, "tabs.network", "tabs.network_short";
+    History => pub history: HistoryPage, "tabs.history", "tabs.history_short";
     @subpages
     System => system: SystemPage, "tabs.system", "tabs.system_short";
 }
@@ -134,6 +136,7 @@ impl Pages {
             Domain::Services => stale(&snapshot.services),
             Domain::Startup => stale(&snapshot.startup),
             Domain::Network => stale(&snapshot.endpoints),
+            Domain::History => None,
             Domain::System => snapshot
                 .machine
                 .sampled_instant

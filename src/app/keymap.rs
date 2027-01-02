@@ -4,7 +4,8 @@ use crate::{
     config::keys::{self, Binding, Chord},
     core::Domain,
     ui::{
-        FilterAction, InputLayer, PageAction, Pages, PerformanceAction, ProcessAction, Route, Tab,
+        FilterAction, HistoryAction, InputLayer, PageAction, Pages, PerformanceAction,
+        ProcessAction, Route, Tab,
     },
 };
 
@@ -143,10 +144,30 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         End => Action::Navigate(PageAction::End),
         Filter => Action::Navigate(PageAction::Filter(FilterAction::Begin)),
         Clear if pages.focus() == keys::Focus::Header => Action::Navigate(PageAction::Header),
+        Clear if pages.active == Domain::History => {
+            if pages.history.has_range() {
+                Action::Navigate(PageAction::History(HistoryAction::ClearRange))
+            } else if !pages.history.follow {
+                Action::Navigate(PageAction::History(HistoryAction::FollowLatest))
+            } else {
+                return None;
+            }
+        }
         Clear if pages.active == Domain::Processes => {
             Action::Navigate(Processes(ProcessAction::Clear))
         }
         Clear => Action::Navigate(PageAction::Filter(FilterAction::Clear)),
+        HistoryLeft => Action::Navigate(PageAction::History(HistoryAction::CursorLeft)),
+        HistoryRight => Action::Navigate(PageAction::History(HistoryAction::CursorRight)),
+        HistoryPageLeft => Action::Navigate(PageAction::History(HistoryAction::PageLeft)),
+        HistoryPageRight => Action::Navigate(PageAction::History(HistoryAction::PageRight)),
+        HistoryZoomIn => Action::Navigate(PageAction::History(HistoryAction::ZoomIn)),
+        HistoryZoomOut => Action::Navigate(PageAction::History(HistoryAction::ZoomOut)),
+        HistoryRangeStart => Action::Navigate(PageAction::History(HistoryAction::RangeStart)),
+        HistoryRangeEnd => Action::Navigate(PageAction::History(HistoryAction::RangeEnd)),
+        HistoryMetric => Action::Navigate(PageAction::History(HistoryAction::NextMetric)),
+        HistoryPrevMetric => Action::Navigate(PageAction::History(HistoryAction::PrevMetric)),
+        HistoryLatest => Action::Navigate(PageAction::History(HistoryAction::FollowLatest)),
         Tree => Action::Navigate(Processes(ProcessAction::Tree)),
         Header => Action::Navigate(PageAction::Header),
         Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),
@@ -172,7 +193,7 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
             Action::Navigate(PageAction::Toggle)
         }
         PrevCategory | NextCategory | EditSetting | BackSetting | PrevOption | NextOption
-        | AddShortcut | ResetShortcut => return None,
+        | AddShortcut | ResetShortcut | ClearHistory => return None,
     })
 }
 
@@ -287,5 +308,81 @@ mod tests {
             assert_eq!(event(Repeat), repeats.then_some(action), "{code:?}");
             assert_eq!(event(Release), None, "{code:?}");
         }
+    }
+
+    #[test]
+    fn history_keeps_global_tab_navigation_and_routes_dedicated_timeline_keys() {
+        let mut pages = Pages::default();
+        pages.switch_to(Domain::History);
+
+        // Tab / Shift+Tab switch top-level tabs cleanly instead of trapping focus.
+        assert_eq!(
+            super::map(
+                KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                false,
+                &pages
+            ),
+            Some(Action::Select(Tab::Settings))
+        );
+        assert_eq!(
+            super::map(
+                KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+                false,
+                &pages
+            ),
+            Some(Action::Select(Tab::Network))
+        );
+
+        // Dedicated metric, fast cursor, and live follow keys route cleanly.
+        assert_eq!(
+            super::map(
+                KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+                false,
+                &pages
+            ),
+            Some(Action::Navigate(PageAction::History(
+                HistoryAction::NextMetric
+            )))
+        );
+        assert_eq!(
+            super::map(
+                KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT),
+                false,
+                &pages
+            ),
+            Some(Action::Navigate(PageAction::History(
+                HistoryAction::PageLeft
+            )))
+        );
+        assert_eq!(
+            super::map(
+                KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+                false,
+                &pages
+            ),
+            Some(Action::Navigate(PageAction::History(
+                HistoryAction::FollowLatest
+            )))
+        );
+
+        // Esc in Follow mode is a no-op; clears range first, then exits cursor mode.
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(super::map(esc, false, &pages), None);
+        pages.history.follow = false;
+        pages.history.cursor_ms = Some(10_000);
+        pages.history.range_start_ms = Some(10_000);
+        assert_eq!(
+            super::map(esc, false, &pages),
+            Some(Action::Navigate(PageAction::History(
+                HistoryAction::ClearRange
+            )))
+        );
+        pages.history.range_start_ms = None;
+        assert_eq!(
+            super::map(esc, false, &pages),
+            Some(Action::Navigate(PageAction::History(
+                HistoryAction::FollowLatest
+            )))
+        );
     }
 }

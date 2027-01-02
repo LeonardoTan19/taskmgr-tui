@@ -251,6 +251,7 @@ mod tests {
                 tr("tabs.services"),
                 tr("tabs.startup"),
                 tr("tabs.network"),
+                tr("tabs.history"),
             ];
             let contents = [
                 tr("processes.loading"),
@@ -258,6 +259,7 @@ mod tests {
                 tr("services.columns.description"),
                 tr("startup.columns.source"),
                 tr("network.columns.local"),
+                tr("history.disabled"),
             ];
             for (tab, content) in Tab::ORDER.into_iter().filter_map(Tab::domain).zip(contents) {
                 pages.active = tab;

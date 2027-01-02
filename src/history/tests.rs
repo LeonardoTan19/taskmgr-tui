@@ -1,0 +1,982 @@
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+
+use super::{
+    HistoryService,
+    aggregate::WindowAssembler,
+    collector::Collector,
+    model::{
+        Coverage, DeviceFrame, DeviceKind, Granularity, HistoryConfig, MetricKind, ProcessFrame,
+        RawEvent, RawPayload, RawProcessSample, RawSource, RawSystemSample, Stat, SystemFrame,
+        WriterMode,
+    },
+    query::{self, QueryRequest},
+    recent::RecentBuffer,
+    retention, storage,
+};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "taskmgr-history-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn sys_event(wall_ms: i64, mono_ms: u64, cpu: Option<f64>, mem: u64) -> RawEvent {
+    RawEvent {
+        source: RawSource::System,
+        wall_ms,
+        mono_ms,
+        interval_ms: 1000,
+        payload: RawPayload::System(RawSystemSample {
+            cpu_percent: cpu,
+            memory_used: mem,
+            memory_total: 16_000,
+            swap_used: 0,
+            swap_total: 0,
+        }),
+    }
+}
+
+fn proc_event(wall_ms: i64, mono_ms: u64, rows: Vec<RawProcessSample>) -> RawEvent {
+    RawEvent {
+        source: RawSource::Processes,
+        wall_ms,
+        mono_ms,
+        interval_ms: 1000,
+        payload: RawPayload::Processes(rows),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn proc_row(
+    key: &str,
+    pid: u32,
+    start_time: u64,
+    name: &str,
+    cpu: Option<f64>,
+    mem: u64,
+    disk: Option<u64>,
+    net: Option<u64>,
+    exited: bool,
+) -> RawProcessSample {
+    RawProcessSample {
+        instance_key: key.into(),
+        pid,
+        start_time,
+        name: name.into(),
+        identity_verified: true,
+        cpu_percent: cpu,
+        memory_bytes: mem,
+        disk_bps: disk,
+        network_bps: net,
+        network_partial: false,
+        gpu_percent: None,
+        exited,
+    }
+}
+
+fn empty_frame(
+    session_id: &str,
+    granularity: Granularity,
+    start: i64,
+    end: i64,
+    cpu: f64,
+) -> SystemFrame {
+    SystemFrame {
+        session_id: session_id.into(),
+        segment_id: 0,
+        granularity,
+        window_start_ms: start,
+        window_end_ms: end,
+        coverage: Coverage {
+            recorded_ms: (end - start) as u64,
+            expected_ms: (end - start) as u64,
+            partial: false,
+            dropped: 0,
+        },
+        cpu: Stat::single(cpu, start).unwrap(),
+        memory_used: Stat::default(),
+        memory_total: 0,
+        swap_used: Stat::default(),
+        swap_total: 0,
+        disk_read: Stat::default(),
+        disk_write: Stat::default(),
+        disk_total: Stat::default(),
+        network_rx: Stat::default(),
+        network_tx: Stat::default(),
+        network_total: Stat::default(),
+        gpu: Stat::default(),
+        gpu_mem_used: Stat::default(),
+        gpu_mem_total: 0,
+        devices: vec![],
+        processes: vec![],
+    }
+}
+
+#[test]
+fn core_scenario_short_lived_spike_survives_restart_and_gap_stays_empty() {
+    let dir = temp_dir("core-scenario");
+    let db = dir.join("history.sqlite");
+    let cfg = HistoryConfig {
+        enabled: true,
+        interval_secs: 5,
+        ..HistoryConfig::default()
+    };
+
+    // Session 1: short-lived CPU spike process runs for 2s then exits.
+    {
+        let mut conn = storage::open_rw(&db).unwrap();
+        let mut col = Collector::new("session-1".into());
+        let mut asm = WindowAssembler::new("session-1".into(), 5_000, 20);
+        let base = 1_700_000_000_000i64;
+        for (dt, cpu, rows) in [
+            (
+                1000i64,
+                Some(12.0),
+                vec![proc_row(
+                    "inst:a",
+                    100,
+                    1,
+                    "idle",
+                    Some(2.0),
+                    500,
+                    None,
+                    None,
+                    false,
+                )],
+            ),
+            (
+                2000,
+                Some(98.0),
+                vec![
+                    proc_row("inst:a", 100, 1, "idle", Some(2.0), 500, None, None, false),
+                    proc_row(
+                        "inst:spike",
+                        200,
+                        2,
+                        "burst",
+                        Some(96.0),
+                        900,
+                        Some(1000),
+                        None,
+                        false,
+                    ),
+                ],
+            ),
+            (
+                3000,
+                Some(95.0),
+                vec![
+                    proc_row("inst:a", 100, 1, "idle", Some(2.0), 500, None, None, false),
+                    proc_row(
+                        "inst:spike",
+                        200,
+                        2,
+                        "burst",
+                        Some(93.0),
+                        900,
+                        Some(2000),
+                        None,
+                        true,
+                    ),
+                ],
+            ),
+        ] {
+            if let Some(acc) = col.accept(sys_event(base + dt, dt as u64, cpu, 4000)) {
+                for f in asm.ingest(&acc) {
+                    storage::write_frame(&mut conn, &f).unwrap();
+                }
+            }
+            if let Some(acc) = col.accept(proc_event(base + dt, dt as u64, rows)) {
+                for f in asm.ingest(&acc) {
+                    storage::write_frame(&mut conn, &f).unwrap();
+                }
+            }
+        }
+        // Flush incomplete window on shutdown.
+        let flushed = asm.flush_partial();
+        assert_eq!(flushed.len(), 1);
+        assert!(flushed[0].coverage.partial);
+        storage::write_frame(&mut conn, &flushed[0]).unwrap();
+    }
+
+    // Session 2: reopen read-only and query peak, interval, and empty gap.
+    {
+        let conn = storage::open_ro(&db).unwrap();
+        let recent = Arc::new(RwLock::new(RecentBuffer::new("session-2".into(), 600_000)));
+        let base = 1_700_000_000_000i64;
+        let resp = query::execute_with_conn(
+            Some(&conn),
+            &recent,
+            &QueryRequest {
+                seq: 1,
+                metric: MetricKind::Cpu,
+                start_ms: base - 60_000,
+                end_ms: base + 60_000,
+                buckets: 60,
+                cursor_ms: Some(base + 1_500),
+                range: Some((base - 30_000, base + 30_000)),
+            },
+        );
+        let snap = resp.snapshot.expect("snapshot should hit spike frame");
+        assert!(snap.cpu_avg.unwrap() > 60.0);
+        let spike = snap
+            .processes
+            .iter()
+            .find(|p| p.name == "burst")
+            .expect("short-lived exited process must be preserved");
+        assert!(spike.exited);
+        assert_eq!(spike.cpu_peak, Some(96.0));
+        assert_eq!(spike.disk_bytes_est, 3000);
+
+        let interval = resp.interval.expect("interval stats");
+        assert!(interval.partial);
+        assert!(interval.cpu_peak.unwrap() >= 98.0);
+        assert!(
+            interval
+                .processes
+                .iter()
+                .any(|p| p.name == "burst" && p.exited)
+        );
+
+        // Cursor in empty gap must return None (never snap to other periods).
+        let gap = query::execute_with_conn(
+            Some(&conn),
+            &recent,
+            &QueryRequest {
+                seq: 2,
+                metric: MetricKind::Cpu,
+                start_ms: base - 60_000,
+                end_ms: base + 60_000,
+                buckets: 60,
+                cursor_ms: Some(base + 45_000),
+                range: None,
+            },
+        );
+        assert!(gap.snapshot.is_none());
+    }
+
+    assert!(cfg.enabled);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cross_session_unverified_pids_never_merge_in_interval_query() {
+    let dir = temp_dir("cross-session-unv");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    let mut f1 = empty_frame("session-1", Granularity::Short, base, base + 5_000, 20.0);
+    f1.processes.push(ProcessFrame {
+        instance_key: "unv:555:10:1".into(),
+        pid: 555,
+        start_time: 10,
+        name: "app-old".into(),
+        identity_verified: false,
+        cpu: Stat::single(20.0, base + 1000).unwrap(),
+        memory: Stat::single(100.0, base + 1000).unwrap(),
+        disk_bps: Stat::default(),
+        disk_bytes_est: 0,
+        network_bps: Stat::default(),
+        network_bytes_est: 0,
+        network_partial: false,
+        gpu: Stat::default(),
+        recorded_ms: 5000,
+        partial: false,
+        exited: false,
+    });
+    let mut f2 = empty_frame(
+        "session-2",
+        Granularity::Short,
+        base + 10_000,
+        base + 15_000,
+        80.0,
+    );
+    f2.processes.push(ProcessFrame {
+        instance_key: "unv:555:10:1".into(), // Same local seq in a new session!
+        pid: 555,
+        start_time: 10,
+        name: "app-new".into(),
+        identity_verified: false,
+        cpu: Stat::single(80.0, base + 11_000).unwrap(),
+        memory: Stat::single(900.0, base + 11_000).unwrap(),
+        disk_bps: Stat::default(),
+        disk_bytes_est: 0,
+        network_bps: Stat::default(),
+        network_bytes_est: 0,
+        network_partial: false,
+        gpu: Stat::default(),
+        recorded_ms: 5000,
+        partial: false,
+        exited: false,
+    });
+    storage::write_frame(&mut conn, &f1).unwrap();
+    storage::write_frame(&mut conn, &f2).unwrap();
+
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("session-3".into(), 600_000)));
+    let resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 20_000,
+            buckets: 20,
+            cursor_ms: None,
+            range: Some((base, base + 20_000)),
+        },
+    );
+    let iv = resp.interval.unwrap();
+    assert_eq!(iv.processes.len(), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn raw_interval_includes_disk_and_network_without_processes_and_hands_off_cleanly() {
+    let dir = temp_dir("raw-handoff");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    // Persisted Short frame [base, base + 5000) with CPU 20%.
+    storage::write_frame(
+        &mut conn,
+        &empty_frame("s1", Granularity::Short, base, base + 5_000, 20.0),
+    )
+    .unwrap();
+
+    // RecentBuffer starts mid-way at base + 3000 and runs to base + 9000,
+    // with NO process events (record_processes = false) but WITH disk & network.
+    let mut buf = RecentBuffer::new("s1".into(), 600_000);
+    let mut col = Collector::new("s1".into());
+    for dt in [4000i64, 6000, 8000] {
+        if let Some(acc) = col.accept(sys_event(base + dt, dt as u64, Some(60.0), 4096)) {
+            buf.push(acc);
+        }
+        if let Some(acc) = col.accept(RawEvent {
+            source: RawSource::Disks,
+            wall_ms: base + dt,
+            mono_ms: dt as u64,
+            interval_ms: 2000,
+            payload: RawPayload::Disks {
+                total_read_bps: Some(1_000_000),
+                total_write_bps: Some(2_000_000),
+                devices: vec![],
+            },
+        }) {
+            buf.push(acc);
+        }
+        if let Some(acc) = col.accept(RawEvent {
+            source: RawSource::Networks,
+            wall_ms: base + dt,
+            mono_ms: dt as u64,
+            interval_ms: 2000,
+            payload: RawPayload::Networks {
+                total_rx_bps: Some(500_000),
+                total_tx_bps: Some(250_000),
+                devices: vec![],
+            },
+        }) {
+            buf.push(acc);
+        }
+    }
+
+    let recent = Arc::new(RwLock::new(buf));
+    let resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Disk,
+            start_ms: base,
+            end_ms: base + 10_000,
+            buckets: 10,
+            cursor_ms: Some(base + 6000),
+            range: Some((base, base + 8_000)),
+        },
+    );
+    let iv = resp.interval.unwrap();
+    // Short [0..5000) + Raw [5000..8000) = seamless 8000ms coverage (no boundary gap!).
+    assert_eq!(iv.covered_ms, 8_000);
+    assert_eq!(iv.disk_read_avg, Some(1_000_000.0));
+    assert_eq!(iv.disk_write_avg, Some(2_000_000.0));
+    assert_eq!(iv.disk_peak, Some(3_000_000.0));
+    assert_eq!(iv.network_rx_avg, Some(500_000.0));
+    assert_eq!(iv.network_tx_avg, Some(250_000.0));
+    assert_eq!(iv.network_peak, Some(750_000.0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pid_reuse_with_distinct_instances_is_never_merged() {
+    let dir = temp_dir("pid-reuse");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let mut frame = empty_frame("s", Granularity::Short, 1_000_000, 1_005_000, 50.0);
+    frame.processes = vec![
+        ProcessFrame {
+            instance_key: "inst:old".into(),
+            pid: 4242,
+            start_time: 100,
+            name: "old-proc".into(),
+            identity_verified: true,
+            cpu: Stat::single(20.0, 1_001_000).unwrap(),
+            memory: Stat::single(100.0, 1_001_000).unwrap(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 0,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 2000,
+            partial: false,
+            exited: true,
+        },
+        ProcessFrame {
+            instance_key: "inst:new".into(),
+            pid: 4242,
+            start_time: 200,
+            name: "new-proc".into(),
+            identity_verified: true,
+            cpu: Stat::single(80.0, 1_003_000).unwrap(),
+            memory: Stat::single(500.0, 1_003_000).unwrap(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 0,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 3000,
+            partial: false,
+            exited: false,
+        },
+    ];
+    storage::write_frame(&mut conn, &frame).unwrap();
+    let loaded = storage::load_frames(&conn, Granularity::Short, 0, 2_000_000, true).unwrap();
+    assert_eq!(loaded[0].processes.len(), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn downsampling_is_stat_equivalent_minute_atomic_and_idempotent() {
+    let dir = temp_dir("downsample");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_040_000i64; // aligned to 60s
+    let make_frame =
+        |offset_ms: i64, cpu_sum: f64, cpu_count: u32, cpu_max: f64, max_at: i64, bytes: u64| {
+            let mut f = empty_frame(
+                "s",
+                Granularity::Short,
+                base + offset_ms,
+                base + offset_ms + 5000,
+                0.0,
+            );
+            f.cpu = Stat {
+                sum: cpu_sum,
+                count: cpu_count,
+                max: cpu_max,
+                max_at_ms: max_at,
+            };
+            f.memory_used = Stat::single(2048.0, base + offset_ms).unwrap();
+            f.memory_total = 8192;
+            f.disk_read = Stat::single(1000.0, base + offset_ms).unwrap();
+            f.disk_write = Stat::single(500.0, base + offset_ms).unwrap();
+            f.disk_total = Stat::single(1500.0, base + offset_ms).unwrap();
+            f.devices = vec![DeviceFrame {
+                kind: DeviceKind::Disk,
+                device_id: "sda".into(),
+                name: "sda".into(),
+                primary: Stat::single(1000.0, base + offset_ms).unwrap(),
+                secondary: Stat::single(500.0, base + offset_ms).unwrap(),
+                tertiary: Stat::single(10.0, base + offset_ms).unwrap(),
+            }];
+            f.processes = vec![ProcessFrame {
+                instance_key: "inst:p1".into(),
+                pid: 10,
+                start_time: 1,
+                name: "worker".into(),
+                identity_verified: true,
+                cpu: Stat {
+                    sum: cpu_sum,
+                    count: cpu_count,
+                    max: cpu_max,
+                    max_at_ms: max_at,
+                },
+                memory: Stat::single(512.0, base + offset_ms).unwrap(),
+                disk_bps: Stat::single(bytes as f64 / 5.0, base + offset_ms).unwrap(),
+                disk_bytes_est: bytes,
+                network_bps: Stat::default(),
+                network_bytes_est: 0,
+                network_partial: false,
+                gpu: Stat::default(),
+                recorded_ms: 5000,
+                partial: false,
+                exited: false,
+            }];
+            f
+        };
+    storage::write_frame(
+        &mut conn,
+        &make_frame(0, 100.0, 1, 100.0, base + 1000, 1000),
+    )
+    .unwrap();
+    storage::write_frame(
+        &mut conn,
+        &make_frame(5000, 30.0, 3, 100.0, base + 6000, 2000),
+    )
+    .unwrap();
+
+    let cfg = HistoryConfig {
+        downsample_after_days: 7,
+        ..HistoryConfig::default()
+    };
+    let now = base + 8 * 86_400_000;
+    let st1 = retention::downsample_expired(&mut conn, now, cfg, 10).unwrap();
+    assert_eq!(st1.consumed_short, 2);
+    assert_eq!(st1.written_long, 1);
+
+    // Repeating downsample is a no-op (idempotent).
+    let st2 = retention::downsample_expired(&mut conn, now, cfg, 10).unwrap();
+    assert_eq!(st2.consumed_short, 0);
+    assert_eq!(st2.written_long, 0);
+
+    let short_left = storage::load_frames(&conn, Granularity::Short, 0, i64::MAX, false).unwrap();
+    assert!(short_left.is_empty());
+    let long = storage::load_frames(&conn, Granularity::Long, 0, i64::MAX, true).unwrap();
+    assert_eq!(long.len(), 1);
+    let m = &long[0];
+    assert!((m.cpu.avg().unwrap() - 32.5).abs() < 1e-6);
+    assert_eq!(m.cpu.peak(), Some((100.0, base + 1000)));
+    assert_eq!(m.processes[0].disk_bytes_est, 3000);
+    assert_eq!(m.processes[0].recorded_ms, 10_000);
+    assert_eq!(m.devices.len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlap_between_tiers_never_double_counts() {
+    let dir = temp_dir("overlap");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_040_000i64;
+    storage::write_frame(
+        &mut conn,
+        &empty_frame("s", Granularity::Long, base, base + 60_000, 99.0),
+    )
+    .unwrap();
+    storage::write_frame(
+        &mut conn,
+        &empty_frame("s", Granularity::Short, base, base + 5_000, 25.0),
+    )
+    .unwrap();
+
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 600_000)));
+    let resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 60_000,
+            buckets: 12,
+            cursor_ms: Some(base + 1_000),
+            range: Some((base, base + 60_000)),
+        },
+    );
+    assert_eq!(resp.snapshot.unwrap().cpu_avg, Some(25.0));
+    let iv = resp.interval.unwrap();
+    assert_eq!(iv.cpu_avg, Some(25.0));
+    assert_eq!(iv.covered_ms, 5_000);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn single_writer_lock_releases_on_disable_and_corrupt_db_stays_untouched() {
+    let dir = temp_dir("lock");
+    let db = dir.join("history.sqlite");
+    let cfg = HistoryConfig::default();
+    let svc1 = HistoryService::start_at(Some(db.clone()), cfg);
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(svc1.status().mode, WriterMode::Writing);
+
+    let svc2 = HistoryService::start_at(Some(db.clone()), cfg);
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(svc2.status().mode, WriterMode::ReadOnlyOtherWriter);
+    assert_eq!(svc2.status().owner_pid, Some(std::process::id()));
+
+    // Disabling history on svc1 releases the writer lock so svc3 can take over.
+    svc1.reconfigure(HistoryConfig {
+        enabled: false,
+        ..cfg
+    });
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(svc1.status().mode, WriterMode::Disabled);
+
+    let svc3 = HistoryService::start_at(Some(db.clone()), cfg);
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(svc3.status().mode, WriterMode::Writing);
+
+    svc3.shutdown();
+    svc2.shutdown();
+    svc1.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+
+    // Corrupt DB must NOT be overwritten.
+    let dir = temp_dir("corrupt");
+    let db = dir.join("history.sqlite");
+    let garbage = b"not a valid sqlite database file at all!!!";
+    fs::write(&db, garbage).unwrap();
+    let svc = HistoryService::start_at(Some(db.clone()), cfg);
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(svc.status().mode, WriterMode::ReadOnlyError);
+    assert_eq!(fs::read(&db).unwrap(), garbage);
+    svc.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clear_prevents_stale_writeback_and_readonly_blocks_clear() {
+    let dir = temp_dir("clear");
+    let db = dir.join("history.sqlite");
+    let cfg = HistoryConfig {
+        enabled: true,
+        interval_secs: 5,
+        ..HistoryConfig::default()
+    };
+    let svc = HistoryService::start_at(Some(db.clone()), cfg);
+    std::thread::sleep(Duration::from_millis(80));
+
+    let base = 1_700_000_000_000i64;
+    let ingest = svc.ingest_handle();
+    ingest.push_event(sys_event(base + 1000, 1000, Some(42.0), 1024));
+    ingest.push_event(sys_event(base + 8000, 8000, Some(55.0), 2048));
+    std::thread::sleep(Duration::from_millis(120));
+
+    // Readonly mode blocks manual clear.
+    assert!(svc.clear(true).is_err());
+    // Writable clear wipes DB, memory cache, and assembler state.
+    assert!(svc.clear(false).is_ok());
+    std::thread::sleep(Duration::from_millis(80));
+    let conn = storage::open_ro(&db).unwrap();
+    assert!(storage::db_range(&conn).unwrap().is_none());
+    svc.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn retention_deletes_expired_frames_and_orphans() {
+    let dir = temp_dir("retention");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+    let make = |start_ms, proc_key: &str| {
+        let mut f = empty_frame(
+            if start_ms == base { "old" } else { "new" },
+            Granularity::Short,
+            start_ms,
+            start_ms + 5_000,
+            15.0,
+        );
+        f.processes.push(ProcessFrame {
+            instance_key: proc_key.into(),
+            pid: 1,
+            start_time: 1,
+            name: "p".into(),
+            identity_verified: true,
+            cpu: Stat::single(10.0, start_ms).unwrap(),
+            memory: Stat::default(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 0,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5000,
+            partial: false,
+            exited: false,
+        });
+        f
+    };
+    let old_ts = base;
+    let new_ts = base + 31 * 86_400_000;
+    storage::write_frame(&mut conn, &make(old_ts, "inst:old")).unwrap();
+    storage::write_frame(&mut conn, &make(new_ts, "inst:new")).unwrap();
+
+    let cfg = HistoryConfig {
+        retention_days: 30,
+        max_size_mb: 100,
+        ..HistoryConfig::default()
+    };
+    let stats = retention::enforce_retention(&conn, &db, new_ts + 10_000, cfg).unwrap();
+    assert_eq!(stats.deleted_frames, 1);
+    assert!(!stats.over_limit);
+    let inst_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM process_instances", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(inst_count, 1);
+    let sess_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sess_count, 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn query_handles_disk_only_busy_process_and_no_gpu_environment() {
+    let dir = temp_dir("disk-only");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+    let mut col = Collector::new("s".into());
+    let mut asm = WindowAssembler::new("s".into(), 5_000, 20);
+    let acc = col
+        .accept(proc_event(
+            base + 1000,
+            1000,
+            vec![proc_row(
+                "inst:io",
+                999,
+                10,
+                "dd",
+                Some(0.0),
+                1024,
+                Some(80_000_000),
+                None,
+                false,
+            )],
+        ))
+        .unwrap();
+    asm.ingest(&acc);
+    let flushed = asm.flush_partial();
+    assert_eq!(flushed.len(), 1);
+    assert_eq!(flushed[0].gpu.count, 0);
+    storage::write_frame(&mut conn, &flushed[0]).unwrap();
+
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 600_000)));
+    let resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Disk,
+            start_ms: base - 5000,
+            end_ms: base + 10_000,
+            buckets: 10,
+            cursor_ms: Some(base + 500),
+            range: None,
+        },
+    );
+    let snap = resp.snapshot.unwrap();
+    assert!(snap.gpu_avg.is_none());
+    assert_eq!(snap.processes[0].name, "dd");
+    assert_eq!(snap.processes[0].disk_bps, Some(80_000_000.0));
+    assert!(snap.processes[0].network_bps.is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn zoom_changes_real_window_and_bucket_duration_and_dominant_tier() {
+    let dir = temp_dir("zoom-duration");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    // Persist 20 minutes of Short (5s) frames (240 frames) with a steady daemon
+    // and a 5-second CPU spike at minute 8 (+480s..+485s).
+    let mut col = Collector::new("s".into());
+    let mut asm = WindowAssembler::new("s".into(), 5_000, 20);
+    for sec in 1..=1_200i64 {
+        let wall = base + sec * 1_000;
+        let mono = sec as u64 * 1_000;
+        let spike = (481..=485).contains(&sec);
+        let cpu = if spike { 98.0 } else { 10.0 };
+        if let Some(a) = col.accept(sys_event(wall, mono, Some(cpu), 4_000_000)) {
+            for f in asm.ingest(&a) {
+                storage::write_frame(&mut conn, &f).unwrap();
+            }
+        }
+        let mut procs = vec![proc_row(
+            "inst:daemon",
+            100,
+            1,
+            "daemon",
+            Some(5.0),
+            1_000_000,
+            None,
+            None,
+            false,
+        )];
+        if spike {
+            procs.push(proc_row(
+                "inst:spike",
+                777,
+                480,
+                "spike-job",
+                Some(95.0),
+                2_000_000,
+                None,
+                None,
+                sec == 485,
+            ));
+        }
+        if let Some(a) = col.accept(proc_event(wall, mono, procs)) {
+            for f in asm.ingest(&a) {
+                storage::write_frame(&mut conn, &f).unwrap();
+            }
+        }
+    }
+    for f in asm.flush_partial() {
+        storage::write_frame(&mut conn, &f).unwrap();
+    }
+
+    // Recent buffer holds only the last 30 seconds of raw samples.
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 60_000)));
+    {
+        let mut buf = recent.write().unwrap();
+        let mut rcol = Collector::new("s".into());
+        for sec in 1_171..=1_200i64 {
+            let wall = base + sec * 1_000;
+            let mono = sec as u64 * 1_000;
+            if let Some(a) = rcol.accept(sys_event(wall, mono, Some(10.0), 4_000_000)) {
+                buf.push(a);
+            }
+            if let Some(a) = rcol.accept(proc_event(
+                wall,
+                mono,
+                vec![proc_row(
+                    "inst:daemon",
+                    100,
+                    1,
+                    "daemon",
+                    Some(5.0),
+                    1_000_000,
+                    None,
+                    None,
+                    false,
+                )],
+            )) {
+                buf.push(a);
+            }
+        }
+    }
+
+    let end = base + 1_200_000;
+
+    // 1. Follow mode (cursor_ms: None) at 5m zoom vs 15m zoom shows true window
+    //    coverage and process duration scaling with zoom!
+    let r5m = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: end - 300_000,
+            end_ms: end,
+            buckets: 60,
+            cursor_ms: None,
+            range: None,
+        },
+    );
+    assert_eq!(r5m.detail_scope, query::DetailScope::Window);
+    let iv5 = r5m.interval.expect("5m window interval");
+    assert!(
+        (295_000..=305_000).contains(&iv5.covered_ms),
+        "5m covered={}",
+        iv5.covered_ms
+    );
+    let d5 = iv5.processes.iter().find(|p| p.name == "daemon").unwrap();
+    assert!(
+        (295_000..=305_000).contains(&d5.recorded_ms),
+        "5m daemon={}",
+        d5.recorded_ms
+    );
+    // Dominant tier across 5m (4m30s Short + 30s Raw) is Short, NOT Raw!
+    assert_eq!(r5m.tier_label, Some(Granularity::Short));
+
+    let r15m = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 2,
+            metric: MetricKind::Cpu,
+            start_ms: end - 900_000,
+            end_ms: end,
+            buckets: 60,
+            cursor_ms: None,
+            range: None,
+        },
+    );
+    let iv15 = r15m.interval.expect("15m window interval");
+    assert!(
+        (895_000..=905_000).contains(&iv15.covered_ms),
+        "15m covered={}",
+        iv15.covered_ms
+    );
+    let d15 = iv15.processes.iter().find(|p| p.name == "daemon").unwrap();
+    assert!(
+        (895_000..=905_000).contains(&d15.recorded_ms),
+        "15m daemon={}",
+        d15.recorded_ms
+    );
+    assert!(d15.recorded_ms > d5.recorded_ms * 2);
+
+    // 2. Paused cursor on a 1h zoomed chart (60 buckets => 60s/bucket):
+    //    Cursor lands at +465s (15s BEFORE the 5s spike at +480..485s), still in
+    //    the same 60s chart column [450s..510s) => bucket aggregation catches the
+    //    spike process AND reports ~60s bucket duration (not a 1s/5s instant)!
+    let r1h_cursor = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 3,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 3_600_000,
+            buckets: 60,
+            cursor_ms: Some(base + 480_000 + 20_000), // inside [480s, 540s) bucket
+            range: None,
+        },
+    );
+    assert!(matches!(
+        r1h_cursor.detail_scope,
+        query::DetailScope::Bucket { start_ms, end_ms } if end_ms - start_ms == 60_000
+    ));
+    let iv_bucket = r1h_cursor.interval.expect("bucket interval");
+    assert!(
+        (55_000..=65_000).contains(&iv_bucket.covered_ms),
+        "bucket covered={}",
+        iv_bucket.covered_ms
+    );
+    assert!(
+        iv_bucket.processes.iter().any(|p| p.name == "spike-job"),
+        "wide chart bucket must capture short spike process inside that column"
+    );
+    let daemon_bucket = iv_bucket
+        .processes
+        .iter()
+        .find(|p| p.name == "daemon")
+        .unwrap();
+    assert!(
+        (55_000..=65_000).contains(&daemon_bucket.recorded_ms),
+        "bucket daemon duration={}",
+        daemon_bucket.recorded_ms
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

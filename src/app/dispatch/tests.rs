@@ -426,12 +426,12 @@ fn system_info_shares_performance_navigation_across_layouts() {
         }
         assert!(state.pages.route(Route::Back));
         assert_eq!(state.pages.active, Domain::System);
-        let mut small = test_terminal(22, 5);
+        let mut small = test_terminal(27, 5);
         state
             .pages
             .show(&mut small, &PageCtx::read_only(&state.displayed));
         let buf = small.backend().buffer();
-        let x = (0..22).find(|&x| buf[(x, 0)].symbol() == "进").unwrap();
+        let x = (0..27).find(|&x| buf[(x, 0)].symbol() == "进").unwrap();
         assert!(state.pages.select_tab(mouse(Down(Left), x, 0)));
         assert_eq!(state.pages.active, Domain::Processes);
         assert!(state.pages.switch_to(Domain::Performance));
@@ -459,15 +459,26 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             (Next, Domain::Services),
             (Next, Domain::Startup),
             (Next, Domain::Network),
+            (Next, Domain::History),
         ] {
             assert_eq!(press(&mut state, key), Effect::Redraw);
             assert_eq!(state.pages.active, target);
         }
-        for (key, target) in [(Next, Domain::Processes), (BackTab, Domain::Network)] {
-            assert_eq!(press(&mut state, key), Effect::Settings);
-            state
-                .open_settings(Some("src/config/default.toml".as_ref()))
-                .unwrap();
+        // Tab moves cleanly from History into Settings without trapping focus.
+        assert_eq!(press(&mut state, Next), Effect::Settings);
+        state
+            .open_settings(Some("src/config/default.toml".as_ref()))
+            .unwrap();
+        for (key, target) in [(Next, Domain::Processes), (BackTab, Domain::History)] {
+            if state.pages.settings.is_none() {
+                assert_eq!(
+                    press(&mut state, crossterm::event::KeyCode::F(3)),
+                    Effect::Settings
+                );
+                state
+                    .open_settings(Some("src/config/default.toml".as_ref()))
+                    .unwrap();
+            }
             assert_eq!(press(&mut state, key), Effect::Redraw);
             assert!(state.pages.settings.is_none());
             assert_eq!(state.pages.active, target);
@@ -475,7 +486,12 @@ fn tab_navigation_and_shared_tabs_keep_selection_and_filters() {
             if target == Domain::Processes {
                 assert_eq!(displayed_target(&state), selected);
             } else {
-                assert!(lookup(&state, Char(' ')).is_none());
+                assert_eq!(
+                    lookup(&state, Char(' ')),
+                    Some(crate::app::keymap::Action::Navigate(
+                        crate::ui::PageAction::History(crate::ui::HistoryAction::FollowLatest)
+                    ))
+                );
             }
         }
     }

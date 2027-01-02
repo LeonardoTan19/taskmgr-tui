@@ -11,9 +11,7 @@ use crate::{
         theme::{self, palette},
         widgets::{
             editor::{Keep, clip},
-            modal,
-            scroll::ScrollArea,
-            shortcuts, status_bar, tabs,
+            modal, shortcuts, status_bar, tabs,
         },
     },
 };
@@ -90,12 +88,14 @@ impl SettingsPage {
             body
         };
         // Rendering the shortcut bar clears the previous editor's hit targets.
-        if !self.confirm_unknown {
+        if !self.confirm_unknown && !self.confirm_clear_history {
             self.draw_footer(frame, ctx, status, hints);
         }
         self.draw_fields(frame, content, columns.is_some());
         if self.confirm_unknown {
             modal::confirm_unknown_keys(frame, &mut self.shortcuts, &self.unknown_keys);
+        } else if self.confirm_clear_history {
+            modal::confirm_clear_history(frame, &mut self.shortcuts);
         }
     }
 
@@ -131,8 +131,22 @@ impl SettingsPage {
             .filter(|&&(_, f)| grouped && f == 0)
             .count();
         let len = category.rows.len() + groups * if boxed { 2 } else { 1 };
-        let [title, content] = split_header(ScrollArea::table(area, len));
+        let [title, raw_content] = split_header(area);
         header(frame, title, &group_label(&category.name));
+        let field_container = if category.name == "history"
+            && raw_content.height >= 6
+            && let Some(status) = &self.history_status
+        {
+            let [info, rest] = Layout::vertical([Length(3), Fill(1)]).areas(raw_content);
+            draw_history_summary(frame, info, status, self.readonly);
+            rest
+        } else {
+            raw_content
+        };
+        let mut content = field_container;
+        if len > usize::from(content.height) {
+            content.width = content.width.saturating_sub(1);
+        }
         let rows = content.inner(Margin::new(u16::from(boxed), 0));
         let mut sections = Vec::new();
         self.field_area = rows;
@@ -178,7 +192,8 @@ impl SettingsPage {
         for (start, height, name) in sections {
             draw_section(frame, content, self.list.offset(), start, height, name);
         }
-        self.fields.draw_table(frame, area, len, self.list.offset());
+        self.fields
+            .draw(frame, field_container, len, self.list.offset());
 
         let Some(row) = rows.rows().nth(selected.saturating_sub(self.list.offset())) else {
             return;
@@ -211,8 +226,18 @@ impl SettingsPage {
             ("intervals", "gpus") => tr("settings.hints.gpu_interval"),
             ("intervals", _) => tr("settings.hints.sampling_interval"),
             ("history", "window") => tr("settings.hints.duration"),
-            ("logging", "dir" | "retain_days") => tr("config.restart_required"),
             ("history", "points") => tr("settings.hints.positive_integer"),
+            ("history", "enabled") => tr("settings.hints.history_enabled"),
+            ("history", "interval_secs") => tr("settings.hints.history_interval"),
+            ("history", "recent_minutes") => tr("settings.hints.history_recent"),
+            ("history", "retention_days") => tr("settings.hints.history_retention"),
+            ("history", "max_size_mb") => tr("settings.hints.history_max_size"),
+            ("history", "downsample_after_days") => tr("settings.hints.history_downsample"),
+            ("history", "process_limit") => tr("settings.hints.history_process_limit"),
+            ("history", "record_processes" | "record_disk" | "record_network" | "record_gpu") => {
+                tr("settings.hints.history_record_source")
+            }
+            ("logging", "dir" | "retain_days") => tr("config.restart_required"),
             _ if group.is_keybindings() => &msg!(
                 "settings.shortcuts.rebind_hint",
                 key = Binding::EditSetting.label()
@@ -258,6 +283,8 @@ impl SettingsPage {
                         hint(Binding::AddShortcut, tr("settings.actions.append")),
                         hint(Binding::ResetShortcut, tr("settings.actions.reset")),
                     ]);
+                } else if self.menu[self.category].name == "history" && !self.readonly {
+                    actions.push(hint(Binding::ClearHistory, tr("history.clear_title")));
                 }
                 actions.extend([
                     hint(Binding::PrevCategory, tr("settings.category")),
@@ -341,4 +368,61 @@ fn draw_section(
         (bottom - top) as u16,
     );
     frame.render_widget(block.borders(borders), visible);
+}
+
+fn draw_history_summary(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    status: &crate::history::HistoryStatus,
+    readonly: bool,
+) {
+    use crate::common::{bytes, local_time};
+    use crate::history::WriterMode;
+    let mode_text = match status.mode {
+        WriterMode::Disabled => tr("history.status.disabled").to_owned(),
+        WriterMode::Writing => tr("history.status.writing").to_owned(),
+        WriterMode::ReadOnlyOtherWriter => match status.owner_pid {
+            Some(pid) => msg!("history.status.other_writer_pid", pid = pid),
+            None => tr("history.status.other_writer").to_owned(),
+        },
+        WriterMode::ReadOnlyError => status
+            .last_error
+            .clone()
+            .unwrap_or_else(|| tr("history.status.write_error").to_owned()),
+        WriterMode::QuotaPaused => tr("history.status.quota_paused").to_owned(),
+    };
+    let path = status.db_path.as_ref().map_or_else(
+        || "—".to_owned(),
+        |p| clean_name(&p.display().to_string()).into_owned(),
+    );
+    let range = match (status.range_start_ms, status.range_end_ms) {
+        (Some(a), Some(b)) => format!(
+            "{} – {}",
+            local_time((a.max(0) / 1000) as u64).unwrap_or_else(|| "—".into()),
+            local_time((b.max(0) / 1000) as u64).unwrap_or_else(|| "—".into())
+        ),
+        _ => tr("history.status.empty").to_owned(),
+    };
+    let clear_hint = if readonly {
+        tr("history.clear_readonly")
+    } else {
+        tr("history.clear_hint")
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::raw(format!("  {mode_text}  ")).fg(palette().accent),
+            Span::raw(format!(
+                "{} / {}",
+                bytes(status.storage_bytes),
+                bytes(status.max_size_bytes)
+            ))
+            .fg(theme::MUTED),
+        ]),
+        Line::from(format!("  {path}")).fg(theme::MUTED),
+        Line::from(vec![
+            Span::raw(format!("  {range}  ")).fg(theme::TEXT),
+            Span::raw(clear_hint).fg(theme::MUTED),
+        ]),
+    ];
+    frame.render_widget(ratatui::widgets::Paragraph::new(lines), area);
 }

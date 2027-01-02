@@ -239,6 +239,7 @@ fn draw_rail(
             Tab::Services => "≡",
             Tab::Startup => "↗",
             Tab::Network => "⇄",
+            Tab::History => "◷",
             Tab::System => "ⓘ",
             Tab::Settings => "⚙",
         };

@@ -22,6 +22,39 @@ pub enum ProcessMode {
 
 const LEVELS: &[&str] = &["off", "error", "warn", "info", "debug", "trace"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistorySettings {
+    pub enabled: bool,
+    pub interval_secs: u64,
+    pub recent_minutes: u64,
+    pub retention_days: u64,
+    pub max_size_mb: u64,
+    pub downsample_after_days: u64,
+    pub process_limit: usize,
+    pub record_processes: bool,
+    pub record_disk: bool,
+    pub record_network: bool,
+    pub record_gpu: bool,
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_secs: 5,
+            recent_minutes: 10,
+            retention_days: 30,
+            max_size_mb: 2048,
+            downsample_after_days: 7,
+            process_limit: 20,
+            record_processes: true,
+            record_disk: true,
+            record_network: true,
+            record_gpu: true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Settings {
     pub readonly: bool,
@@ -29,6 +62,7 @@ pub struct Settings {
     explicit_writable: bool,
     pub history_window: Duration,
     pub history_points: usize,
+    pub history: HistorySettings,
     pub intervals: Intervals,
     pub background_multiplier: u32,
     pub language: String,
@@ -140,6 +174,51 @@ impl Settings {
         }))
         .unwrap();
         let history_points = get("history", "points", positive).as_integer().unwrap() as usize;
+        let history = HistorySettings {
+            enabled: get("history", "enabled", Value::is_bool).as_bool().unwrap(),
+            interval_secs: get("history", "interval_secs", |v| {
+                v.as_integer().is_some_and(|n| (1..=3600).contains(&n))
+            })
+            .as_integer()
+            .unwrap() as u64,
+            recent_minutes: get("history", "recent_minutes", |v| {
+                v.as_integer().is_some_and(|n| (1..=1440).contains(&n))
+            })
+            .as_integer()
+            .unwrap() as u64,
+            retention_days: get("history", "retention_days", |v| {
+                v.as_integer().is_some_and(|n| (1..=3650).contains(&n))
+            })
+            .as_integer()
+            .unwrap() as u64,
+            max_size_mb: get("history", "max_size_mb", |v| {
+                v.as_integer().is_some_and(|n| (1..=1_048_576).contains(&n))
+            })
+            .as_integer()
+            .unwrap() as u64,
+            downsample_after_days: get("history", "downsample_after_days", |v| {
+                v.as_integer().is_some_and(|n| (1..=3650).contains(&n))
+            })
+            .as_integer()
+            .unwrap() as u64,
+            process_limit: get("history", "process_limit", |v| {
+                v.as_integer().is_some_and(|n| (1..=500).contains(&n))
+            })
+            .as_integer()
+            .unwrap() as usize,
+            record_processes: get("history", "record_processes", Value::is_bool)
+                .as_bool()
+                .unwrap(),
+            record_disk: get("history", "record_disk", Value::is_bool)
+                .as_bool()
+                .unwrap(),
+            record_network: get("history", "record_network", Value::is_bool)
+                .as_bool()
+                .unwrap(),
+            record_gpu: get("history", "record_gpu", Value::is_bool)
+                .as_bool()
+                .unwrap(),
+        };
         let retain_days = get("logging", "retain_days", positive)
             .as_integer()
             .unwrap() as usize;
@@ -199,6 +278,7 @@ impl Settings {
             background_multiplier,
             history_points,
             history_window,
+            history,
             language,
             theme,
             heatmap,

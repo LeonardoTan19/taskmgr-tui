@@ -26,6 +26,7 @@ fn every_default_alias_resolves_in_its_own_context() {
         Focus::Services,
         Focus::Startup,
         Focus::Network,
+        Focus::History,
         Focus::System,
         Focus::Settings,
         Focus::SettingsOption,
@@ -51,9 +52,9 @@ fn every_default_alias_resolves_in_its_own_context() {
                     Focus::Header | Focus::Settings | Focus::SettingsOption
                 ),
                 PrevCategory | NextCategory | EditSetting | BackSetting | AddShortcut
-                | ResetShortcut => focus == Focus::Settings,
+                | ResetShortcut | ClearHistory => focus == Focus::Settings,
                 PrevOption | NextOption => focus == Focus::SettingsOption,
-                Filter if focus == Focus::Inspector => false,
+                Filter if matches!(focus, Focus::Inspector | Focus::History) => false,
                 Filter | Clear => !matches!(
                     focus,
                     Focus::Performance | Focus::System | Focus::Settings | Focus::SettingsOption
@@ -69,6 +70,9 @@ fn every_default_alias_resolves_in_its_own_context() {
                 ToggleSystem => matches!(focus, Focus::Performance | Focus::System),
                 SystemCopy | SystemToggle | ShowChart => focus == Focus::System,
                 ShowOwner | ToggleUnknownConnections => focus == Focus::Network,
+                HistoryLeft | HistoryRight | HistoryPageLeft | HistoryPageRight | HistoryZoomIn
+                | HistoryZoomOut | HistoryRangeStart | HistoryRangeEnd | HistoryMetric
+                | HistoryPrevMetric | HistoryLatest => focus == Focus::History,
                 Kill => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,
                 ShowNetwork | Inspect | Tree | Descendants | KillTree | Fold | FoldAll => {

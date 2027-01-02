@@ -9,7 +9,7 @@ use crate::{
     sources::{ProcessDemand, ProcessSource, process_source},
 };
 
-use super::{Snapshot, diff, store::Store, worker::Worker};
+use super::{Snapshot, diff, feed::HistoryDemand, store::Store, worker::Worker};
 use crate::{
     core::Domain,
     sources::{Native, ServiceSource, StartupSource},
@@ -44,6 +44,7 @@ pub struct SamplingConfig {
 struct Schedule {
     sampling: SamplingConfig,
     active: Domain,
+    history: HistoryDemand,
 }
 
 impl Schedule {
@@ -52,9 +53,13 @@ impl Schedule {
             return super::worker::PAUSED;
         }
         let active = kind.active_on(self.active);
+        let history_wants = self.history.wants(kind);
         match self.sampling.intervals.get(kind) {
             Interval::Periodic(base) | Interval::Foreground(base) if active => base,
             Interval::Periodic(base) if kind != Sampling::Endpoints => {
+                base.saturating_mul(self.sampling.background_multiplier)
+            }
+            Interval::Foreground(base) if history_wants => {
                 base.saturating_mul(self.sampling.background_multiplier)
             }
             _ => super::worker::PAUSED,
@@ -73,6 +78,7 @@ impl Schedule {
 pub struct Sampler {
     store: Arc<Store>,
     workers: Vec<(Sampling, Worker)>,
+    history: std::cell::Cell<HistoryDemand>,
 }
 
 impl Sampler {
@@ -80,12 +86,41 @@ impl Sampler {
         self.store.clone()
     }
 
+    pub fn set_history_demand(&self, demand: HistoryDemand) {
+        self.history.set(demand);
+    }
+
+    #[allow(dead_code)]
     pub fn start(sampling: SamplingConfig, points: usize) -> io::Result<Self> {
+        let (sampler, _) = Self::start_inner(sampling, points, HistoryDemand::default(), None)?;
+        Ok(sampler)
+    }
+
+    pub fn start_with_history(
+        sampling: SamplingConfig,
+        points: usize,
+        history: HistoryDemand,
+        feed_capacity: usize,
+    ) -> io::Result<(Self, super::SampleFeed)> {
+        let (sampler, feed) =
+            Self::start_inner(sampling, points, history, Some(feed_capacity.max(1)))?;
+        Ok((sampler, feed.expect("feed requested")))
+    }
+
+    fn start_inner(
+        sampling: SamplingConfig,
+        points: usize,
+        history: HistoryDemand,
+        feed_capacity: Option<usize>,
+    ) -> io::Result<(Self, Option<super::SampleFeed>)> {
         let plan = Schedule {
             sampling,
             active: Domain::default(),
+            history,
         };
-        let mut sampler = Self::performance(plan, points.max(1))?;
+        let store = Arc::new(Store::default());
+        let feed = feed_capacity.map(|cap| store.subscribe_history(cap));
+        let mut sampler = Self::performance(store, plan, points.max(1))?;
         let store = &sampler.store;
         store
             .subscriptions
@@ -142,7 +177,7 @@ impl Sampler {
                 )
             })?,
         ]);
-        Ok(sampler)
+        Ok((sampler, feed))
     }
 
     #[cfg(test)]
@@ -188,10 +223,9 @@ impl Sampler {
                     if let Ok(rows) = &mut result {
                         let target = subscriptions.inspection.lock().unwrap().target;
                         inspector.enrich(rows, target);
-                        if target.is_none()
-                            && subscriptions
-                                .process_rates
-                                .load(std::sync::atomic::Ordering::Relaxed)
+                        if subscriptions
+                            .process_rates
+                            .load(std::sync::atomic::Ordering::Relaxed)
                         {
                             rates.enrich(rows, interval);
                         } else {
@@ -228,8 +262,7 @@ impl Sampler {
         Ok(worker)
     }
 
-    fn performance(plan: Schedule, points: usize) -> io::Result<Self> {
-        let store = Arc::new(Store::default());
+    fn performance(store: Arc<Store>, plan: Schedule, points: usize) -> io::Result<Self> {
         let workers = vec![
             plan.worker(Sampling::System, |interval| {
                 Worker::spawn(
@@ -275,7 +308,11 @@ impl Sampler {
             })?,
             Self::gpu_worker(plan, &store, points)?,
         ];
-        Ok(Self { store, workers })
+        Ok(Self {
+            store,
+            workers,
+            history: std::cell::Cell::new(plan.history),
+        })
     }
 
     pub fn update_frame(&self, frame: &mut Snapshot, domain: Domain, window: Duration) -> bool {
@@ -320,9 +357,15 @@ impl Sampler {
         switched: bool,
         inspection: (Option<crate::core::ProcessTarget>, bool),
     ) {
-        let plan = Schedule { sampling, active };
+        let history = self.history.get();
+        let plan = Schedule {
+            sampling,
+            active,
+            history,
+        };
+        let (target, connections) = inspection;
         self.store.subscriptions.process_rates.store(
-            active == Domain::Processes,
+            (active == Domain::Processes && target.is_none()) || history.wants_process_rates(),
             std::sync::atomic::Ordering::Relaxed,
         );
         if switched && active == Domain::System && !self.store.machine_loaded() {
@@ -330,7 +373,6 @@ impl Sampler {
                 .machine_requested
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        let (target, connections) = inspection;
         let mut request = self.store.subscriptions.inspection.lock().unwrap();
         let changed_target = request.target != target;
         let changed = changed_target || request.connections != connections;
@@ -404,6 +446,7 @@ impl Sampler {
         for worker in workers {
             join_until(worker, deadline);
         }
+        self.store.close_history_feed();
     }
 }
 
@@ -465,6 +508,7 @@ mod tests {
         let plan = Schedule {
             sampling,
             active: Domain::Processes,
+            history: HistoryDemand::default(),
         };
         let store = Arc::new(Store::default());
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
@@ -489,6 +533,7 @@ mod tests {
         let sampler = Sampler {
             store,
             workers: vec![startup],
+            history: std::cell::Cell::new(HistoryDemand::default()),
         };
         let configure = |active, switched| {
             sampler.configure(sampling, 1, active, switched, (None, false));
@@ -530,11 +575,21 @@ mod tests {
                 background_multiplier: 3,
             },
             active: Domain::Processes,
+            history: HistoryDemand::default(),
         };
         for page in [Domain::Processes, Domain::Services, Domain::Network] {
             plan.active = page;
             assert_eq!(plan.interval(Sampling::Gpus), super::super::worker::PAUSED);
         }
+        // History demand keeps foreground-only GPU sampling active off-tab.
+        plan.active = Domain::Services;
+        plan.history = HistoryDemand {
+            enabled: true,
+            gpu: true,
+            ..Default::default()
+        };
+        assert_eq!(plan.interval(Sampling::Gpus), period * 3);
+        plan.history = HistoryDemand::default();
         for page in [Domain::Performance, Domain::System] {
             plan.active = page;
             assert_eq!(plan.interval(Sampling::Gpus), period);
@@ -570,6 +625,7 @@ mod tests {
                 let mut plan = Schedule {
                     sampling,
                     active: Domain::Network,
+                    history: HistoryDemand::default(),
                 };
                 assert_eq!(plan.interval(kind), secs(base * scale));
                 assert_eq!(plan.interval(Endpoints), secs(2));
@@ -580,6 +636,7 @@ mod tests {
             let process_page = Schedule {
                 sampling,
                 active: Domain::Processes,
+                history: HistoryDemand::default(),
             };
             for (kind, base) in [(Services, 9), (Startup, 60)] {
                 let mut plan = process_page;

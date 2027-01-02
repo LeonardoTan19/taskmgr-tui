@@ -24,6 +24,7 @@ pub(super) enum Effect {
     Reload,
     Settings,
     Refresh,
+    ClearHistory,
     Notice(&'static str),
     Submit(Request),
 }

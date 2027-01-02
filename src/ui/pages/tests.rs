@@ -66,7 +66,7 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
     for tab in Tab::all().filter_map(Tab::domain) {
         pages.active = tab;
         pages.show(&mut wide, &ctx);
-        if matches!(tab, Domain::Performance | Domain::System) {
+        if matches!(tab, Domain::Performance | Domain::System | Domain::History) {
             assert_eq!(pages.shortcut(click(50, 0)), None);
             continue;
         }
@@ -147,6 +147,7 @@ fn all_tabs_share_status_style_and_report_stale_samples() {
                     Domain::Services => set_state(&mut snapshot.services, state),
                     Domain::Startup => set_state(&mut snapshot.startup, state),
                     Domain::Network => set_state(&mut snapshot.endpoints, state),
+                    Domain::History => continue,
                 }
                 pages.active = tab;
                 for message in [None, Some("done\nnow")] {
@@ -365,7 +366,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         let mut pages = Pages::default();
         let empty = crate::collect::Snapshot::default();
         let ctx = PageCtx::read_only(&empty);
-        let mut term = test_terminal(22, 5);
+        let mut term = test_terminal(27, 5);
         let settings = Some(crate::ui::Control::Select(Tab::Settings));
         for tab in Tab::ORDER {
             pages.show(&mut term, &ctx);
@@ -375,7 +376,7 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
             let title = screen.lines().next().unwrap();
             assert!(title.contains("只读"), "{title}");
             let next = tab.adjacent(false).labels().1;
-            let x = (0..22).find(|&x| buf[(x, 0)].symbol() == next).unwrap();
+            let x = (0..27).find(|&x| buf[(x, 0)].symbol() == next).unwrap();
             let click = mouse(Down(Left), x, 0);
             assert!(pages.select_tab(click));
             assert!(!pages.select_tab(click), "stale hit area");
@@ -383,18 +384,28 @@ fn tab_clicks_wheel_and_compaction_follow_layers_and_width() {
         assert_eq!(pages.tab(), Tab::Processes);
         pages.show(&mut term, &ctx);
         let buf = term.backend().buffer();
-        let settings_x = (0..22)
+        let settings_x = (0..27)
             .find(|&x| buf[(x, 0)].symbol() == Tab::Settings.labels().1)
             .unwrap();
         assert_eq!(pages.shortcut(mouse(Down(Left), settings_x, 0)), settings);
         pages.settings = Some(test_settings());
         pages.show(&mut term, &ctx);
         let buf = term.backend().buffer();
-        let network_x = (0..22)
+        let network_x = (0..27)
             .find(|&x| buf[(x, 0)].symbol() == Tab::Network.labels().1)
             .unwrap();
         assert!(pages.select_tab(mouse(Down(Left), network_x, 0)));
         assert_eq!(pages.active, Domain::Network);
+        // At width 22, 7 zh-CN tabs compact into `‹ 历 › 只读`.
+        let mut compact = test_terminal(22, 5);
+        pages.active = Domain::History;
+        pages.show(&mut compact, &ctx);
+        let title = compact.backend().to_string();
+        let first_line = title.lines().next().unwrap();
+        assert!(
+            first_line.contains('‹') && first_line.contains('›') && first_line.contains("只读"),
+            "{first_line}"
+        );
     }
 
     {

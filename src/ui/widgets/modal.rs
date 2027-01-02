@@ -117,6 +117,11 @@ fn draw_confirmation(
     }
 }
 
+pub fn confirm_clear_history(frame: &mut Frame<'_>, shortcuts: &mut Shortcuts) {
+    let lines = vec![Line::from(tr("history.clear_confirm")).yellow().bold()];
+    confirmation(frame, shortcuts, tr("history.clear_title"), lines);
+}
+
 pub fn confirm_unknown_keys(frame: &mut Frame<'_>, shortcuts: &mut Shortcuts, keys: &[String]) {
     let mut lines = vec![
         Line::from(msg!("settings.unknown.prompt", count = keys.len()))

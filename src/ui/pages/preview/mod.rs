@@ -105,6 +105,7 @@ fn every_page_uses_its_fixture_and_is_independent_of_the_clock() {
             Tab::Startup => "OneDrive",
             Tab::Services => "AudioSrv",
             Tab::Network => "192.0.2.10",
+            Tab::History => "History",
             Tab::System => "Windows 11",
             Tab::Settings => "config.toml",
         };

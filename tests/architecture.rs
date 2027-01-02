@@ -62,3 +62,47 @@ fn hidden_rust_i18n_helpers_stay_in_i18n_module() {
         offenders.join(", ")
     );
 }
+
+#[test]
+fn history_module_boundaries_are_enforced() {
+    fn scan(dir: &Path, forbidden: &[&str], out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                scan(&path, forbidden, out);
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for pat in forbidden {
+                if text.contains(pat) {
+                    out.push(format!("{}: {pat}", path.display()));
+                }
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut violations = Vec::new();
+    scan(
+        &root.join("src/collect"),
+        &["crate::history", "rusqlite"],
+        &mut violations,
+    );
+    scan(
+        &root.join("src/ui"),
+        &[
+            "rusqlite",
+            "history::storage",
+            "history::writer",
+            "history::retention",
+        ],
+        &mut violations,
+    );
+    assert!(
+        violations.is_empty(),
+        "module boundary violations:\n{}",
+        violations.join("\n")
+    );
+}

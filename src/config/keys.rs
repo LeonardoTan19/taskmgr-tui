@@ -17,6 +17,7 @@ pub enum Focus {
     Network = 128,
     Inspector = 256,
     System = 512,
+    History = 1024,
 }
 
 const INSPECT: u16 = Focus::Inspector as u16;
@@ -27,7 +28,8 @@ const SETTINGS: u16 = Focus::Settings as u16;
 const OPTION: u16 = Focus::SettingsOption as u16;
 const TABLES: u16 =
     ROWS | HEADER | Focus::Services as u16 | Focus::Startup as u16 | Focus::Network as u16;
-const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES | Focus::System as u16;
+const HISTORY: u16 = Focus::History as u16;
+const ALL: u16 = INSPECT | SETTINGS | PERF | TABLES | Focus::System as u16 | HISTORY;
 
 const GLOBAL: u16 = ALL | OPTION;
 
@@ -95,6 +97,17 @@ registry! {
     ShowChart => "system.chart", Focus::System as u16;
     ToggleUnknownConnections => "network.hide_unknown_connections", Focus::Network as u16;
     ShowOwner => "network.detail", Focus::Network as u16;
+    HistoryLeft => "history.left", HISTORY => HistoryRight, repeat;
+    HistoryRight => "history.right", HISTORY, repeat;
+    HistoryPageLeft => "history.page_left", HISTORY => HistoryPageRight, repeat;
+    HistoryPageRight => "history.page_right", HISTORY, repeat;
+    HistoryZoomIn => "history.zoom_in", HISTORY => HistoryZoomOut;
+    HistoryZoomOut => "history.zoom_out", HISTORY;
+    HistoryRangeStart => "history.range_start", HISTORY => HistoryRangeEnd;
+    HistoryRangeEnd => "history.range_end", HISTORY;
+    HistoryMetric => "history.metric", HISTORY => HistoryPrevMetric;
+    HistoryPrevMetric => "history.prev_metric", HISTORY;
+    HistoryLatest => "history.latest", HISTORY;
     Fold => "processes.fold", ROWS;
     FoldAll => "processes.fold_all", ROWS;
     ColumnLeft => "header.left", HEADER => ColumnRight;
@@ -116,6 +129,7 @@ registry! {
     NextOption => "settings.next_option", OPTION;
     AddShortcut => "settings.add", SETTINGS;
     ResetShortcut => "settings.reset", SETTINGS;
+    ClearHistory => "settings.clear_history", SETTINGS;
 }
 
 #[derive(Clone, Debug)]
@@ -268,7 +282,9 @@ impl Binding {
         let (a, b) = (self.label(), other.label());
         match (a.as_str(), b.as_str()) {
             ("↑", "↓") | ("←", "→") => format!("{a}{b}"),
+            ("Shift+←", "Shift+→") => "Shift+←→".into(),
             ("PgUp", "PgDn") => "PgUp/Dn".into(),
+            ("Tab", "Shift+Tab") => "Tab".into(),
             _ => format!("{a}/{b}"),
         }
     }

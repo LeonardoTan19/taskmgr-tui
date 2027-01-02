@@ -6,13 +6,105 @@ use std::{
 };
 
 use crate::{
-    collect::{Sampler, SamplingConfig},
+    collect::{HistoryDemand, SampleFeed, SamplePayload, SampleSource, Sampler, SamplingConfig},
     commands::Executor,
     config::Settings,
     events::{self, Input},
+    history::{self, HistoryConfig, HistoryService, RawEvent, RawSource},
     terminal::Session,
     ui::PageCtx,
 };
+use std::sync::atomic::Ordering;
+
+fn to_history_config(settings: &Settings) -> HistoryConfig {
+    let h = settings.history;
+    HistoryConfig {
+        enabled: h.enabled,
+        interval_secs: h.interval_secs,
+        recent_minutes: h.recent_minutes,
+        retention_days: h.retention_days,
+        max_size_mb: h.max_size_mb,
+        downsample_after_days: h.downsample_after_days,
+        process_limit: h.process_limit,
+        record_processes: h.record_processes,
+        record_disk: h.record_disk,
+        record_network: h.record_network,
+        record_gpu: h.record_gpu,
+    }
+}
+
+fn to_history_demand(settings: &Settings) -> HistoryDemand {
+    let h = settings.history;
+    HistoryDemand {
+        enabled: h.enabled,
+        processes: h.record_processes,
+        disk: h.record_disk,
+        network: h.record_network,
+        gpu: h.record_gpu,
+    }
+}
+
+fn wall_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn spawn_history_ingest(
+    feed: SampleFeed,
+    ingest: history::IngestHandle,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let origin = Instant::now();
+    std::thread::Builder::new()
+        .name("history-ingest".into())
+        .spawn(move || {
+            let mut last_dropped = 0u64;
+            while let Ok(event) = feed.rx.recv() {
+                let current_dropped = feed.dropped.load(Ordering::Relaxed);
+                if current_dropped > last_dropped {
+                    ingest.record_dropped(current_dropped - last_dropped);
+                    last_dropped = current_dropped;
+                }
+                let cfg = ingest.config();
+                if !cfg.enabled {
+                    continue;
+                }
+                let mono_ms = event.mono.saturating_duration_since(origin).as_millis() as u64;
+                let interval_ms = event.interval.as_millis() as u64;
+                let (source, payload) = match (event.source, event.payload) {
+                    (SampleSource::System, SamplePayload::System(s)) => {
+                        (RawSource::System, history::collector::project_system(&s))
+                    }
+                    (SampleSource::Disks, SamplePayload::Disks(d)) if cfg.record_disk => {
+                        (RawSource::Disks, history::collector::project_disks(&d))
+                    }
+                    (SampleSource::Networks, SamplePayload::Networks(n)) if cfg.record_network => (
+                        RawSource::Networks,
+                        history::collector::project_networks(&n),
+                    ),
+                    (SampleSource::Gpus, SamplePayload::Gpus(g)) if cfg.record_gpu => {
+                        (RawSource::Gpus, history::collector::project_gpus(&g))
+                    }
+                    (SampleSource::Processes, SamplePayload::Processes(p))
+                        if cfg.record_processes =>
+                    {
+                        (
+                            RawSource::Processes,
+                            history::collector::project_processes(&p, cfg),
+                        )
+                    }
+                    _ => continue,
+                };
+                ingest.push_event(RawEvent {
+                    source,
+                    wall_ms: event.wall_ms,
+                    mono_ms,
+                    interval_ms,
+                    payload,
+                });
+            }
+        })
+}
 use crossterm::event::MouseEventKind;
 
 use super::{
@@ -29,35 +121,51 @@ pub fn run(
     path: Option<&std::path::Path>,
     log: Option<&crate::logging::Log>,
 ) -> io::Result<()> {
-    let sampler = Sampler::start(
+    let (sampler, feed) = Sampler::start_with_history(
         SamplingConfig {
             intervals: settings.intervals,
             background_multiplier: settings.background_multiplier,
         },
         settings.history_points,
+        to_history_demand(&settings),
+        512,
     )?;
+    let history = HistoryService::start(to_history_config(&settings));
+    let ingest_thread = spawn_history_ingest(feed, history.ingest_handle()).ok();
     let executor = match Executor::start(settings.readonly) {
         Ok(executor) => executor,
         Err(error) => {
             sampler.stop();
+            if let Some(t) = ingest_thread {
+                crate::common::join_until(t, Instant::now() + Duration::from_millis(250));
+            }
+            history.shutdown();
             return Err(error);
         }
     };
     // On unwind the UI is never resumed. Close both workers before the
     // terminal guard restores the screen and main reports the failure.
     let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-        run_loop(terminal, &sampler, &executor, cli, path, log, settings)
+        run_loop(
+            terminal, &sampler, &executor, &history, cli, path, log, settings,
+        )
     }));
     let shutdown = executor.stop();
     sampler.stop();
+    if let Some(t) = ingest_thread {
+        crate::common::join_until(t, Instant::now() + Duration::from_millis(250));
+    }
+    history.shutdown();
     outcome.unwrap_or_else(|payload| panic::resume_unwind(payload))?;
     shutdown
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_loop(
     terminal: &mut Session,
     sampler: &Sampler,
     executor: &Executor,
+    history: &HistoryService,
     cli: &crate::cli::Cli,
     path: Option<&std::path::Path>,
     log: Option<&crate::logging::Log>,
@@ -131,6 +239,7 @@ fn run_loop(
         if switched || reloaded || wanted != inspection {
             inspection = wanted;
             active = state.pages.active;
+            sampler.set_history_demand(to_history_demand(&settings));
             sampler.configure(
                 SamplingConfig {
                     intervals: settings.intervals,
@@ -141,11 +250,30 @@ fn run_loop(
                 switched,
                 inspection,
             );
+            if switched && active == crate::core::Domain::History {
+                state.pages.history.mark_entered();
+            }
             if switched || reloaded {
                 state.displayed = Default::default();
                 dirty = true;
             }
             reloaded = false;
+        }
+        if let Some(settings_page) = state.pages.settings.as_mut() {
+            settings_page.history_status = Some(history.status());
+            settings_page.readonly = executor.is_readonly();
+        }
+        if active == crate::core::Domain::History {
+            state.pages.history.set_status(history.status());
+            if let Some(req) = state.pages.history.take_query_request(wall_now_ms(), false) {
+                let seq = history.request_query(req);
+                state.pages.history.mark_query_sent(seq);
+            }
+            if let Some(resp) = history.try_query_result()
+                && state.pages.history.apply_response(resp)
+            {
+                dirty = true;
+            }
         }
         let changed = sampler.update_frame(&mut state.displayed, active, settings.history_window);
         let age = state.pages.status_age(&state.displayed);
@@ -234,13 +362,30 @@ fn run_loop(
             },
             Effect::Reload => match reload(&mut state, &mut settings, cli, executor, path, log) {
                 Ok(message) => {
+                    history.reconfigure(to_history_config(&settings));
+                    sampler.set_history_demand(to_history_demand(&settings));
                     reloaded = true;
                     message
                 }
                 Err(message) => message,
             },
+            Effect::ClearHistory => match history.clear(executor.is_readonly()) {
+                Ok(()) => {
+                    state.pages.history.set_status(history.status());
+                    state.pages.history.mark_entered();
+                    if let Some(sp) = state.pages.settings.as_mut() {
+                        sp.history_status = Some(history.status());
+                    }
+                    tr("history.clear_done").to_owned()
+                }
+                Err(err) => format!("{} · {err}", tr("history.clear_failed")),
+            },
             Effect::Refresh => {
-                sampler.refresh(state.pages.active);
+                if state.pages.active == crate::core::Domain::History {
+                    state.pages.history.force_refresh();
+                } else {
+                    sampler.refresh(state.pages.active);
+                }
                 tr("app.refresh_requested").to_owned()
             }
             Effect::Notice(text) => text.to_owned(),

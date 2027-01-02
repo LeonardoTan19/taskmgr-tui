@@ -50,6 +50,7 @@ pub enum Domain {
     Services,
     Startup,
     Network,
+    History,
     System,
 }
 

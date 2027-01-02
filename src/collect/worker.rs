@@ -81,7 +81,7 @@ impl SampleSize for crate::core::SystemInfo {
 
 impl Worker {
     pub(super) fn spawn<
-        T: SampleSize + Project<H> + 'static,
+        T: SampleSize + Project<H> + super::feed::IntoSamplePayload + 'static,
         H: 'static,
         F: FnMut(Duration) -> Result<T, SourceError> + 'static,
     >(

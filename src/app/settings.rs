@@ -85,6 +85,8 @@ impl State {
         let intent = input(page);
         if matches!(intent, SettingsIntent::Close) {
             self.pages.settings = None;
+        } else if matches!(intent, SettingsIntent::ClearHistory) {
+            return Effect::ClearHistory;
         } else if save(page, intent) {
             return Effect::Reload;
         }
@@ -110,7 +112,9 @@ pub(crate) fn save(page: &mut SettingsPage, intent: SettingsIntent) -> bool {
         SettingsIntent::DeleteUnknown => {
             page.editor.delete_unknown().map_err(CaptureError::Invalid)
         }
-        SettingsIntent::Stay | SettingsIntent::Close => return false,
+        SettingsIntent::Stay | SettingsIntent::Close | SettingsIntent::ClearHistory => {
+            return false;
+        }
     };
     match result {
         Ok(true) => {

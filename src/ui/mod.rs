@@ -3,6 +3,7 @@ mod pages;
 pub(crate) use pages::{InputLayer, Route, SettingsIntent, SettingsPage};
 pub use pages::{
     Pages, Tab,
+    history::HistoryAction,
     page::{Dialog, FilterAction, Page, PageAction, PageCtx, PageIntent},
     performance::PerformanceAction,
     preview,

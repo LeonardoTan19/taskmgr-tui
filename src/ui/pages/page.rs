@@ -1,3 +1,4 @@
+use super::history::HistoryAction;
 use super::performance::PerformanceAction;
 use super::processes::ProcessAction;
 use crate::{
@@ -24,6 +25,7 @@ pub enum PageAction {
     End,
     Processes(ProcessAction),
     Performance(PerformanceAction),
+    History(HistoryAction),
 }
 
 pub enum PageIntent {

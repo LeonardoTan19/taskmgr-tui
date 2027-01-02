@@ -9,6 +9,7 @@ mod common;
 mod config;
 mod core;
 mod events;
+mod history;
 mod logging;
 #[cfg(not(feature = "query"))]
 mod query;

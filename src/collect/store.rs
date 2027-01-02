@@ -1,3 +1,4 @@
+use super::feed::{FeedSender, IntoSamplePayload, SampleFeed};
 use super::history::{Project, Rates, SystemPoint, Usage};
 use std::{
     collections::VecDeque,
@@ -136,9 +137,34 @@ pub struct Store {
     pub(super) machine_requested: std::sync::atomic::AtomicBool,
     snapshot: RwLock<Snapshot>,
     pub(crate) subscriptions: Subscriptions,
+    history_feed: std::sync::Mutex<Option<FeedSender>>,
 }
 
 impl Store {
+    pub(super) fn subscribe_history(&self, capacity: usize) -> SampleFeed {
+        let (sender, feed) = FeedSender::pair(capacity);
+        *self.history_feed.lock().unwrap_or_else(|e| e.into_inner()) = Some(sender);
+        feed
+    }
+
+    pub(super) fn close_history_feed(&self) {
+        *self.history_feed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub(super) fn emit_sample<T: IntoSamplePayload>(
+        &self,
+        data: &Arc<T>,
+        mono: Instant,
+        wall: SystemTime,
+        interval: Duration,
+    ) {
+        let guard = self.history_feed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(sender) = guard.as_ref()
+            && let Some(event) = T::into_sample_event(data, mono, wall, interval)
+        {
+            sender.publish(event);
+        }
+    }
     pub(super) fn machine_loaded(&self) -> bool {
         self.snapshot
             .read()
@@ -274,6 +300,7 @@ impl Store {
             Domain::Services => latest!(services),
             Domain::Startup => latest!(startup),
             Domain::Network => latest!(endpoints),
+            Domain::History => false,
             Domain::System => {
                 view.machine.sync_latest(&mut frame.machine)
                     | view.system.sync_latest(&mut frame.system)
@@ -293,7 +320,7 @@ impl Store {
         update(domain(&mut frame))
     }
 
-    pub fn publish_domain<T: Project<H>, H>(
+    pub fn publish_domain<T: Project<H> + IntoSamplePayload, H>(
         &self,
         domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
         result: Result<T, SourceError>,
@@ -305,7 +332,7 @@ impl Store {
         });
     }
 
-    fn publish_with_clock<T: Project<H>, H>(
+    fn publish_with_clock<T: Project<H> + IntoSamplePayload, H>(
         &self,
         domain: fn(&mut Snapshot) -> &mut DomainView<T, H>,
         result: Result<T, SourceError>,
@@ -319,7 +346,23 @@ impl Store {
             .filter(|_| capacity > 0)
             .map(|v| Arc::new(v.project(ids)));
         let result = result.map(Arc::new);
-        drop(self.update(domain, |view| view.publish(result, point, capacity, clock)));
+        let feed_sample = if let Ok(data) = &result {
+            let (mono, wall) = clock();
+            let (prev, interval) = self.update(domain, |view| {
+                let interval = view.interval;
+                let (prev, evicted) =
+                    view.publish(Ok(data.clone()), point, capacity, || (mono, wall));
+                ((prev, evicted), interval)
+            });
+            drop(prev);
+            Some((data.clone(), mono, wall, interval))
+        } else {
+            drop(self.update(domain, |view| view.publish(result, point, capacity, clock)));
+            None
+        };
+        if let Some((data, mono, wall, interval)) = feed_sample {
+            self.emit_sample(&data, mono, wall, interval);
+        }
     }
 }
 

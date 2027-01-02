@@ -28,6 +28,9 @@ pub(crate) struct SettingsPage {
     error: Option<String>,
     unknown_keys: Vec<String>,
     confirm_unknown: bool,
+    pub(crate) history_status: Option<crate::history::HistoryStatus>,
+    confirm_clear_history: bool,
+    pub(crate) readonly: bool,
 }
 
 enum Draft {
@@ -44,6 +47,7 @@ pub(crate) enum Outcome {
     Capture(usize, usize, crate::config::keys::Chord, CaptureMode),
     Reset(usize, usize),
     DeleteUnknown,
+    ClearHistory,
 }
 
 fn label(section: &str, path: &str, fallback: &str) -> String {

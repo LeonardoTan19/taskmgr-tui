@@ -556,3 +556,55 @@ fn outside_click_submits_only_text_fields_and_preserves_invalid_drafts() {
     pages.show(&mut term, &ctx);
     assert_eq!(pages.shortcut(outside), None);
 }
+
+#[test]
+fn settings_history_clear_uses_binding_and_clicks_align_below_summary() {
+    use crate::{
+        collect::Snapshot,
+        config::keys::Binding,
+        history::{HistoryStatus, WriterMode},
+        ui::{PageCtx, testing::mouse},
+    };
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    let path = std::env::temp_dir().join(format!(
+        "taskmgr-settings-history-{}.toml",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let mut page = SettingsPage::new(Editor::open(Some(&path)).unwrap());
+    let hist_idx = page
+        .menu
+        .iter()
+        .position(|c| c.name == "history")
+        .expect("history settings category");
+    page.category = hist_idx;
+    page.history_status = Some(HistoryStatus {
+        enabled: true,
+        mode: WriterMode::Writing,
+        ..HistoryStatus::default()
+    });
+
+    let empty = Snapshot::default();
+    let ctx = PageCtx::test(&empty);
+    let mut term = test_terminal(100, 24);
+    term.draw(|frame| page.draw(frame, &ctx)).unwrap();
+
+    // Clicking the 2nd visible row in field_area must select row index 1 (not off by 3!).
+    let click = mouse(Down(Left), page.field_area.x + 2, page.field_area.y + 1);
+    assert!(page.mouse(click));
+    assert_eq!(page.row, 1);
+
+    // Cancel draft opened by click, then test ClearHistory binding in readonly vs writable.
+    page.input(KeyCode::Esc.into(), None);
+    page.readonly = true;
+    page.input(KeyCode::Char('c').into(), Some(Binding::ClearHistory));
+    assert!(page.error.is_some());
+
+    page.readonly = false;
+    page.input(KeyCode::Char('c').into(), Some(Binding::ClearHistory));
+    assert!(page.confirm_clear_history);
+    // Confirming with 'y' emits Outcome::ClearHistory.
+    let outcome = page.input(KeyCode::Char('y').into(), None);
+    assert!(matches!(outcome, Outcome::ClearHistory));
+    let _ = std::fs::remove_file(&path);
+}

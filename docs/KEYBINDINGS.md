@@ -14,6 +14,7 @@
   - [服务页](#服务页)
   - [启动项页](#启动项页)
   - [网络页](#网络页)
+  - [历史页](#历史页)
   - [设置页](#设置页)
 - [过滤编辑与确认弹窗](#过滤编辑与确认弹窗)
 - [配置文件的按键设置](#配置文件的按键设置)
@@ -36,7 +37,7 @@
 | `Ctrl+C` | 随时退出，包括编辑和确认期间 | 固定 |
 | `q` | 退出实时监控 | `global.quit` |
 | `?` | 打开或关闭当前页的帮助菜单 | `global.help` |
-| `Tab` / `Shift+Tab` | 下一页 / 上一页，按进程、性能、服务、启动项、网络、设置循环 | `global.next_tab` / `global.prev_tab` |
+| `Tab` / `Shift+Tab` | 下一页 / 上一页，按进程、性能、服务、启动项、网络、历史、设置循环 | `global.next_tab` / `global.prev_tab` |
 | `Alt+←` / `Alt+→` | 后退 / 前进。关联跳转后先返回来源页，前进不会重开临时视图 | `global.history_back` / `global.history_forward` |
 | `r` / `F5` | 刷新当前页 | `global.refresh` |
 | `F3` | 打开[设置页](#设置页) | `global.settings` |
@@ -133,7 +134,24 @@
 
 按 `Enter`（`network.detail`）跳到进程页，按 PID 筛选并选中所选端点的所属进程。再次按 `Enter` 查看详情。在进程列表按 `Esc` 返回网络页。归属未知时留在网络页。
 
+### 历史页
+
+| 默认按键 | 动作 | 配置字段 |
+|---|---|---|
+| `Space` | 回到跟随最新，按当前缩放窗口汇总覆盖时长与进程 | `history.latest` |
+| `←` / `h`、`→` / `l` | 暂停跟随并移动光标，按光标所在图表列的时间桶联动统计与进程表 | `history.left` / `history.right` |
+| `Shift+←` / `H`、`Shift+→` / `L` | 快速移动光标（一次 10 列） | `history.page_left` / `history.page_right` |
+| `+` / `=` / `-` | 切换 5 分钟、15 分钟、1 小时、6 小时、1 天、3 天、7 天、30 天（暂停时以光标为中心） | `history.zoom_in` / `history.zoom_out` |
+| `[` / `]` | 设置区间起止，按所选区间统计进程 | `history.range_start` / `history.range_end` |
+| `m` / `M` | 切换下一指标 / 上一指标并同步排序 | `history.metric` / `history.prev_metric` |
+| `↑` / `↓`、`PgUp` / `PgDn`、`Home` / `End` | 始终滚动和定位下方进程表 | 同列表导航 |
+| `Esc` | 先取消区间选择，再退出光标查看回到跟随最新 | `list.clear` |
+
+历史页支持 `Tab` / `Shift+Tab` 正常切换顶层标签页；历史 PID 一律只读，不支持结束进程。
+
 ### 设置页
+
+在「历史记录」分类下可查看当前状态、数据库路径、占用空间与可查范围，按 `c`（`settings.clear_history`）弹出独立确认框清除全部历史数据（只读模式下禁用清除）。
 
 | 默认按键 | 动作 | 配置字段 |
 |---|---|---|
@@ -144,9 +162,10 @@
 | `→` / `Space` | 编辑时选择下一选项 | `settings.next_option` |
 | `Insert` | 追加备用键 | `settings.add` |
 | `Delete` | 恢复当前动作的全部默认按键 | `settings.reset` |
+| `c` | 在「历史记录」分类下清除全部历史数据（只读禁用） | `settings.clear_history` |
 | `Esc` | 浏览时返回监控页，也可按 `F3` 或 `q` | `settings.back` |
 
-浏览设置时，`Tab` 切换到进程页，`Shift+Tab` 切换到网络页。编辑选项或文本时，用 `Enter` 保存、`Esc` 取消。
+浏览设置时，`Tab` 切换到进程页，`Shift+Tab` 切换到历史页。编辑选项或文本时，用 `Enter` 保存、`Esc` 取消。
 
 按 `F3` 后按 `←` 进入「高级设置」。选中快捷键，按 `Enter` 替换主键并保留备用键，或按 `Insert` 追加。按下目标组合键后自动保存，有冲突时继续等待。要绑定 `Esc`，依次按 `Esc`、`Enter`。连按两次 `Esc` 取消录入。
 

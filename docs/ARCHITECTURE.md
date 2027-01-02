@@ -29,10 +29,11 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 | 层与模块 | 允许直接依赖 |
 |---|---|
 | 入口 `lib.rs` | 所有层，负责组装和启动 |
-| 应用 `app` | `cli`、`config`、`logging`、`events`、`ui`、`collect`、`commands`、`core`、`query`、`i18n`、`common` |
+| 应用 `app` | `cli`、`config`、`logging`、`events`、`ui`、`collect`、`history`、`commands`、`core`、`query`、`i18n`、`common` |
 | 命令行 `cli` | `config`、`sources`、`i18n`、`common` |
-| 渲染 `ui` | `collect`（只读视图）、`config`、`core`、`query`、`i18n`、`common` |
+| 渲染 `ui` | `collect`（只读视图）、`history`（仅只读查询/状态模型）、`config`、`core`、`query`、`i18n`、`common` |
 | 采样 `collect` | `sources`、`core`、`query`、`common` |
+| 自动历史 `history` | `core`、`common`（SQLite 仅限 `storage`、`writer`、`retention`） |
 | 命令 `commands` | `sources`、`core`、`common` |
 | 数据源 `sources` | `core`、`common` |
 | 领域模型 `core` | `query::field`、`common` |
@@ -45,7 +46,8 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 - `events` 只返回终端输入和轮询结果。由 `app` 结合焦点解释按键，避免输入层反向依赖应用状态。
 - `ui` 不依赖 `app`、`sources`、`commands`。页面通过 `PageIntent` 表达操作意图，
   由 `app` 统一处理确认和权限。
-- `collect` 与 `commands` 互不依赖。命令完成后，只有 `app` 负责根据结果请求刷新。
+- `collect` 与 `commands`、`history` 互不依赖。`app` 通过有界订阅将新样本转发给 `history`。
+- `ui` 不直接访问 `rusqlite` 或 `history::storage` / `history::writer` / `history::retention`。
 
 ### 平台边界
 

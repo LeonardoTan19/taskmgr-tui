@@ -11,6 +11,17 @@ background_multiplier = 2
 [history]
 points = 300
 window = "60s"
+enabled = true
+interval_secs = 5
+recent_minutes = 10
+retention_days = 30
+max_size_mb = 2048
+downsample_after_days = 7
+process_limit = 20
+record_processes = true
+record_disk = true
+record_network = true
+record_gpu = true
 
 [safety]
 readonly = false
@@ -80,6 +91,19 @@ toggle = "Space"
 detail = "Enter"
 hide_unknown_connections = "u"
 
+[keybindings.history]
+left = ["Left", "h"]
+right = ["Right", "l"]
+page_left = ["Shift+Left", "H"]
+page_right = ["Shift+Right", "L"]
+zoom_in = ["+", "="]
+zoom_out = ["-", "_"]
+range_start = "["
+range_end = "]"
+metric = "m"
+prev_metric = "M"
+latest = "Space"
+
 [keybindings.performance]
 info = "i"
 grid = "v"
@@ -103,3 +127,4 @@ prev_option = "Left"
 next_option = ["Right", "Space"]
 add = "Insert"
 reset = "Delete"
+clear_history = "c"

@@ -86,17 +86,10 @@ impl Shortcuts {
                 self.menu.push((B::PageUp, tr("actions.page")));
             }
         }
-        self.menu.extend(
-            [
-                B::Home,
-                B::End,
-                B::NextTab,
-                B::PrevTab,
-                B::HistoryBack,
-                B::HistoryForward,
-            ]
-            .map(|key| (key, key.description())),
-        );
+        self.menu
+            .extend([B::Home, B::End, B::NextTab, B::PrevTab].map(|key| (key, key.description())));
+        self.menu
+            .extend([B::HistoryBack, B::HistoryForward].map(|key| (key, key.description())));
         self.menu.extend([
             (B::Settings, tr("settings.title")),
             (B::Refresh, tr("actions.refresh")),
@@ -124,7 +117,10 @@ impl Shortcuts {
                 || buttons
                     .iter()
                     .any(|(_, control)| *control == Control::Key(key))
-                || matches!(key, B::PageUp | B::KillTree | B::ShowNetwork | B::FoldAll)
+                || matches!(
+                    key,
+                    B::PageUp | B::KillTree | B::ShowNetwork | B::FoldAll | B::HistoryPageLeft
+                )
             {
                 continue;
             }

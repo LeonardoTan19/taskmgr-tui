@@ -46,6 +46,9 @@ impl SettingsPage {
             field_lines: Vec::new(),
             draft: None,
             error: None,
+            history_status: None,
+            confirm_clear_history: false,
+            readonly: false,
         }
     }
 
@@ -59,7 +62,7 @@ impl SettingsPage {
         if let Some(area) = self.shortcuts.more_at(x, y) {
             return Some(area);
         }
-        if self.confirm_unknown || self.draft.is_some() {
+        if self.confirm_unknown || self.confirm_clear_history || self.draft.is_some() {
             return None;
         }
         self.sidebar.row_at(x, y).or_else(|| {
@@ -79,7 +82,7 @@ impl SettingsPage {
         if self.shortcuts.advance(event) {
             return true;
         }
-        if self.confirm_unknown || self.draft.is_some() {
+        if self.confirm_unknown || self.confirm_clear_history || self.draft.is_some() {
             return false;
         }
         if let Some(hit) = self.sidebar.hit(event, self.category) {
@@ -115,6 +118,19 @@ impl SettingsPage {
     pub fn control(&mut self, control: crate::ui::Control) -> Outcome {
         use crate::ui::Control::*;
         self.error = None;
+        if self.confirm_clear_history {
+            return match control {
+                Accept => {
+                    self.confirm_clear_history = false;
+                    Outcome::ClearHistory
+                }
+                Cancel => {
+                    self.confirm_clear_history = false;
+                    Outcome::Stay
+                }
+                Key(_) | Select(_) | Suggestion(_) => Outcome::Stay,
+            };
+        }
         if self.confirm_unknown {
             return match control {
                 Accept => {
@@ -139,7 +155,7 @@ impl SettingsPage {
     }
 
     pub fn focus(&self) -> Option<Focus> {
-        if self.confirm_unknown {
+        if self.confirm_unknown || self.confirm_clear_history {
             return None;
         }
         match self.draft {
@@ -177,6 +193,25 @@ impl SettingsPage {
         }
         let chord = Chord::event(key);
         let press = key.kind == KeyEventKind::Press;
+        if self.confirm_clear_history {
+            if !press {
+                return Outcome::Stay;
+            }
+            if (key.modifiers - KeyModifiers::SHIFT).is_empty() {
+                match key.code {
+                    KeyCode::Char('y' | 'Y') => {
+                        self.confirm_clear_history = false;
+                        return Outcome::ClearHistory;
+                    }
+                    KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                        self.confirm_clear_history = false;
+                        return Outcome::Stay;
+                    }
+                    _ => {}
+                }
+            }
+            return Outcome::Stay;
+        }
         if self.confirm_unknown {
             if !press {
                 return Outcome::Stay;
@@ -282,6 +317,13 @@ impl SettingsPage {
             }
             Some(ResetShortcut) if shortcut && press => {
                 return Outcome::Reset(group, field_index);
+            }
+            Some(ClearHistory) if category.name == "history" && press => {
+                if self.readonly {
+                    self.error = Some(tr("history.clear_readonly").to_owned());
+                } else {
+                    self.confirm_clear_history = true;
+                }
             }
             Some(BackSetting | Settings | Quit) if press => return Outcome::Close,
             Some(action @ (PrevCategory | NextCategory)) if press => {
