@@ -1,6 +1,6 @@
 use super::storage::{DiskStats, LayoutCache};
 use crate::core::{
-    DiskCounters, DiskLayout, GpuInfo, LinkSpeed, NetworkCounters, SourceError, SystemInfo,
+    DiskCounters, DiskLayout, Duplex, GpuInfo, LinkSpeed, NetworkCounters, SourceError, SystemInfo,
 };
 use crate::sources::io_error;
 use crate::sources::{
@@ -66,12 +66,13 @@ impl Networks {
                         .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
                 };
                 Ok((
+                    fs::read_to_string(path.join("ifindex"))?,
                     fs::read_to_string(path.join("address"))?,
                     counter("rx_bytes")?,
                     counter("tx_bytes")?,
                 ))
             };
-            let (mac, rx_bytes, tx_bytes) = match read() {
+            let (index, mac, rx_bytes, tx_bytes) = match read() {
                 Ok(data) => data,
                 Err(e)
                     if e.kind() == io::ErrorKind::NotFound
@@ -82,7 +83,7 @@ impl Networks {
                 Err(e) => return Err(io_error(e)),
             };
             let name = entry.file_name();
-            let id = format!("{name:?}:{}", mac.trim());
+            let id = format!("{}:{}", index.trim(), mac.trim());
             let speed = *self.links.entry(id.clone()).or_insert_with(|| {
                 if !path.join("device").exists() {
                     return None;
@@ -114,11 +115,16 @@ fn link(speed: Option<&str>, duplex: Option<&str>) -> Option<LinkSpeed> {
         return None;
     }
     let bps = u64::from(mbps) * 1_000_000;
-    match duplex?.trim() {
-        "full" => Some(LinkSpeed::Directional { rx: bps, tx: bps }),
-        "half" => Some(LinkSpeed::Shared(bps)),
+    let duplex = match duplex.map(str::trim) {
+        Some("full") => Some(Duplex::Full),
+        Some("half") => Some(Duplex::Half),
         _ => None,
-    }
+    };
+    Some(LinkSpeed {
+        rx: bps,
+        tx: bps,
+        duplex,
+    })
 }
 
 impl GpuSource for Gpus {
@@ -203,6 +209,7 @@ mod tests {
         fs::create_dir_all(path.join("statistics")).unwrap();
         fs::create_dir(path.join("device")).unwrap();
         for (name, value) in [
+            ("ifindex", "5"),
             ("address", "00:11:22:33:44:55"),
             ("statistics/rx_bytes", "10"),
             ("statistics/tx_bytes", "20"),
@@ -213,7 +220,14 @@ mod tests {
         }
         let mut networks = Networks::default();
         let first = networks.read(&root).unwrap().remove(0);
-        assert_eq!(first.link, Some(LinkSpeed::Shared(100_000_000)));
+        assert_eq!(
+            first.link,
+            Some(LinkSpeed {
+                rx: 100_000_000,
+                tx: 100_000_000,
+                duplex: Some(Duplex::Half)
+            })
+        );
         fs::write(path.join("speed"), "1000").unwrap();
         fs::write(path.join("statistics/rx_bytes"), "42").unwrap();
         let next = networks.read(&root).unwrap().remove(0);
@@ -224,8 +238,19 @@ mod tests {
         networks.refreshed = None;
         assert_eq!(
             networks.read(&root).unwrap()[0].link,
-            Some(LinkSpeed::Shared(1_000_000_000))
+            Some(LinkSpeed {
+                rx: 1_000_000_000,
+                tx: 1_000_000_000,
+                duplex: Some(Duplex::Half)
+            })
         );
+        // Recreating the same name and MAC must invalidate cached link metadata.
+        fs::write(path.join("ifindex"), "6").unwrap();
+        fs::write(path.join("duplex"), "full").unwrap();
+        let replacement = networks.read(&root).unwrap().remove(0);
+        assert_ne!(replacement.id, first.id);
+        assert_eq!(replacement.link.unwrap().duplex, Some(Duplex::Full));
+        assert_eq!(networks.links.len(), 1);
         fs::write(path.join("statistics/rx_bytes"), "invalid").unwrap();
         assert!(matches!(networks.read(&root), Err(SourceError::Io)));
         fs::remove_dir_all(path).unwrap();
@@ -235,21 +260,26 @@ mod tests {
     }
 
     #[test]
-    fn link_requires_a_known_speed_and_duplex() {
+    fn link_preserves_known_speed_when_duplex_is_missing() {
         assert_eq!(
             link(Some("1000\n"), Some("full\n")),
-            Some(LinkSpeed::Directional {
+            Some(LinkSpeed {
+                duplex: Some(Duplex::Full),
                 rx: 1_000_000_000,
                 tx: 1_000_000_000
             })
         );
         assert_eq!(
             link(Some("100"), Some("half")),
-            Some(LinkSpeed::Shared(100_000_000))
+            Some(LinkSpeed {
+                rx: 100_000_000,
+                tx: 100_000_000,
+                duplex: Some(Duplex::Half)
+            })
         );
         for speed in [None, Some("0"), Some("-1"), Some("4294967295")] {
             assert_eq!(link(speed, Some("full")), None);
         }
-        assert_eq!(link(Some("1000"), None), None);
+        assert_eq!(link(Some("1000"), None).unwrap().duplex, None);
     }
 }

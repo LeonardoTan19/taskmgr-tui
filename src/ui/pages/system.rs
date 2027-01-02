@@ -47,6 +47,7 @@ struct Row {
     category: Option<Category>,
     id: Option<String>,
     group: Option<Section>,
+    removed: bool,
 }
 
 fn field<T: ToString>(value: &Result<T, SourceError>) -> String {
@@ -80,6 +81,7 @@ fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> 
     let mut rows = vec![];
     let make = |label, value, category, id: Option<&str>| Row {
         group: None,
+        removed: false,
         prefix_len: 0,
         label,
         value,
@@ -203,6 +205,13 @@ fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> 
                 value.push_str(" · ");
                 value.push_str(&disk.layout.filesystem);
             }
+            if !disk.layout.backing.is_empty() {
+                value.push_str(&format!(
+                    " · {} {}",
+                    tr("performance.disk.backing"),
+                    disk.layout.backing.join(", ")
+                ));
+            }
         }
         let mut row = make(
             storage,
@@ -233,7 +242,7 @@ fn rows(s: &Snapshot, expanded: &mut Expanded, topology_open: bool) -> Vec<Row> 
     for net in nets {
         rows.push(make(
             network,
-            net.name.clone(),
+            crate::ui::text::network_label(net),
             Some(Network),
             Some(&net.id),
         ));
@@ -253,7 +262,7 @@ impl SystemPage {
 
     pub(super) fn target(&self) -> Option<(Category, Option<&str>)> {
         let row = self.rows.get(self.selected)?;
-        if row.group == Some(Section::Storage(Group::Auxiliary)) {
+        if row.removed || row.group == Some(Section::Storage(Group::Auxiliary)) {
             return None;
         }
         Some((row.category?, row.id.as_deref()))
@@ -309,22 +318,40 @@ impl Page for SystemPage {
             ctx,
             format!(" / {}", tr("tabs.system")),
         );
-        let next = rows(ctx.snapshot, &mut self.expanded, self.topology_open);
-        if self
-            .rows
-            .get(self.selected)
-            .is_some_and(|row| row.group == Some(Section::Storage(Group::Auxiliary)))
-        {
-            self.selected = next
-                .iter()
-                .position(|r| r.group == Some(Section::Storage(Group::Auxiliary)))
-                .unwrap_or(self.selected);
-        } else if let Some((category, Some(id))) = self.target() {
-            self.selected = next
-                .iter()
-                .position(|r| r.category == Some(category) && r.id.as_deref() == Some(id))
-                .or_else(|| next.iter().position(|r| r.category == Some(category)))
-                .unwrap_or_default();
+        let mut next = rows(ctx.snapshot, &mut self.expanded, self.topology_open);
+        if let Some(old) = self.rows.get(self.selected) {
+            if let Some(id) = &old.id {
+                if let Some(index) = next
+                    .iter()
+                    .position(|r| r.category == old.category && r.id.as_ref() == Some(id))
+                {
+                    self.selected = index;
+                } else {
+                    // Keep a non-actionable position until the user moves or this ID returns.
+                    self.selected = next
+                        .iter()
+                        .position(|r| r.category == old.category)
+                        .unwrap_or_default();
+                    let label = next[self.selected].label;
+                    next.insert(
+                        self.selected,
+                        Row {
+                            label,
+                            value: tr("system.device_removed").into(),
+                            prefix_len: 0,
+                            category: old.category,
+                            id: Some(id.clone()),
+                            group: None,
+                            removed: true,
+                        },
+                    );
+                }
+            } else if old.group == Some(Section::Storage(Group::Auxiliary)) {
+                self.selected = next
+                    .iter()
+                    .position(|r| r.group == old.group)
+                    .unwrap_or_default();
+            }
         }
         self.selected = self.selected.min(next.len() - 1);
         self.rows = next;
@@ -437,7 +464,7 @@ mod tests {
         let mut s = Snapshot::default();
         let net = |id: &str| NetworkInfo {
             id: id.into(),
-            name: id.into(),
+            name: "Ethernet".into(),
             ..Default::default()
         };
         s.networks.state = SampleState::Ready;
@@ -453,9 +480,69 @@ mod tests {
         assert!(pages.route(super::super::Route::Back));
         pages.show(&mut term, &ctx);
         assert_eq!(pages.system.target(), Some((Category::Network, Some("b"))));
+        s.networks.data = Some(vec![net("replacement")].into());
+        let ctx = PageCtx::read_only(&s);
+        for _ in 0..2 {
+            pages.show(&mut term, &ctx);
+            assert_eq!(pages.system.target(), None);
+            assert!(
+                term.backend()
+                    .to_string()
+                    .contains(tr("system.device_removed"))
+            );
+            pages.handle(PageAction::Related, &ctx);
+            assert_eq!(pages.active, crate::core::Domain::System);
+        }
+        pages.handle(PageAction::Down, &ctx);
+        pages.show(&mut term, &ctx);
+        assert_eq!(
+            pages.system.target(),
+            Some((Category::Network, Some("replacement")))
+        );
         s.networks.data = Some(Vec::new().into());
         pages.show(&mut term, &PageCtx::read_only(&s));
-        assert_eq!(pages.system.target(), Some((Category::Network, None)));
+        assert_eq!(pages.system.target(), None);
+    }
+
+    #[test]
+    fn network_and_chart_use_the_selected_adapters_link() {
+        use crate::core::{Duplex, LinkSpeed};
+        for (lang, full, half, unknown) in [
+            ("en-US", "Full duplex", "Half duplex", "Duplex unknown"),
+            ("zh-CN", "全双工", "半双工", "双工模式未知"),
+        ] {
+            crate::i18n::select(lang);
+            let mut s = Snapshot::default();
+            let net = |id: &str, rx, tx, duplex| NetworkInfo {
+                id: id.into(),
+                name: "LAN".into(),
+                link: Some(LinkSpeed { rx, tx, duplex }),
+                ..Default::default()
+            };
+            s.networks.state = SampleState::Ready;
+            s.networks.data = Some(
+                vec![
+                    net("a", 2_500_000_000, 2_500_000_000, Some(Duplex::Full)),
+                    net("b", 100_000_000, 100_000_000, None),
+                    net("c", 866_700_000, 433_300_000, Some(Duplex::Half)),
+                ]
+                .into(),
+            );
+            let mut pages = Pages::default();
+            pages.switch_to(crate::core::Domain::System);
+            let mut term = test_terminal(160, 32);
+            let ctx = PageCtx::read_only(&s);
+            pages.show(&mut term, &ctx);
+            let screen = term.backend().to_string();
+            let link = format!("LAN · ↓ 866.7 Mbps ↑ 433.3 Mbps · {half}");
+            assert!(screen.contains(&format!("LAN · 2.5 Gbps · {full}")));
+            assert!(screen.contains(&format!("LAN · 100 Mbps · {unknown}")));
+            assert!(screen.contains(&link));
+            pages.handle(PageAction::End, &ctx);
+            pages.handle(PageAction::Related, &ctx);
+            pages.show(&mut term, &ctx);
+            assert!(term.backend().to_string().contains(&link));
+        }
     }
 
     #[test]

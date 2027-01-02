@@ -13,7 +13,7 @@ pub(in crate::sources) struct System(Option<sysinfo::System>);
 pub(in crate::sources) struct Disks(Option<sysinfo::Disks>, Layout);
 
 #[derive(Default)]
-pub(in crate::sources) struct Networks(Option<sysinfo::Networks>);
+pub(in crate::sources) struct Networks(Option<sysinfo::Networks>, super::link::Links);
 
 #[derive(Default)]
 pub(in crate::sources) struct Gpus(Option<sysinfo::Gpus>);
@@ -32,9 +32,7 @@ impl NetworkSource for Networks {
         let s = init(&mut self.0, sysinfo::Networks::new)?;
         s.refresh(true);
         let mut rows = network_rows(s);
-        for row in &mut rows {
-            row.link = super::link::read(&row.name);
-        }
+        self.1.update(&mut rows);
         Ok(rows)
     }
 }

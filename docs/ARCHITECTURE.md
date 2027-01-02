@@ -69,7 +69,9 @@ UI ──> PageIntent ──> app ──> commands ──> sources（写操作�
 [采样器](../src/collect/sampler.rs)为每个刷新组安排独立线程，慢速进程枚举不会阻塞 CPU 曲线。
 除按需采样项外，进程和性能数据在前台按配置间隔采样，录制期间保持该频率，其余时间间隔乘以 `intervals.background_multiplier`（默认 2）。进程页和性能页共用系统、磁盘和网络采样线程，分别按各自的配置间隔更新。进程页只读取最新快照与状态，跳过性能历史。
 
-Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sysfs 读取网卡链路速率与双工模式。Windows 从 `DISK_PERFORMANCE` 计算 `1 − ΔIdleTime / ΔQueryTime`，通过 `GetIfEntry2Ex` 获取在线硬件网卡的接收、发送链路速率，按方向计算利用率并取较高值。链路速率变化后，下一对稳定样本才会显示占比。
+Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sysfs 读取网卡链路速率与双工模式。Windows 从 `DISK_PERFORMANCE` 计算 `1 − ΔIdleTime / ΔQueryTime`，通过 `GetIfEntry2Ex` 获取在线硬件网卡的接收、发送链路速率，并按接口 GUID 查询 [NDIS 链路状态](https://learn.microsoft.com/en-us/windows-hardware/drivers/network/oid-gen-link-state)中的双工模式。Linux 按接口索引和 MAC 地址缓存链路参数，Windows 按 GUID 缓存双工模式，速率发生变化时重新查询。两端缓存最长 5 秒。
+
+系统信息与单网卡曲线共用同一份链路参数。利用率先按方向用实际比特率除以相应的协商速率。半双工取两项之和，全双工取较高值。双工未知时按较高值估算，缺少速率时不显示占比。链路参数变化后，等到连续两次读数一致才显示占比。
 
 `[intervals]` 中的 `services` 和 `startup` 独立配置。普通时长沿用前台定时、后台乘以倍率的规则。`on_demand:时长` 仅在页面打开时按指定周期刷新。`on_demand` 只响应进入页面、手动刷新和操作结果。默认值见[配置文件](../src/config/default.toml)。离开页面后收到服务或启动项操作结果时，单次刷新对应数据，随后继续暂停。暂停期间保留缓存和上次成功时间。
 

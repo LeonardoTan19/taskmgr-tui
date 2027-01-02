@@ -141,6 +141,11 @@ pub(super) fn snapshot(now: Instant) -> Snapshot {
         vec![NetworkInfo {
             id: "1".into(),
             name: "Ethernet".into(),
+            link: Some(crate::core::LinkSpeed {
+                rx: 1_000_000_000,
+                tx: 1_000_000_000,
+                duplex: Some(crate::core::Duplex::Full),
+            }),
             utilization: Some(6.2),
             rx_bps: Some(wave(i, 74) * 88_000),
             tx_bps: Some(wave(i, 30) * 12_000),

@@ -255,4 +255,51 @@ mod tests {
             "/"
         );
     }
+
+    #[test]
+    fn aliases_spans_and_inaccessible_devices_do_not_inflate_throughput() {
+        use crate::collect::history::Project;
+        let device = |id, read| {
+            let mut d = mount(id, "", None);
+            d.layout.kind = DiskKind::Device;
+            d.read_bps = Some(read);
+            d.write_bps = Some(20);
+            d
+        };
+        let mut span = mount("D:", "NTFS", None);
+        span.layout.backing = vec!["drive0".into(), "drive1".into()];
+        span.read_bps = Some(900);
+        let mut disks = vec![
+            device("drive0", 10),
+            device("drive1", 30),
+            mount("C:", "NTFS", Some("drive0")),
+            mount(r"C:\data", "NTFS", Some("drive0")),
+            span,
+        ];
+        for compact in [false, true] {
+            let mut expanded = Expanded::default();
+            expanded.reveal(&disks, "C:");
+            let rows = DiskTree::new(&disks).visible(&mut expanded, compact);
+            assert_eq!(
+                rows.iter().map(|r| r.parent).collect::<Vec<_>>(),
+                [None, Some(0), Some(0), None, None]
+            );
+        }
+        disks.push(disks[0].clone());
+        assert_eq!(
+            DiskInfo::device_total(&disks),
+            Some((2, [Some(40), Some(40)]))
+        );
+        disks[1].write_bps = None;
+        assert_eq!(
+            disks.project(&mut Default::default()).total,
+            Some([Some(40), None])
+        );
+        disks.retain(|disk| disk.id != "drive0");
+        for compact in [false, true] {
+            let rows = DiskTree::new(&disks).visible(&mut Expanded::default(), compact);
+            assert_eq!(rows.len(), 4);
+            assert!(rows.iter().all(|row| row.parent.is_none()));
+        }
+    }
 }

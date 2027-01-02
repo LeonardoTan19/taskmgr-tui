@@ -44,6 +44,37 @@ fn wrapped_fields_preserve_prefix_and_graphemes() {
     );
 }
 
+pub(super) fn network_label(net: &crate::core::NetworkInfo) -> String {
+    use crate::core::Duplex;
+    let name = crate::common::clean_name(&net.name);
+    let Some(link) = net.link else {
+        return name.into_owned();
+    };
+    let speed = |bps: u64| {
+        let (scale, unit) = if bps >= 1_000_000_000 {
+            (1_000_000_000, "Gbps")
+        } else {
+            (1_000_000, "Mbps")
+        };
+        let value = format!("{:.3}", bps as f64 / scale as f64);
+        format!(
+            "{} {unit}",
+            value.trim_end_matches('0').trim_end_matches('.')
+        )
+    };
+    let rates = if link.rx == link.tx {
+        speed(link.rx)
+    } else {
+        format!("↓ {} ↑ {}", speed(link.rx), speed(link.tx))
+    };
+    let duplex = match link.duplex {
+        Some(Duplex::Full) => tr("performance.network.duplex_full"),
+        Some(Duplex::Half) => tr("performance.network.duplex_half"),
+        None => tr("performance.network.duplex_unknown"),
+    };
+    format!("{name} · {rates} · {duplex}")
+}
+
 pub(super) fn rate(v: Option<u64>) -> String {
     v.map(|v| format!("{}/s", crate::common::bytes(v)))
         .unwrap_or_else(|| "—".into())

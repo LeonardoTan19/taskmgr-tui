@@ -1,5 +1,5 @@
 use crate::{
-    core::{DiskInfo, DiskTime, GpuInfo, LinkSpeed, NetworkInfo, SourceError, SystemInfo},
+    core::{DiskInfo, DiskTime, Duplex, GpuInfo, LinkSpeed, NetworkInfo, SourceError, SystemInfo},
     sources::{self, DiskSource, GpuSource, NetworkSource, SystemSource},
 };
 use std::{
@@ -124,12 +124,14 @@ fn activity(
 
 fn utilization(rx: Option<u64>, tx: Option<u64>, link: Option<LinkSpeed>) -> Option<f32> {
     let (received, sent) = (rx? as f64 * 8., tx? as f64 * 8.);
-    let fraction = match link? {
-        LinkSpeed::Shared(bps) if bps > 0 => (received + sent) / bps as f64,
-        LinkSpeed::Directional { rx, tx } if rx > 0 && tx > 0 => {
-            (received / rx as f64).max(sent / tx as f64)
-        }
-        _ => return None,
+    let LinkSpeed { rx, tx, duplex } = link?;
+    if rx == 0 || tx == 0 {
+        return None;
+    }
+    let (rx, tx) = (received / rx as f64, sent / tx as f64);
+    let fraction = match duplex {
+        Some(Duplex::Half) => rx + tx,
+        _ => rx.max(tx),
     };
     percent(Some((100. * fraction) as f32))
 }
@@ -187,6 +189,7 @@ pub(super) fn networks() -> impl FnMut(Duration) -> Result<Vec<NetworkInfo>, Sou
                     let [rx_bps, tx_bps] = rates(old.map(|(bytes, _)| bytes), counters, elapsed);
                     next.insert(net.id.clone(), (counters, link));
                     NetworkInfo {
+                        link,
                         utilization: if old.is_some_and(|(_, previous_link)| previous_link == link)
                         {
                             utilization(rx_bps, tx_bps, link)
@@ -221,24 +224,21 @@ mod tests {
         assert_eq!(activity(busy(200), busy(200), dt), Some(0.));
         let rate = |link| utilization(Some(12_500_000), Some(25_000_000), link);
         let gigabit = 1_000_000_000;
-        assert_eq!(
-            rate(Some(LinkSpeed::Directional {
+        let link = |duplex, tx| {
+            Some(LinkSpeed {
                 rx: gigabit,
-                tx: gigabit
-            })),
-            Some(20.)
-        );
-        assert_eq!(
-            rate(Some(LinkSpeed::Directional {
-                rx: gigabit,
-                tx: 250_000_000
-            })),
-            Some(80.)
-        );
-        assert_eq!(rate(Some(LinkSpeed::Shared(gigabit))), Some(30.));
+                tx,
+                duplex,
+            })
+        };
+        assert_eq!(rate(link(Some(Duplex::Full), gigabit)), Some(20.));
+        assert_eq!(rate(link(Some(Duplex::Full), 250_000_000)), Some(80.));
+        assert_eq!(rate(link(None, 250_000_000)), Some(80.));
+        assert_eq!(rate(link(Some(Duplex::Half), gigabit)), Some(30.));
+        assert_eq!(rate(link(Some(Duplex::Half), 500_000_000)), Some(50.));
         assert_eq!(rate(None), None);
         assert_eq!(
-            utilization(None, Some(0), Some(LinkSpeed::Shared(gigabit))),
+            utilization(None, Some(0), link(Some(Duplex::Half), gigabit)),
             None
         );
     }

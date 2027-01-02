@@ -163,9 +163,14 @@ fn metadata(file: &File, index: u32, guid: Option<u128>) -> Option<Drive> {
     Some(Drive {
         identity: guid.map(|id| (id, std::time::Instant::now())),
         row: DiskCounters {
-            id: format!(
-                "physical:{index}:{total}:{}",
-                disk_key(&layout).as_deref().unwrap_or(model)
+            id: guid.map_or_else(
+                || {
+                    format!(
+                        "physical:{index}:{total}:{}",
+                        disk_key(&layout).as_deref().unwrap_or(model)
+                    )
+                },
+                |id| format!("physical:{id:032x}"),
             ),
             name: format!("PhysicalDrive{index} {model}").trim_end().into(),
             total,

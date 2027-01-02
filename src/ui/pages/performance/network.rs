@@ -1,5 +1,5 @@
 use super::*;
-use crate::common::clean_name;
+use crate::ui::text::network_label;
 use crate::ui::theme::palette;
 pub(super) fn metric(
     d: &DomainView<Vec<crate::core::NetworkInfo>, crate::collect::history::Rates>,
@@ -15,7 +15,7 @@ pub(super) fn metric(
     let sent = rate(peak(selected.map(|v| v.tx_bps)));
     let name = rows.iter().find(|v| Some(v.id.as_str()) == id).map_or_else(
         || msg!("performance.network.peaks", count = rows.len()),
-        |v| clean_name(&v.name).into_owned(),
+        network_label,
     );
     Metric {
         detail: msg!(

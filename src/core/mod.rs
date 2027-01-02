@@ -4,8 +4,8 @@ mod endpoint;
 pub use endpoint::{Endpoint, EndpointRow, Owner, Protocol};
 mod metrics;
 pub use metrics::{
-    DiskCounters, DiskInfo, DiskKind, DiskLayout, DiskTime, GpuInfo, LinkSpeed, NetworkCounters,
-    NetworkInfo, SystemInfo,
+    DiskCounters, DiskInfo, DiskKind, DiskLayout, DiskTime, Duplex, GpuInfo, LinkSpeed,
+    NetworkCounters, NetworkInfo, SystemInfo,
 };
 mod process;
 

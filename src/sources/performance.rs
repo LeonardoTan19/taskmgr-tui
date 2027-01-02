@@ -95,8 +95,7 @@ pub(super) fn system_info(s: &sysinfo::System) -> Result<SystemInfo, SourceError
 
 #[cfg(windows)]
 pub(super) fn network_rows(s: &sysinfo::Networks) -> Vec<NetworkCounters> {
-    let mut rows: Vec<_> = s
-        .iter()
+    s.iter()
         .map(|(n, d)| NetworkCounters {
             id: format!("{n:?}:{}", d.mac_address()),
             name: n.to_string_lossy().into_owned(),
@@ -104,9 +103,7 @@ pub(super) fn network_rows(s: &sysinfo::Networks) -> Vec<NetworkCounters> {
             tx_bytes: d.total_transmitted(),
             ..Default::default()
         })
-        .collect();
-    rows.sort_by(|a, b| a.id.cmp(&b.id));
-    rows
+        .collect()
 }
 
 pub(super) fn gpu_rows(s: &sysinfo::Gpus) -> Vec<GpuInfo> {

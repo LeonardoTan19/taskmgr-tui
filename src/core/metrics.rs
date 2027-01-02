@@ -84,13 +84,16 @@ pub struct DiskInfo {
 
 /// Negotiated link rates in bits per second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LinkSpeed {
-    #[cfg_attr(windows, allow(dead_code))]
-    Shared(u64),
-    Directional {
-        rx: u64,
-        tx: u64,
-    },
+pub struct LinkSpeed {
+    pub rx: u64,
+    pub tx: u64,
+    pub duplex: Option<Duplex>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Duplex {
+    Full,
+    Half,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -104,6 +107,7 @@ pub struct NetworkCounters {
 
 #[derive(Clone, Debug, Default)]
 pub struct NetworkInfo {
+    pub link: Option<LinkSpeed>,
     pub id: String,
     pub name: String,
     pub rx_bps: Option<u64>,
