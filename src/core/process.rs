@@ -91,20 +91,20 @@ pub struct Application {
 
 // Generate typed keys and searchable fields from the same declaration.
 macro_rules! process_fields {
-    ($($(#[$attr:meta])* $key:ident => $id:literal, $get:expr;)+
-        @named $($named:ident => $name:literal, $extra:expr;)* ) => {
+    ($($(#[$attr:meta])* $key:ident => $id:literal $(| $alias:literal)*, $get:expr;)+
+        @named $($named:ident => $name:literal $(| $other:literal)*, $extra:expr;)* ) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
         pub enum ProcessField { $($(#[$attr])* $key,)+ $($named,)* }
 
         impl ProcessField {
             const fn field(self) -> Field<ProcessRow> {
                 match self {
-                    $(Self::$key => ($id, $get),)+
-                    $(Self::$named => ($name, $extra),)*
+                    $(Self::$key => Field::<ProcessRow>::new($id, $get).aliases(&[$($alias),*]),)+
+                    $(Self::$named => Field::<ProcessRow>::new($name, $extra).aliases(&[$($other),*]),)*
                 }
             }
-            pub fn id(self) -> &'static str { self.field().0 }
-            fn accessor(self) -> Accessor<ProcessRow> { self.field().1 }
+            pub fn id(self) -> &'static str { self.field().name }
+            fn accessor(self) -> Accessor<ProcessRow> { self.field().accessor }
         }
         impl Searchable for ProcessRow {
             const FIELDS: &'static [Field<Self>] = &[$(ProcessField::$key.field(),)+];
@@ -117,12 +117,12 @@ process_fields! {
     #[default] Pid => "pid", Accessor::Identifier(|r| Some(r.key.pid));
     Name => "name", Accessor::Text(|r| Some(r.name.as_str().into()));
     Cpu => "cpu", Accessor::Percent(|r| r.cpu_percent);
-    Memory => "memory", Accessor::Bytes(|r| Some(r.memory_bytes));
-    User => "user", Accessor::Text(|r| r.user.as_deref().map(Into::into));
+    Memory => "memory" | "mem", Accessor::Bytes(|r| Some(r.memory_bytes));
+    User => "user" | "owner", Accessor::Text(|r| r.user.as_deref().map(Into::into));
     @named
     Disk => "disk", Accessor::Bytes(ProcessRow::disk_bps);
-    Network => "network", Accessor::Bytes(ProcessRow::network_bps);
-    ParentPid => "ppid", Accessor::Identifier(|r| r.parent);
+    Network => "network" | "net", Accessor::Bytes(ProcessRow::network_bps);
+    ParentPid => "ppid" | "parent", Accessor::Identifier(|r| r.parent);
 }
 
 impl ProcessField {

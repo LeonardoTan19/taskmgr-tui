@@ -132,8 +132,8 @@ fn registering_a_field_enables_queries_without_process_specific_code() {
     }
     impl Searchable for Sample {
         const FIELDS: &'static [Field<Self>] = &[
-            ("disk_read", Accessor::Bytes(|s| s.disk_read)),
-            ("label", Accessor::Text(|s| Some(s.label.as_str().into()))),
+            Field::<Self>::new("disk_read", Accessor::Bytes(|s| s.disk_read)).aliases(&["read"]),
+            Field::<Self>::new("label", Accessor::Text(|s| Some(s.label.as_str().into()))),
         ];
     }
     let mut sample = Sample {
@@ -142,6 +142,7 @@ fn registering_a_field_enables_queries_without_process_specific_code() {
     };
     for expr in [
         "disk_read>=2KiB",
+        "READ>=2KiB",
         "disk_read > 2047 B",
         "disk_read=2048",
         "disk_read<1MiB",
@@ -193,4 +194,28 @@ fn entry_queries_use_codes_and_native_status_without_a_ui() {
         !Query::with_text_alias("name=运行中", Entry::STATUS, |_| Some("运行中".into()))
             .matches(&row)
     );
+}
+
+#[test]
+fn network_metadata_and_comparisons_share_both_endpoints() {
+    use taskmgr_tui::{
+        EndpointRow, Protocol,
+        query::field::{Searchable, Unit},
+    };
+    let row = EndpointRow {
+        protocol: Protocol::Tcp,
+        local: "127.0.0.1:5000".parse().unwrap(),
+        remote: Some("192.0.2.1:443".parse().unwrap()),
+        tcp_state: Some("ESTABLISHED"),
+        owner: None,
+    };
+    let protocol = EndpointRow::field("PROTO").unwrap();
+    assert_eq!(protocol.name, "protocol");
+    assert_eq!(protocol.unit(), Unit::Text);
+    assert!(protocol.operators().contains(&"contains"));
+    assert!(protocol.candidates.contains(&"TCP"));
+    assert!(Query::new("proto=TCP AND port=443 AND port=5000").matches(&row));
+    assert!(!Query::new("port!=443").matches(&row));
+    assert!(!Query::new("port!=5000").matches(&row));
+    assert!(Query::new("port!=80").matches(&row));
 }

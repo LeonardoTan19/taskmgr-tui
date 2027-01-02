@@ -118,33 +118,56 @@ impl EntryStatus {
 
 impl Entry {
     pub const STATUS: &'static str = "status";
+
+    const NAME_FIELD: Field<Self> =
+        Field::new("name", Accessor::Text(|r| Some(r.name.as_str().into())));
+    const STATUS_FIELD: Field<Self> = Field::<Self>::new(
+        Self::STATUS,
+        Accessor::Text(|r| Some(r.status.code().into())),
+    )
+    .also(Accessor::Text(|r| {
+        r.status.native_service().map(Into::into)
+    }))
+    .aliases(&["state"]);
+    const DETAIL_FIELD: Field<Self> =
+        Field::new("detail", Accessor::Text(|r| Some(r.detail.as_str().into())));
+    pub const SERVICE_FIELDS: &'static [Field<Self>] = &[
+        Self::NAME_FIELD,
+        Self::STATUS_FIELD.candidates(&[
+            "running",
+            "stopped",
+            "paused",
+            "starting",
+            "stopping",
+            "failed",
+            "active",
+            "transition",
+        ]),
+        Self::DETAIL_FIELD,
+    ];
 }
 
 impl Searchable for Entry {
     const FIELDS: &'static [Field<Self>] = &[
-        ("name", Accessor::Text(|r| Some(r.name.as_str().into()))),
-        (
-            Self::STATUS,
-            Accessor::Text(|r| Some(r.status.code().into())),
-        ),
-        (
-            Self::STATUS,
-            Accessor::Text(|r| r.status.native_service().map(Into::into)),
-        ),
-        (
+        Self::NAME_FIELD,
+        Self::STATUS_FIELD.candidates(&["enabled", "disabled", "static", "generated", "unknown"]),
+        Field::<Self>::new(
             "source",
             Accessor::Text(|r| Some(r.startup_info()?.source.into())),
-        ),
-        (
+        )
+        .candidates(&["xdg", "systemd", "StartupTask"]),
+        Field::<Self>::new(
             "scope",
             Accessor::Text(|r| Some(r.startup_info()?.scope.into())),
-        ),
-        ("detail", Accessor::Text(|r| Some(r.detail.as_str().into()))),
-        (
+        )
+        .candidates(&["user", "system", "machine"]),
+        Self::DETAIL_FIELD,
+        Field::<Self>::new(
             "command",
             Accessor::Text(|r| Some(r.startup_info()?.command.as_str().into())),
-        ),
-        (
+        )
+        .aliases(&["cmd"]),
+        Field::<Self>::new(
             "context",
             Accessor::Text(|r| Some(r.startup_info()?.context.as_str().into())),
         ),

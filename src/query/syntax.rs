@@ -1,5 +1,8 @@
 //! Token boundaries are shared by the compiler and the interactive editor.
-use super::{Query, Searchable, field::Unit};
+use super::{
+    Query, Searchable,
+    field::{Field, Unit},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
@@ -70,9 +73,11 @@ impl Unit {
             Self::Percent | Self::Bytes => &[">=", ">", "<=", "<", ":", "!=", "="],
         }
     }
+}
 
-    pub(crate) fn resolve(self, raw: &str) -> Option<&'static str> {
-        if self != Unit::Text && raw.starts_with(char::is_alphabetic) {
+impl<R> Field<R> {
+    pub(crate) fn resolve(&self, raw: &str) -> Option<&'static str> {
+        if self.unit() != Unit::Text && raw.starts_with(char::is_alphabetic) {
             return None;
         }
         let symbol = operator(raw);

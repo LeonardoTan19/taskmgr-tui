@@ -11,7 +11,7 @@ pub struct Footer {
     pub toolbar: Option<Rect>,
 }
 
-pub struct ListControls<'a, R, K> {
+pub struct ListControls<'a, R: 'static, K> {
     pub filter: &'a FilterState<R>,
     pub table: &'a DataTable<K>,
     pub returning: bool,

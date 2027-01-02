@@ -84,43 +84,57 @@ impl EndpointRow {
 }
 impl Searchable for EndpointRow {
     const FIELDS: &'static [Field<Self>] = &[
-        (
+        Field::<Self>::new(
             "protocol",
             Accessor::Text(|r| Some(r.protocol_label().into())),
-        ),
-        (
+        )
+        .aliases(&["proto"])
+        .candidates(&["TCP", "UDP"]),
+        Field::<Self>::new(
             "local",
             Accessor::Text(|r| Some(r.local.to_string().into())),
         ),
-        (
+        Field::<Self>::new(
             "remote",
             Accessor::Text(|r| r.remote.map(|a| a.to_string().into())),
         ),
-        ("state", Accessor::Text(|r| r.tcp_state.map(Into::into))),
-        ("pid", Accessor::Identifier(|r| Some(r.owner.as_ref()?.pid))),
-        (
+        Field::<Self>::new("state", Accessor::Text(|r| r.tcp_state.map(Into::into)))
+            .aliases(&["status"])
+            .candidates(&[
+                "LISTEN",
+                "ESTABLISHED",
+                "TIME_WAIT",
+                "CLOSE_WAIT",
+                "SYN_SENT",
+                "SYN_RECV",
+                "FIN_WAIT1",
+                "FIN_WAIT2",
+                "CLOSE",
+                "LAST_ACK",
+                "CLOSING",
+            ]),
+        Field::<Self>::new("pid", Accessor::Identifier(|r| Some(r.owner.as_ref()?.pid))),
+        Field::<Self>::new(
             "name",
             Accessor::Text(|r| r.owner.as_ref()?.name.as_deref().map(Into::into)),
-        ),
+        )
+        .aliases(&["process"]),
     ];
 
     const NAMED_ONLY: &'static [Field<Self>] = &[
-        (
+        Field::<Self>::new(
             "port",
             Accessor::Identifier(|r| Some(r.local.port().into())),
-        ),
-        (
-            "port",
-            Accessor::Identifier(|r| r.remote.map(|a| a.port().into())),
-        ),
-        (
+        )
+        .also(Accessor::Identifier(|r| r.remote.map(|a| a.port().into())))
+        .candidates(&["443", "80", "22", "53"]),
+        Field::<Self>::new(
             "ip",
             Accessor::Text(|r| Some(r.local.ip().to_string().into())),
-        ),
-        (
-            "ip",
-            Accessor::Text(|r| r.remote.map(|a| a.ip().to_string().into())),
-        ),
+        )
+        .also(Accessor::Text(|r| {
+            r.remote.map(|a| a.ip().to_string().into())
+        })),
     ];
 
     fn extra_text(&self, needle: &str) -> Option<std::borrow::Cow<'_, str>> {

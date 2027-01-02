@@ -46,6 +46,15 @@
 | 服务、用户 | `name`、`status`、`detail` | `status=运行中`、`detail:system` |
 | 网络 | `protocol`、`local`、`remote`、`ip`、`port`、`state`、`pid`、`name` | `port:443`、`state=LISTEN`、`remote:192.168.` |
 
+字段别名可以直接用于查询和补全，沿用原字段的类型和运算符。例如，`mem>=1GiB` 与 `memory>=1GiB` 等价。候选值只用于提示，仍可输入其他有效值。
+
+| 页面 | 别名 → 字段 |
+|---|---|
+| 进程 | `mem` → `memory`、`net` → `network`、`parent` → `ppid`、`owner` → `user` |
+| 网络 | `proto` → `protocol`、`status` → `state`、`process` → `name` |
+| 启动项、服务 | `state` → `status` |
+| 启动项 | `cmd` → `command` |
+
 - 文本用 `:` 匹配子串，用 `=` 匹配完整字段。状态可用稳定的英文名称查询，例如 `status=running`。TUI 还匹配当前语言的译文，服务状态也匹配系统原文。
 - PID、父 PID 和端口用 `:` 或 `=` 精确匹配。直接输入数字仍可匹配部分 PID。网络的 `ip` 和 `port` 同时查找本地和远端；独立的 `ip` 和 `port` 条件各自匹配任一侧，需要地址与端口来自同一侧时，使用完整的 `local=127.0.0.1:443` 或 `remote=127.0.0.1:443`。
 - CPU 和内存支持 `>`、`>=`、`<`、`<=`、`=` 和 `:`（等于）。CPU 可省略百分号。内存用整数，默认单位为字节，支持 B、KiB、MiB、GiB、TiB、PiB、EiB。缺失值不参与比较，包括 `!=` 和 `!:`。对整个条件使用 `NOT` 时，所有未匹配的行都会被选中。

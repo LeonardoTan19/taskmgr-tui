@@ -163,7 +163,9 @@ Linux 从 `/proc/diskstats` 中的设备忙碌毫秒数计算活动率，从 sys
 ## 8. 查询
 
 [查询引擎](../src/query/)定义字段类型、单位和匹配规则。各行模型在 `core` 中实现 `Searchable`，
-区分普通搜索字段与仅供显式查询的字段。界面可添加本地化别名，底层查询使用稳定值。
+区分普通搜索字段与仅供显式查询的字段。用 `Searchable::fields()` 枚举字段，或用 `Searchable::field(name)` 按名称或别名查找。
+`Field::new(name, accessor)` 从取值函数推导 `unit()` 和 `operators()`，可链式调用 `aliases`、`candidates` 和 `also` 声明别名、候选值和第二个同类型取值函数。
+查询、校验、高亮和补全共用这些定义。启动项和服务共用行类型，服务页用 `Entry::SERVICE_FIELDS` 指定可提示的字段和状态值。界面可添加本地化状态文本，底层查询使用稳定值。
 网络端点按持有者展开，确保同一行的 PID 和进程名来自同一实例。语法见[查询说明](QUERY.md)。
 
 Cargo 的 `query` 特性通过[库入口](../src/lib.rs)导出查询模块、部分领域类型、快照和端点采集函数，供 Rust 调用方使用。[命令行](../src/cli.rs)目前只有 `record` 和 `replay` 两个子命令。

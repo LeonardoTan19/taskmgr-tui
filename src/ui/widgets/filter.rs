@@ -3,17 +3,20 @@ mod view;
 use crate::{
     config::keys::Binding as B,
     i18n::tr,
-    query::{Query, field::Searchable},
+    query::{
+        Query,
+        field::{Field, Searchable},
+    },
     ui::{FilterAction, PageCtx, layout},
 };
 use ratatui::{Frame, layout::Rect};
 
-pub struct FilterState<R> {
+pub struct FilterState<R: 'static> {
     choices: Vec<completion::Choice>,
     suggestion: usize,
     error: Option<usize>,
     rejected: bool,
-    pub service_filter: bool,
+    pub suggestion_fields: Option<&'static [Field<R>]>,
     text: String,
     query: Query<R>,
     pub draft: Option<super::editor::TextInput>,
@@ -26,7 +29,7 @@ impl<R> Default for FilterState<R> {
             suggestion: 0,
             error: None,
             rejected: false,
-            service_filter: false,
+            suggestion_fields: None,
             text: String::new(),
             query: Query::default(),
             draft: None,

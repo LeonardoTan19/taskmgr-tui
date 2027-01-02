@@ -9,16 +9,21 @@ use std::sync::Arc;
 pub(crate) use syntax::split_condition;
 
 fn matches_text<R: Searchable>(row: &R, needle: &str, alias: Option<&Field<R>>) -> bool {
-    R::FIELDS.iter().chain(alias).any(|(_, field)| match field {
-        Accessor::Text(get) => get(row).is_some_and(|v| contains(&v, needle)),
-        Accessor::Identifier(get) => {
-            needle.bytes().all(|b| b.is_ascii_digit())
-                && get(row).is_some_and(|v| v.to_string().contains(needle))
-        }
-        _ => false,
-    }) || row
-        .extra_text(needle)
-        .is_some_and(|text| contains(&text, needle))
+    R::FIELDS
+        .iter()
+        .chain(alias)
+        .flat_map(Field::accessors)
+        .any(|field| match field {
+            Accessor::Text(get) => get(row).is_some_and(|v| contains(&v, needle)),
+            Accessor::Identifier(get) => {
+                needle.bytes().all(|b| b.is_ascii_digit())
+                    && get(row).is_some_and(|v| v.to_string().contains(needle))
+            }
+            _ => false,
+        })
+        || row
+            .extra_text(needle)
+            .is_some_and(|text| contains(&text, needle))
 }
 
 fn contains(field: &str, needle: &str) -> bool {
@@ -57,7 +62,7 @@ impl<R: Searchable> Query<R> {
         id: &'static str,
         get: fn(&R) -> Option<Cow<'_, str>>,
     ) -> Self {
-        Self::compile(text, Some((id, Accessor::Text(get))))
+        Self::compile(text, Some(Field::new(id, Accessor::Text(get))))
     }
 
     fn compile(text: &str, alias: Option<Field<R>>) -> Self {
@@ -79,22 +84,23 @@ impl<R: Searchable> Query<R> {
     fn parse(text: &str, alias: Option<Arc<Field<R>>>) -> Result<Self, usize> {
         syntax::parse(text, |atom| {
             if let Some((name, op, value)) = split_condition(atom) {
-                let mut fields = R::FIELDS
-                    .iter()
-                    .chain(R::NAMED_ONLY)
-                    .chain(alias.as_deref())
-                    .filter(|(id, _)| id.eq_ignore_ascii_case(name))
-                    .peekable();
-                if fields.peek().is_some() {
+                let field = R::field(name);
+                let id = field.map_or(name, |field| field.name);
+                let localized = alias.as_deref().filter(|f| f.name.eq_ignore_ascii_case(id));
+                if let Some(metadata) = field.or(localized) {
+                    let op = metadata.resolve(op)?;
                     let value = syntax::unquote(value)?;
                     if value.is_empty() {
                         return None;
                     }
-                    let tests: Vec<_> = fields
-                        .filter_map(|(_, field)| field.compile(op, &value))
+                    let tests: Vec<_> = field
+                        .into_iter()
+                        .chain(localized)
+                        .flat_map(Field::accessors)
+                        .filter_map(|field| field.compile(op, &value))
                         .collect();
                     tests.first()?;
-                    let negative = syntax::operator(op).starts_with('!');
+                    let negative = op.starts_with('!');
                     // A match on either endpoint or any status alias rules out inequality.
                     return Some(Self(Some(Box::new(move |row| {
                         let mut results = tests.iter().filter_map(|test| test(row)).peekable();
@@ -128,8 +134,7 @@ impl<R: Searchable> Query<R> {
 }
 
 impl<R: 'static> Accessor<R> {
-    fn compile(&self, op: &str, value: &str) -> Option<FieldTest<R>> {
-        let op = self.unit().resolve(op)?;
+    fn compile(&self, op: &'static str, value: &str) -> Option<FieldTest<R>> {
         match *self {
             Self::Text(get) => {
                 let needle = value.to_lowercase();
@@ -238,6 +243,8 @@ mod tests {
         }
         for (expr, expected) in [
             ("status!=运行中", false),
+            ("STATE=运行中", true),
+            ("state!=active", false),
             ("status=运行中 AND name:worker", true),
         ] {
             let q = Query::with_text_alias(expr, Entry::STATUS, |_| Some("运行中".into()));
@@ -257,6 +264,7 @@ mod tests {
             "NOT",
             "name:\"abc",
             "cpu>=bad",
+            "mem>=bad",
             "pid>3",
             "memory^=1",
             "pid contains 1",

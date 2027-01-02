@@ -18,11 +18,19 @@ pub enum Accessor<R> {
 }
 
 pub trait Searchable: Sized + 'static {
-    /// Repeated names search all corresponding values.
+    /// Fields included in bare keyword searches.
     const FIELDS: &'static [Field<Self>];
 
     /// Only searched with an explicit field name, never by a bare keyword.
     const NAMED_ONLY: &'static [Field<Self>] = &[];
+
+    fn fields() -> impl Iterator<Item = &'static Field<Self>> {
+        Self::FIELDS.iter().chain(Self::NAMED_ONLY)
+    }
+
+    fn field(name: &str) -> Option<&'static Field<Self>> {
+        Self::fields().find(|field| field.matches_name(name))
+    }
 
     /// Additional searchable text, computed only for relevant keywords.
     fn extra_text(&self, _keyword: &str) -> Option<Cow<'_, str>> {
@@ -30,7 +38,66 @@ pub trait Searchable: Sized + 'static {
     }
 }
 
-pub type Field<R> = (&'static str, Accessor<R>);
+/// One logical field. All spellings and alternate values share its metadata.
+pub struct Field<R> {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub candidates: &'static [&'static str],
+    pub(crate) accessor: Accessor<R>,
+    alternate: Option<Accessor<R>>,
+}
+
+impl<R> Field<R> {
+    pub const fn new(name: &'static str, accessor: Accessor<R>) -> Self {
+        let candidates: &[&str] = match accessor.unit() {
+            Unit::Bytes => &["1MiB", "512MiB", "1GiB"],
+            Unit::Percent => &["10%", "25%", "50%", "90%"],
+            _ => &[],
+        };
+        Self {
+            name,
+            accessor,
+            candidates,
+            aliases: &[],
+            alternate: None,
+        }
+    }
+
+    pub const fn aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// Suggestions only. Other valid values remain searchable.
+    pub const fn candidates(mut self, candidates: &'static [&'static str]) -> Self {
+        self.candidates = candidates;
+        self
+    }
+
+    pub const fn also(mut self, alternate: Accessor<R>) -> Self {
+        assert!(self.unit() as u8 == alternate.unit() as u8);
+        self.alternate = Some(alternate);
+        self
+    }
+
+    pub fn matches_name(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+            || self.aliases.iter().any(|s| s.eq_ignore_ascii_case(name))
+    }
+
+    pub const fn unit(&self) -> Unit {
+        self.accessor.unit()
+    }
+
+    /// The first operator is the default completion.
+    pub fn operators(&self) -> &'static [&'static str] {
+        self.unit().operators()
+    }
+
+    pub(crate) fn accessors(&self) -> impl Iterator<Item = &Accessor<R>> {
+        std::iter::once(&self.accessor).chain(&self.alternate)
+    }
+}
 
 /// Typed field values allow consumers to format data without knowing how it is read.
 pub enum Value<'a> {
@@ -50,7 +117,7 @@ impl<R> Accessor<R> {
         }
     }
 
-    pub fn unit(&self) -> Unit {
+    pub const fn unit(&self) -> Unit {
         match self {
             Self::Text(_) => Unit::Text,
             Self::Identifier(_) => Unit::Identifier,

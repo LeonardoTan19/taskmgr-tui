@@ -1,7 +1,7 @@
 use super::FilterState;
 use crate::query::{
     Query,
-    field::{Searchable, Unit},
+    field::{Field, Searchable, Unit},
     split_condition,
     syntax::{self, Kind},
 };
@@ -132,30 +132,22 @@ impl<R: Searchable> FilterState<R> {
             },
             |(name, _, _)| name,
         );
-        let mut fields = Vec::new();
-        for &(name, ref field) in R::FIELDS.iter().chain(R::NAMED_ONLY) {
-            if (self.service_filter && !matches!(name, "name" | "status" | "detail"))
-                || fields.iter().any(|&(id, _)| id == name)
-                || remaining(name, prefix).is_none()
-            {
-                continue;
-            }
-            fields.push((name, field.unit()));
-        }
-        if let Some((_, op, value)) = condition {
-            let Some((name, unit)) = fields
-                .into_iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(prefix))
-            else {
+        let mut fields = self
+            .suggestion_fields
+            .unwrap_or(R::FIELDS)
+            .iter()
+            .chain(R::NAMED_ONLY);
+        if let Some((name, op, value)) = condition {
+            let Some(field) = fields.find(|field| field.matches_name(name)) else {
                 return vec![];
             };
             if !value.is_empty() && !text.ends_with(value) {
                 return vec![];
             }
-            let Some(symbol) = unit.resolve(op) else {
+            let Some(symbol) = field.resolve(op) else {
                 return vec![];
             };
-            let mut values = self.values(name, unit, symbol, value);
+            let mut values = self.values(name, field, symbol, value);
             if op.ends_with(char::is_alphabetic) && text.ends_with(op) {
                 for choice in &mut values {
                     choice.suffix.insert(0, ' ');
@@ -165,9 +157,24 @@ impl<R: Searchable> FilterState<R> {
         }
 
         // Show one default per field until the prefix identifies a single field.
+        let fields: Vec<_> = fields
+            .filter_map(|field| {
+                let name = std::iter::once(field.name)
+                    .chain(field.aliases.iter().copied())
+                    .find(|name| {
+                        if text == prefix {
+                            remaining(name, prefix).is_some()
+                        } else {
+                            name.eq_ignore_ascii_case(prefix)
+                        }
+                    })?;
+                Some((name, field))
+            })
+            .collect();
         let mut choices = Vec::new();
-        for &(name, unit) in &fields {
-            let ops = unit.operators();
+        for &(name, field) in &fields {
+            let unit = field.unit();
+            let ops = field.operators();
             let ops = if fields.len() == 1 { ops } else { &ops[..1] };
             for &op in ops {
                 let syntax = if op.starts_with(char::is_alphabetic) {
@@ -188,7 +195,8 @@ impl<R: Searchable> FilterState<R> {
         choices
     }
 
-    fn values(&self, name: &str, unit: Unit, op: &str, value: &str) -> Vec<Choice> {
+    fn values(&self, name: &str, field: &Field<R>, op: &str, value: &str) -> Vec<Choice> {
+        let unit = field.unit();
         let mut choices = Vec::new();
         if matches!(op, "<" | ">")
             && value.is_empty()
@@ -217,43 +225,7 @@ impl<R: Searchable> FilterState<R> {
                 )
             }
             Unit::Percent if value.parse::<f32>().is_ok_and(f32::is_finite) => (value, "", &["%"]),
-            Unit::Bytes => ("", "", &["1MiB", "512MiB", "1GiB"]),
-            Unit::Percent => ("", value, &["10%", "25%", "50%", "90%"]),
-            _ => (
-                "",
-                value,
-                match name {
-                    "protocol" => &["TCP", "UDP"],
-                    "state" => &[
-                        "LISTEN",
-                        "ESTABLISHED",
-                        "TIME_WAIT",
-                        "CLOSE_WAIT",
-                        "SYN_SENT",
-                        "SYN_RECV",
-                        "FIN_WAIT1",
-                        "FIN_WAIT2",
-                        "CLOSE",
-                        "LAST_ACK",
-                        "CLOSING",
-                    ],
-                    "status" if self.service_filter => &[
-                        "running",
-                        "stopped",
-                        "paused",
-                        "starting",
-                        "stopping",
-                        "failed",
-                        "active",
-                        "transition",
-                    ],
-                    "status" => &["enabled", "disabled", "static", "generated", "unknown"],
-                    "scope" => &["user", "system", "machine"],
-                    "source" => &["xdg", "systemd", "StartupTask"],
-                    "port" => &["443", "80", "22", "53"],
-                    _ => &[],
-                },
-            ),
+            _ => ("", value, field.candidates),
         };
         for &option in options {
             if let Some(suffix) = remaining(option, partial).filter(|s| !s.is_empty())
@@ -292,6 +264,38 @@ mod tests {
         state.update(Begin);
         state.update(Complete);
         state.draft.unwrap().into_text()
+    }
+
+    #[test]
+    fn metadata_drives_aliases_operators_and_candidates() {
+        use crate::query::field::Accessor;
+        struct Sample;
+        impl Searchable for Sample {
+            const FIELDS: &'static [Field<Self>] =
+                &[
+                    Field::<Self>::new("region", Accessor::Text(|_| Some("west".into())))
+                        .aliases(&["zone"])
+                        .candidates(&["west", "east"]),
+                ];
+        }
+        assert_eq!(complete::<Sample>("zo"), "zone:");
+        assert_eq!(complete::<Sample>("ZONE con"), "ZONE contains ");
+        assert_eq!(complete::<Sample>("zone=w"), "zone=west");
+        assert!(Query::new("zone=west").matches(&Sample));
+        assert!(Query::<Sample>::error("zone>west").is_some());
+        assert_eq!(complete::<ProcessRow>("mem>=2"), "mem>=2MiB");
+        assert_eq!(complete::<EndpointRow>("proto con"), "proto contains ");
+        assert_eq!(complete::<EndpointRow>("proto=u"), "proto=udp");
+        assert_eq!(complete::<Entry>("state=d"), "state=disabled");
+
+        let mut services = FilterState::<Entry> {
+            suggestion_fields: Some(Entry::SERVICE_FIELDS),
+            ..Default::default()
+        };
+        services.set("state=r".into());
+        services.update(Begin);
+        services.update(Complete);
+        assert_eq!(services.draft.unwrap().into_text(), "state=running");
     }
 
     #[test]

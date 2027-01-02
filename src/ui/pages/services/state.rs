@@ -8,7 +8,7 @@ pub(in crate::ui::pages) struct ServicesPage {
 impl Default for ServicesPage {
     fn default() -> Self {
         let mut list = EntryList::default();
-        list.filter.service_filter = true;
+        list.filter.suggestion_fields = Some(crate::core::Entry::SERVICE_FIELDS);
         Self {
             list,
             confirm_visible: false,

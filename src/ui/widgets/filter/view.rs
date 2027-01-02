@@ -25,7 +25,7 @@ fn popup(screen: Rect) -> bool {
     screen.width >= 30 && screen.height >= 14
 }
 
-fn syntax(text: &str, error: Option<usize>) -> Line<'static> {
+fn syntax<R: Searchable>(text: &str, error: Option<usize>) -> Line<'static> {
     use crate::query::syntax::{Kind, tokens};
     let mut line = Line::default();
     let Ok(tokens) = tokens(text) else {
@@ -40,7 +40,9 @@ fn syntax(text: &str, error: Option<usize>) -> Line<'static> {
             line.push_span(part.to_owned().light_red().underlined());
         } else if token.kind != Kind::Atom {
             line.push_span(part.to_owned().fg(palette().secondary).bold());
-        } else if let Some((name, op, _)) = split_condition(part) {
+        } else if let Some((name, op, _)) = split_condition(part)
+            && R::field(name).is_some()
+        {
             let rest = &part[name.len()..];
             let op_end = rest.len() - rest.trim_start().len() + op.len();
             line.push_span(name.to_owned().fg(palette().accent));
@@ -88,7 +90,7 @@ impl<R: Searchable> FilterState<R> {
         let (before, after) = input.parts();
         let (left, right) = input.render_parts(width);
         let cursor = before.len();
-        let styled = syntax(input.text(), self.error);
+        let styled = syntax::<R>(input.text(), self.error);
         let mut line = Line::default();
         let start = if left == before {
             0
@@ -189,7 +191,7 @@ impl<R: Searchable> FilterState<R> {
                 "  "
             };
             let mut line = Line::from(marker.fg(colors.accent));
-            line.spans.extend(syntax(&choice.syntax, None).spans);
+            line.spans.extend(syntax::<R>(&choice.syntax, None).spans);
             let label = Span::raw(tr(choice.label)).fg(theme::MUTED);
             let gap = usize::from(area.width).saturating_sub(line.width() + label.width() + 2);
             if gap >= 2 {
