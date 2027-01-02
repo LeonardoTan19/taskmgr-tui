@@ -17,7 +17,7 @@ use std::{
 use rusqlite::Connection;
 
 use super::{
-    model::{HistoryConfig, HistoryStatus, SystemFrame, WriterMode},
+    model::{GapMarker, HistoryConfig, HistoryStatus, SystemFrame, WriterMode},
     retention,
     storage::{self, LockResult, WriterLock},
 };
@@ -39,6 +39,7 @@ enum ControlMsg {
 #[derive(Default)]
 struct WriterQueue {
     frames: VecDeque<(u64, Box<SystemFrame>)>,
+    gaps: VecDeque<(u64, GapMarker)>,
     controls: VecDeque<ControlMsg>,
     closed: bool,
 }
@@ -93,6 +94,21 @@ impl WriterHandle {
         true
     }
 
+    /// Non-blocking enqueue of an explicit gap marker.
+    pub fn submit_gap(&self, gap: GapMarker) {
+        if gap.end_ms <= gap.start_ms {
+            return;
+        }
+        let generation = self.clear_gen.load(Ordering::Acquire);
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if q.closed || q.gaps.len() >= MAX_QUEUED_FRAMES {
+            return;
+        }
+        q.gaps.push_back((generation, gap));
+        cv.notify_one();
+    }
+
     pub fn reconfigure(&self, config: HistoryConfig) {
         self.push_control(ControlMsg::Reconfigure(config));
     }
@@ -112,6 +128,7 @@ impl WriterHandle {
                 return Err("writer unavailable".to_owned());
             }
             q.frames.clear();
+            q.gaps.clear();
             q.controls.push_back(ControlMsg::Clear {
                 generation,
                 ack: ack_tx,
@@ -287,6 +304,18 @@ impl WriterState {
         s.last_error.clone_from(&self.last_error);
     }
 
+    fn commit_gap(&mut self, gap: GapMarker) {
+        if !self.config.enabled || self.mode != WriterMode::Writing || self.quota_paused {
+            return;
+        }
+        let Some(conn) = self.conn.as_ref() else {
+            return;
+        };
+        if let Err(err) = storage::write_gap(conn, gap) {
+            tracing::warn!(%err, "history gap write failed");
+        }
+    }
+
     fn commit(&mut self, frame: &SystemFrame) {
         if !self.config.enabled || self.mode != WriterMode::Writing || self.quota_paused {
             return;
@@ -384,6 +413,7 @@ impl WriterState {
 enum NextWork {
     Control(ControlMsg),
     Frame(u64, Box<SystemFrame>),
+    Gap(u64, GapMarker),
 }
 
 fn pop_next(queue: &(Mutex<WriterQueue>, Condvar)) -> NextWork {
@@ -394,9 +424,12 @@ fn pop_next(queue: &(Mutex<WriterQueue>, Condvar)) -> NextWork {
         // Flush/Stop drain queued frames first so shutdown persists everything.
         if let Some(front) = q.controls.front() {
             let urgent = matches!(front, ControlMsg::Clear { .. } | ControlMsg::Reconfigure(_));
-            if urgent || q.frames.is_empty() {
+            if urgent || (q.frames.is_empty() && q.gaps.is_empty()) {
                 return NextWork::Control(q.controls.pop_front().unwrap());
             }
+        }
+        if let Some((gen_id, gap)) = q.gaps.pop_front() {
+            return NextWork::Gap(gen_id, gap);
         }
         if let Some((gen_id, frame)) = q.frames.pop_front() {
             return NextWork::Frame(gen_id, frame);
@@ -428,6 +461,12 @@ fn run_writer(
 
     loop {
         match pop_next(&queue) {
+            NextWork::Gap(generation, gap) => {
+                if generation != clear_gen.load(Ordering::Acquire) {
+                    continue;
+                }
+                state.commit_gap(gap);
+            }
             NextWork::Frame(generation, frame) => {
                 if generation != clear_gen.load(Ordering::Acquire) {
                     continue;

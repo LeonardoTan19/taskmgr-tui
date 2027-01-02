@@ -145,7 +145,9 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         Filter => Action::Navigate(PageAction::Filter(FilterAction::Begin)),
         Clear if pages.focus() == keys::Focus::Header => Action::Navigate(PageAction::Header),
         Clear if pages.active == Domain::History => {
-            if pages.history.has_range() {
+            if !pages.history.filter.is_empty() {
+                Action::Navigate(PageAction::Filter(FilterAction::Clear))
+            } else if pages.history.has_range() {
                 Action::Navigate(PageAction::History(HistoryAction::ClearRange))
             } else if !pages.history.follow {
                 Action::Navigate(PageAction::History(HistoryAction::FollowLatest))
@@ -163,11 +165,15 @@ fn action_for(binding: Binding, pages: &Pages) -> Option<Action> {
         HistoryPageRight => Action::Navigate(PageAction::History(HistoryAction::PageRight)),
         HistoryZoomIn => Action::Navigate(PageAction::History(HistoryAction::ZoomIn)),
         HistoryZoomOut => Action::Navigate(PageAction::History(HistoryAction::ZoomOut)),
+        HistoryZoomSelection => Action::Navigate(PageAction::History(HistoryAction::ZoomSelection)),
         HistoryRangeStart => Action::Navigate(PageAction::History(HistoryAction::RangeStart)),
         HistoryRangeEnd => Action::Navigate(PageAction::History(HistoryAction::RangeEnd)),
         HistoryMetric => Action::Navigate(PageAction::History(HistoryAction::NextMetric)),
         HistoryPrevMetric => Action::Navigate(PageAction::History(HistoryAction::PrevMetric)),
         HistoryLatest => Action::Navigate(PageAction::History(HistoryAction::FollowLatest)),
+        HistoryInspect => Action::Navigate(PageAction::Related),
+        HistoryGroup => Action::Navigate(PageAction::History(HistoryAction::ToggleGroup)),
+        HistoryOverlay => Action::Navigate(PageAction::History(HistoryAction::ToggleOverlay)),
         Tree => Action::Navigate(Processes(ProcessAction::Tree)),
         Header => Action::Navigate(PageAction::Header),
         Descendants => Action::Navigate(Processes(ProcessAction::Descendants)),

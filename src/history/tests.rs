@@ -10,9 +10,9 @@ use super::{
     aggregate::WindowAssembler,
     collector::Collector,
     model::{
-        Coverage, DeviceFrame, DeviceKind, Granularity, HistoryConfig, MetricKind, ProcessFrame,
-        RawEvent, RawPayload, RawProcessSample, RawSource, RawSystemSample, Stat, SystemFrame,
-        WriterMode,
+        Coverage, DeviceFrame, DeviceKind, GapMarker, GapReason, Granularity, HistoryConfig,
+        MetricKind, ProcessFrame, RawEvent, RawPayload, RawProcessSample, RawSource,
+        RawSystemSample, Stat, SystemFrame, WriterMode,
     },
     query::{self, QueryRequest},
     recent::RecentBuffer,
@@ -228,6 +228,7 @@ fn core_scenario_short_lived_spike_survives_restart_and_gap_stays_empty() {
                 buckets: 60,
                 cursor_ms: Some(base + 1_500),
                 range: Some((base - 30_000, base + 30_000)),
+                overlay: None,
             },
         );
         let snap = resp.snapshot.expect("snapshot should hit spike frame");
@@ -263,6 +264,7 @@ fn core_scenario_short_lived_spike_survives_restart_and_gap_stays_empty() {
                 buckets: 60,
                 cursor_ms: Some(base + 45_000),
                 range: None,
+                overlay: None,
             },
         );
         assert!(gap.snapshot.is_none());
@@ -338,6 +340,7 @@ fn cross_session_unverified_pids_never_merge_in_interval_query() {
             buckets: 20,
             cursor_ms: None,
             range: Some((base, base + 20_000)),
+            overlay: None,
         },
     );
     let iv = resp.interval.unwrap();
@@ -407,6 +410,7 @@ fn raw_interval_includes_disk_and_network_without_processes_and_hands_off_cleanl
             buckets: 10,
             cursor_ms: Some(base + 6000),
             range: Some((base, base + 8_000)),
+            overlay: None,
         },
     );
     let iv = resp.interval.unwrap();
@@ -597,6 +601,7 @@ fn overlap_between_tiers_never_double_counts() {
             buckets: 12,
             cursor_ms: Some(base + 1_000),
             range: Some((base, base + 60_000)),
+            overlay: None,
         },
     );
     assert_eq!(resp.snapshot.unwrap().cpu_avg, Some(25.0));
@@ -780,6 +785,7 @@ fn query_handles_disk_only_busy_process_and_no_gpu_environment() {
             buckets: 10,
             cursor_ms: Some(base + 500),
             range: None,
+            overlay: None,
         },
     );
     let snap = resp.snapshot.unwrap();
@@ -795,7 +801,7 @@ fn zoom_changes_real_window_and_bucket_duration_and_dominant_tier() {
     let dir = temp_dir("zoom-duration");
     let db = dir.join("history.sqlite");
     let mut conn = storage::open_rw(&db).unwrap();
-    let base = 1_700_000_000_000i64;
+    let base = 1_700_000_040_000i64; // aligned to 60s
 
     // Persist 20 minutes of Short (5s) frames (240 frames) with a steady daemon
     // and a 5-second CPU spike at minute 8 (+480s..+485s).
@@ -891,6 +897,7 @@ fn zoom_changes_real_window_and_bucket_duration_and_dominant_tier() {
             buckets: 60,
             cursor_ms: None,
             range: None,
+            overlay: None,
         },
     );
     assert_eq!(r5m.detail_scope, query::DetailScope::Window);
@@ -920,6 +927,7 @@ fn zoom_changes_real_window_and_bucket_duration_and_dominant_tier() {
             buckets: 60,
             cursor_ms: None,
             range: None,
+            overlay: None,
         },
     );
     let iv15 = r15m.interval.expect("15m window interval");
@@ -951,6 +959,7 @@ fn zoom_changes_real_window_and_bucket_duration_and_dominant_tier() {
             buckets: 60,
             cursor_ms: Some(base + 480_000 + 20_000), // inside [480s, 540s) bucket
             range: None,
+            overlay: None,
         },
     );
     assert!(matches!(
@@ -977,6 +986,415 @@ fn zoom_changes_real_window_and_bucket_duration_and_dominant_tier() {
         "bucket daemon duration={}",
         daemon_bucket.recorded_ms
     );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn interval_partial_only_triggers_for_incomplete_dropped_or_boundary_split_frames() {
+    let dir = temp_dir("partial-semantics");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    // Two complete 5s frames inside a much wider 60s window (leaves a 50s gap).
+    storage::write_frame(
+        &mut conn,
+        &empty_frame("s", Granularity::Short, base + 10_000, base + 15_000, 20.0),
+    )
+    .unwrap();
+    storage::write_frame(
+        &mut conn,
+        &empty_frame("s", Granularity::Short, base + 15_000, base + 20_000, 40.0),
+    )
+    .unwrap();
+
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 60_000)));
+
+    // 1. Plain gap / shorter recorded span than the window must NOT mark partial.
+    let gap_resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 60_000,
+            buckets: 60,
+            cursor_ms: None,
+            range: None,
+            overlay: None,
+        },
+    );
+    let gap_iv = gap_resp.interval.expect("gap window interval");
+    assert_eq!(gap_iv.covered_ms, 10_000);
+    assert!(
+        !gap_iv.partial,
+        "missing time / gap alone must not set partial"
+    );
+
+    // 2. Query range slicing through the middle of a coarse frame MUST mark partial.
+    let split_resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 2,
+            metric: MetricKind::Cpu,
+            start_ms: base + 12_000,
+            end_ms: base + 20_000,
+            buckets: 10,
+            cursor_ms: None,
+            range: Some((base + 12_000, base + 20_000)),
+            overlay: None,
+        },
+    );
+    assert!(
+        split_resp.interval.expect("split interval").partial,
+        "slicing across a coarse frame boundary must set partial"
+    );
+
+    // 3. Incomplete underlying frame (`coverage.partial`) MUST mark partial.
+    let mut incomplete = empty_frame("s", Granularity::Short, base + 30_000, base + 35_000, 50.0);
+    incomplete.coverage.recorded_ms = 2_000;
+    incomplete.coverage.partial = true;
+    storage::write_frame(&mut conn, &incomplete).unwrap();
+
+    let inc_resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 3,
+            metric: MetricKind::Cpu,
+            start_ms: base + 30_000,
+            end_ms: base + 35_000,
+            buckets: 10,
+            cursor_ms: None,
+            range: None,
+            overlay: None,
+        },
+    );
+    assert!(
+        inc_resp
+            .interval
+            .expect("incomplete frame interval")
+            .partial,
+        "incomplete frame must set partial"
+    );
+
+    // 4. Dropped samples (`coverage.dropped > 0`) MUST mark partial.
+    let mut dropped_frame =
+        empty_frame("s", Granularity::Short, base + 40_000, base + 45_000, 60.0);
+    dropped_frame.coverage.dropped = 3;
+    storage::write_frame(&mut conn, &dropped_frame).unwrap();
+
+    let drop_resp = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 4,
+            metric: MetricKind::Cpu,
+            start_ms: base + 40_000,
+            end_ms: base + 45_000,
+            buckets: 10,
+            cursor_ms: None,
+            range: None,
+            overlay: None,
+        },
+    );
+    assert!(
+        drop_resp.interval.expect("dropped frame interval").partial,
+        "dropped samples must set partial"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn aligned_buckets_stay_stable_across_live_ticks_and_suppress_incomplete_long_tail() {
+    let dir = temp_dir("aligned-buckets");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_040_000i64; // aligned to 60s
+
+    // Write 3 complete 1-minute windows (in 5s Short frames) + 10s of an in-progress 4th minute.
+    for i in 0..38i64 {
+        let ws = base + i * 5_000;
+        let cpu = if i == 12 { 92.0 } else { 20.0 };
+        storage::write_frame(
+            &mut conn,
+            &empty_frame("s", Granularity::Short, ws, ws + 5_000, cpu),
+        )
+        .unwrap();
+    }
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 60_000)));
+
+    // Query a 1h window (60 buckets => 60s aligned step) at two different live ticks
+    // inside the same in-progress minute (+185s and +190s).
+    let q1 = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base - 3_415_000,
+            end_ms: base + 185_000,
+            buckets: 60,
+            cursor_ms: None,
+            range: None,
+            overlay: None,
+        },
+    );
+    let q2 = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 2,
+            metric: MetricKind::Cpu,
+            start_ms: base - 3_410_000,
+            end_ms: base + 190_000,
+            buckets: 60,
+            cursor_ms: None,
+            range: None,
+            overlay: None,
+        },
+    );
+
+    // Every bucket boundary is aligned to 60_000ms.
+    for b in &q1.chart {
+        assert_eq!(b.start_ms % 60_000, 0);
+        assert_eq!(b.end_ms - b.start_ms, 60_000);
+    }
+    // Populated completed buckets are bit-for-bit identical across ticks (no jitter).
+    let pop1: Vec<_> = q1
+        .chart
+        .iter()
+        .filter(|b| b.count > 0)
+        .map(|b| (b.start_ms, b.max))
+        .collect();
+    let pop2: Vec<_> = q2
+        .chart
+        .iter()
+        .filter(|b| b.count > 0)
+        .map(|b| (b.start_ms, b.max))
+        .collect();
+    assert_eq!(pop1, pop2);
+    // In-progress 4th minute [base+180s, base+240s) is suppressed in live follow mode.
+    assert_eq!(pop1.len(), 3);
+    assert!(pop1.iter().all(|(s, _)| *s < base + 180_000));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gap_reason_classifies_sleep_not_running_disabled_and_clock_jump() {
+    let dir = temp_dir("gap-reasons");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    // Session 1 at [base, base+5s), Session 2 at [base+30s, base+35s) => NotRunning between them.
+    storage::write_frame(
+        &mut conn,
+        &empty_frame("sess-1", Granularity::Short, base, base + 5_000, 10.0),
+    )
+    .unwrap();
+    storage::write_frame(
+        &mut conn,
+        &empty_frame(
+            "sess-2",
+            Granularity::Short,
+            base + 30_000,
+            base + 35_000,
+            15.0,
+        ),
+    )
+    .unwrap();
+    // Session 2 later at [base+90s, base+95s) with an explicit Sleep gap marker at [base+35s, base+85s).
+    storage::write_frame(
+        &mut conn,
+        &empty_frame(
+            "sess-2",
+            Granularity::Short,
+            base + 90_000,
+            base + 95_000,
+            20.0,
+        ),
+    )
+    .unwrap();
+    storage::write_gap(
+        &conn,
+        GapMarker {
+            start_ms: base + 35_000,
+            end_ms: base + 85_000,
+            reason: GapReason::Sleep,
+        },
+    )
+    .unwrap();
+
+    // Explicit Disabled gap marker at [base+95s, base+130s).
+    storage::write_gap(
+        &conn,
+        GapMarker {
+            start_ms: base + 95_000,
+            end_ms: base + 130_000,
+            reason: GapReason::Disabled,
+        },
+    )
+    .unwrap();
+
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("sess-2".into(), 60_000)));
+
+    let r_not_running = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 150_000,
+            buckets: 30,
+            cursor_ms: Some(base + 15_000),
+            range: None,
+            overlay: None,
+        },
+    );
+    assert_eq!(r_not_running.gap_reason, Some(GapReason::NotRunning));
+
+    let r_sleep = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 2,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 150_000,
+            buckets: 30,
+            cursor_ms: Some(base + 60_000),
+            range: None,
+            overlay: None,
+        },
+    );
+    assert_eq!(r_sleep.gap_reason, Some(GapReason::Sleep));
+
+    let r_disabled = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 3,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 150_000,
+            buckets: 30,
+            cursor_ms: Some(base + 110_000),
+            range: None,
+            overlay: None,
+        },
+    );
+    assert_eq!(r_disabled.gap_reason, Some(GapReason::Disabled));
+
+    // Collector detects sleep vs rollback directly.
+    let mut col = Collector::new("s".into());
+    let _ = col.accept(sys_event(base + 1_000, 1_000, Some(10.0), 100));
+    let sleep_ev = col
+        .accept(sys_event(base + 60_000, 2_000, Some(10.0), 100))
+        .unwrap();
+    assert_eq!(sleep_ev.gap.map(|g| g.reason), Some(GapReason::Sleep));
+    let jump_ev = col
+        .accept(sys_event(base + 30_000, 3_000, Some(10.0), 100))
+        .unwrap();
+    assert_eq!(jump_ev.gap.map(|g| g.reason), Some(GapReason::ClockJump));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn overlay_query_tracks_single_instance_and_grouped_program_series() {
+    let dir = temp_dir("overlay-series");
+    let db = dir.join("history.sqlite");
+    let mut conn = storage::open_rw(&db).unwrap();
+    let base = 1_700_000_000_000i64;
+
+    let mut f = empty_frame("s", Granularity::Short, base, base + 5_000, 80.0);
+    f.processes = vec![
+        ProcessFrame {
+            instance_key: "inst:w1".into(),
+            pid: 10,
+            start_time: 1,
+            name: "worker".into(),
+            identity_verified: true,
+            cpu: Stat::single(30.0, base + 1_000).unwrap(),
+            memory: Stat::single(100.0, base + 1_000).unwrap(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 0,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5_000,
+            partial: false,
+            exited: false,
+        },
+        ProcessFrame {
+            instance_key: "inst:w2".into(),
+            pid: 11,
+            start_time: 2,
+            name: "worker".into(),
+            identity_verified: true,
+            cpu: Stat::single(25.0, base + 1_000).unwrap(),
+            memory: Stat::single(200.0, base + 1_000).unwrap(),
+            disk_bps: Stat::default(),
+            disk_bytes_est: 0,
+            network_bps: Stat::default(),
+            network_bytes_est: 0,
+            network_partial: false,
+            gpu: Stat::default(),
+            recorded_ms: 5_000,
+            partial: false,
+            exited: false,
+        },
+    ];
+    storage::write_frame(&mut conn, &f).unwrap();
+
+    let recent = Arc::new(RwLock::new(RecentBuffer::new("s".into(), 60_000)));
+    let single = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 1,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 10_000,
+            buckets: 2,
+            cursor_ms: None,
+            range: None,
+            overlay: Some(query::OverlayTarget::Instance {
+                key: "inst:w1".into(),
+                name: "worker".into(),
+            }),
+        },
+    );
+    let ov_single = single.overlay_chart.expect("instance overlay");
+    assert_eq!(ov_single[0], Some(30.0));
+    assert_eq!(ov_single[1], None);
+
+    let grouped = query::execute_with_conn(
+        Some(&conn),
+        &recent,
+        &QueryRequest {
+            seq: 2,
+            metric: MetricKind::Cpu,
+            start_ms: base,
+            end_ms: base + 10_000,
+            buckets: 2,
+            cursor_ms: None,
+            range: None,
+            overlay: Some(query::OverlayTarget::Program {
+                name: "worker".into(),
+            }),
+        },
+    );
+    let ov_grouped = grouped.overlay_chart.expect("program overlay");
+    assert_eq!(ov_grouped[0], Some(55.0));
 
     let _ = fs::remove_dir_all(&dir);
 }

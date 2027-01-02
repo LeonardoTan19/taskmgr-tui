@@ -432,6 +432,38 @@ pub struct RawEvent {
     pub payload: RawPayload,
 }
 
+/// Why a recorded history timeline has an empty gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum GapReason {
+    Sleep = 1,
+    NotRunning = 2,
+    Disabled = 3,
+    ClockJump = 4,
+    Unknown = 5,
+}
+
+impl GapReason {
+    pub fn from_db(value: i64) -> Option<Self> {
+        match value {
+            1 => Some(Self::Sleep),
+            2 => Some(Self::NotRunning),
+            3 => Some(Self::Disabled),
+            4 => Some(Self::ClockJump),
+            5 => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// An explicit recorded interruption span `[start_ms, end_ms)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GapMarker {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub reason: GapReason,
+}
+
 /// Output of `Collector::accept` carrying the verified segment ID and true
 /// monotonic duration `[wall_ms - covered_ms, wall_ms)` covered by this sample.
 #[derive(Clone, Debug)]
@@ -439,6 +471,7 @@ pub struct AcceptedEvent {
     pub segment_id: u64,
     pub segmented: bool,
     pub covered_ms: u64,
+    pub gap: Option<GapMarker>,
     pub event: RawEvent,
 }
 

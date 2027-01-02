@@ -9,8 +9,8 @@ use crate::{
 };
 
 use super::model::{
-    AcceptedEvent, DeviceKind, HistoryConfig, RawDeviceSample, RawEvent, RawPayload,
-    RawProcessSample, RawSource, RawSystemSample,
+    AcceptedEvent, DeviceKind, GapMarker, GapReason, HistoryConfig, RawDeviceSample, RawEvent,
+    RawPayload, RawProcessSample, RawSource, RawSystemSample,
 };
 
 /// Projects `SystemInfo` into a compact sample.
@@ -210,6 +210,7 @@ impl Collector {
         let base_interval = event.interval_ms.clamp(250, 60_000);
         let gap_limit = base_interval.saturating_mul(4).max(MIN_GAP_MS);
         let mut global_segment_break = false;
+        let mut gap_marker: Option<GapMarker> = None;
         let mut source_gap = false;
         let mut covered_ms = base_interval;
 
@@ -220,14 +221,45 @@ impl Collector {
             }
             if event.wall_ms < prev.wall_ms || event.mono_ms < prev.mono_ms {
                 global_segment_break = true;
+                let lo = event.wall_ms.min(prev.wall_ms);
+                let hi = event.wall_ms.max(prev.wall_ms);
+                if hi > lo {
+                    gap_marker = Some(GapMarker {
+                        start_ms: lo,
+                        end_ms: hi,
+                        reason: GapReason::ClockJump,
+                    });
+                }
             } else {
                 let d_mono = event.mono_ms - prev.mono_ms;
                 let d_wall = event.wall_ms.saturating_sub(prev.wall_ms);
                 if (d_wall - d_mono as i64).abs() > CLOCK_DRIFT_MS {
                     global_segment_break = true;
+                    let reason =
+                        if d_wall > d_mono as i64 + CLOCK_DRIFT_MS && d_wall >= MIN_GAP_MS as i64 {
+                            GapReason::Sleep
+                        } else {
+                            GapReason::ClockJump
+                        };
+                    let gap_end = event.wall_ms.saturating_sub(base_interval as i64);
+                    if gap_end > prev.wall_ms {
+                        gap_marker = Some(GapMarker {
+                            start_ms: prev.wall_ms,
+                            end_ms: gap_end,
+                            reason,
+                        });
+                    }
                 } else if d_mono > gap_limit {
                     if matches!(event.source, RawSource::System | RawSource::Processes) {
                         global_segment_break = true;
+                        let gap_end = event.wall_ms.saturating_sub(base_interval as i64);
+                        if gap_end > prev.wall_ms {
+                            gap_marker = Some(GapMarker {
+                                start_ms: prev.wall_ms,
+                                end_ms: gap_end,
+                                reason: GapReason::Sleep,
+                            });
+                        }
                     } else {
                         source_gap = true;
                     }
@@ -242,6 +274,15 @@ impl Collector {
                 || event.mono_ms < global.mono_ms.saturating_sub(CLOCK_DRIFT_MS as u64)
             {
                 global_segment_break = true;
+                let lo = event.wall_ms.min(global.wall_ms);
+                let hi = event.wall_ms.max(global.wall_ms);
+                if hi > lo {
+                    gap_marker = Some(GapMarker {
+                        start_ms: lo,
+                        end_ms: hi,
+                        reason: GapReason::ClockJump,
+                    });
+                }
             }
         }
 
@@ -289,6 +330,7 @@ impl Collector {
             segment_id: self.segment_id,
             segmented: global_segment_break,
             covered_ms,
+            gap: gap_marker,
             event,
         })
     }

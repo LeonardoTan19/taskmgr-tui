@@ -12,7 +12,8 @@ use std::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use super::model::{
-    Coverage, DeviceFrame, DeviceKind, Granularity, ProcessFrame, Stat, SystemFrame,
+    Coverage, DeviceFrame, DeviceKind, GapMarker, GapReason, Granularity, MetricKind, ProcessFrame,
+    Stat, SystemFrame,
 };
 
 pub const SCHEMA_VERSION: i64 = 1;
@@ -253,6 +254,15 @@ fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY(frame_id, instance_id)
         );
 
+        CREATE TABLE IF NOT EXISTS gap_events (
+            start_ms INTEGER NOT NULL,
+            end_ms INTEGER NOT NULL,
+            reason INTEGER NOT NULL,
+            PRIMARY KEY(start_ms, end_ms)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_gap_time
+            ON gap_events(start_ms, end_ms);
         CREATE INDEX IF NOT EXISTS idx_system_time
             ON system_samples(granularity, window_start_ms, window_end_ms);
         CREATE INDEX IF NOT EXISTS idx_system_session
@@ -796,6 +806,113 @@ pub fn db_range(conn: &Connection) -> rusqlite::Result<Option<(i64, i64)>> {
     })
 }
 
+/// Records an explicit interruption span (sleep, disabled, or clock jump).
+pub fn write_gap(conn: &Connection, gap: GapMarker) -> rusqlite::Result<()> {
+    if gap.end_ms <= gap.start_ms {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO gap_events(start_ms, end_ms, reason) VALUES (?1, ?2, ?3)",
+        params![gap.start_ms, gap.end_ms, i64::from(gap.reason as u8)],
+    )?;
+    Ok(())
+}
+
+/// Finds an explicit recorded gap reason overlapping `[start_ms, end_ms)`.
+/// Gracefully returns `Ok(None)` when reading an older DB lacking `gap_events`.
+pub fn load_gap_reason(
+    conn: &Connection,
+    start_ms: i64,
+    end_ms: i64,
+) -> rusqlite::Result<Option<GapReason>> {
+    let mut stmt = match conn.prepare_cached(
+        "SELECT reason FROM gap_events
+         WHERE start_ms < ?2 AND end_ms > ?1
+         ORDER BY end_ms DESC LIMIT 1",
+    ) {
+        Ok(s) => s,
+        Err(_) => return Ok(None),
+    };
+    let raw: Option<i64> = stmt
+        .query_row(params![start_ms, end_ms], |r| r.get(0))
+        .optional()?;
+    Ok(raw.and_then(GapReason::from_db))
+}
+
+/// Returns the `(prev_session_id, next_session_id)` of the nearest frames
+/// strictly before and after `at_ms`, allowing read-only gap classification.
+pub fn adjacent_frame_sessions(
+    conn: &Connection,
+    at_ms: i64,
+) -> rusqlite::Result<(Option<String>, Option<String>)> {
+    let prev: Option<String> = conn
+        .prepare_cached(
+            "SELECT session_id FROM system_samples
+             WHERE window_end_ms <= ?1
+             ORDER BY window_end_ms DESC LIMIT 1",
+        )?
+        .query_row(params![at_ms], |r| r.get(0))
+        .optional()?;
+    let next: Option<String> = conn
+        .prepare_cached(
+            "SELECT session_id FROM system_samples
+             WHERE window_start_ms >= ?1
+             ORDER BY window_start_ms ASC LIMIT 1",
+        )?
+        .query_row(params![at_ms], |r| r.get(0))
+        .optional()?;
+    Ok((prev, next))
+}
+
+/// Loads per-frame summed peak values for a single process instance or program
+/// name overlapping `[start_ms, end_ms)` for chart overlay rendering.
+pub fn load_overlay_frames(
+    conn: &Connection,
+    granularity: Granularity,
+    start_ms: i64,
+    end_ms: i64,
+    metric: MetricKind,
+    instance_key: Option<&str>,
+    program_name: Option<&str>,
+) -> rusqlite::Result<Vec<(i64, i64, f64)>> {
+    let col = match metric {
+        MetricKind::Cpu => "ps.cpu_max",
+        MetricKind::Memory => "ps.mem_max",
+        MetricKind::Disk => "ps.disk_max",
+        MetricKind::Network => "ps.net_max",
+        MetricKind::Gpu => "ps.gpu_max",
+    };
+    let (filter_col, filter_val) = match (instance_key, program_name) {
+        (Some(key), _) => ("pi.instance_key", key),
+        (None, Some(name)) => ("pi.name", name),
+        _ => return Ok(Vec::new()),
+    };
+    let sql = format!(
+        "SELECT s.window_start_ms, s.window_end_ms, SUM({col})
+         FROM system_samples s
+         JOIN process_samples ps ON ps.frame_id = s.id
+         JOIN process_instances pi ON pi.id = ps.instance_id
+         WHERE s.granularity = ?1
+           AND s.window_end_ms > ?2 AND s.window_start_ms < ?3
+           AND {filter_col} = ?4
+           AND {col} IS NOT NULL
+         GROUP BY s.id
+         ORDER BY s.window_start_ms ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        params![i64::from(granularity as u8), start_ms, end_ms, filter_val],
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, f64>(2)?,
+            ))
+        },
+    )?;
+    rows.collect()
+}
+
 /// Clears all persisted history data and reclaims disk space.
 pub fn clear_all(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -805,6 +922,7 @@ pub fn clear_all(conn: &Connection) -> rusqlite::Result<()> {
          DELETE FROM system_samples;
          DELETE FROM process_instances;
          DELETE FROM sessions;
+         DELETE FROM gap_events;
          COMMIT;
          PRAGMA wal_checkpoint(TRUNCATE);
          VACUUM;",

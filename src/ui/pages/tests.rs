@@ -66,7 +66,7 @@ fn list_filters_share_search_and_keep_drafts_across_layout_changes() {
     for tab in Tab::all().filter_map(Tab::domain) {
         pages.active = tab;
         pages.show(&mut wide, &ctx);
-        if matches!(tab, Domain::Performance | Domain::System | Domain::History) {
+        if matches!(tab, Domain::Performance | Domain::System) {
             assert_eq!(pages.shortcut(click(50, 0)), None);
             continue;
         }

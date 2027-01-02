@@ -98,11 +98,15 @@ page_left = ["Shift+Left", "H"]
 page_right = ["Shift+Right", "L"]
 zoom_in = ["+", "="]
 zoom_out = ["-", "_"]
+zoom_selection = "s"
 range_start = "["
 range_end = "]"
 metric = "m"
 prev_metric = "M"
 latest = "Space"
+inspect = "Enter"
+group = "t"
+overlay = "o"
 
 [keybindings.performance]
 info = "i"

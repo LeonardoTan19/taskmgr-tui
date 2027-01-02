@@ -16,10 +16,61 @@ use std::{
 use rusqlite::Connection;
 
 use super::{
-    model::{Granularity, MetricKind, SpanSet, Stat, SystemFrame},
+    aggregate::floor_window,
+    model::{GapReason, Granularity, MetricKind, SpanSet, Stat, SystemFrame},
     recent::RecentBuffer,
     storage,
 };
+
+/// Human-friendly aligned bucket steps. Every step >= 5s divides cleanly into
+/// 5s Short frames, and every step >= 1m divides cleanly into 1m Long frames,
+/// eliminating live-refresh bucket jitter and spurious boundary-split partials.
+const ALIGNED_BUCKET_STEPS_MS: &[i64] = &[
+    1_000,      // 1s
+    5_000,      // 5s
+    10_000,     // 10s
+    15_000,     // 15s
+    30_000,     // 30s
+    60_000,     // 1m
+    120_000,    // 2m
+    300_000,    // 5m
+    600_000,    // 10m
+    900_000,    // 15m
+    1_800_000,  // 30m
+    3_600_000,  // 1h
+    7_200_000,  // 2h
+    10_800_000, // 3h
+    21_600_000, // 6h
+    43_200_000, // 12h
+    86_400_000, // 24h
+];
+
+/// Chooses the smallest aligned bucket step that fits within `max_buckets`.
+pub fn aligned_bucket_step(span_ms: i64, max_buckets: usize) -> i64 {
+    let cols = max_buckets.max(1) as f64;
+    let raw = (span_ms.max(1) as f64 / cols).ceil() as i64;
+    for &step in ALIGNED_BUCKET_STEPS_MS {
+        if step >= raw {
+            return step;
+        }
+    }
+    let day = 86_400_000i64;
+    ((raw + day - 1) / day).max(1) * day
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayTarget {
+    Instance { key: String, name: String },
+    Program { name: String },
+}
+
+impl OverlayTarget {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Instance { name, .. } | Self::Program { name } => name,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueryRequest {
@@ -30,6 +81,7 @@ pub struct QueryRequest {
     pub buckets: usize,
     pub cursor_ms: Option<i64>,
     pub range: Option<(i64, i64)>,
+    pub overlay: Option<OverlayTarget>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,7 +179,10 @@ pub struct QueryResponse {
     pub end_ms: i64,
     pub max_scale: Option<f64>,
     pub chart: Vec<ChartBucket>,
+    pub overlay_chart: Option<Vec<Option<f64>>>,
+    pub overlay_label: Option<String>,
     pub detail_scope: DetailScope,
+    pub gap_reason: Option<GapReason>,
     pub snapshot: Option<InstantSnapshot>,
     pub interval: Option<IntervalStats>,
     pub db_range: Option<(i64, i64)>,
@@ -213,25 +268,29 @@ pub fn execute_with_conn(
 ) -> QueryResponse {
     let start_ms = req.start_ms;
     let end_ms = req.end_ms.max(start_ms + 1);
-    let bucket_count = req.buckets.max(1);
-    let span_ms = (end_ms - start_ms) as f64;
-    let bucket_width = (span_ms / bucket_count as f64).max(1.0);
+    let span_ms = end_ms - start_ms;
+    let step_ms = aligned_bucket_step(span_ms, req.buckets.max(1));
+    let grid_start = floor_window(start_ms, step_ms);
+    let grid_end = floor_window(end_ms.saturating_sub(1), step_ms).saturating_add(step_ms);
+    let bucket_count = (((grid_end - grid_start) / step_ms) as usize).max(1);
+    let load_start = grid_start.min(start_ms);
+    let load_end = grid_end.max(end_ms);
 
     let short_frames = conn
-        .and_then(|c| storage::load_frames_only(c, Granularity::Short, start_ms, end_ms).ok())
+        .and_then(|c| storage::load_frames_only(c, Granularity::Short, load_start, load_end).ok())
         .unwrap_or_default();
     let long_frames = conn
-        .and_then(|c| storage::load_frames_only(c, Granularity::Long, start_ms, end_ms).ok())
+        .and_then(|c| storage::load_frames_only(c, Granularity::Long, load_start, load_end).ok())
         .unwrap_or_default();
 
     let (recent_range, raw_points, raw_mem_total) = {
         let buf = recent.read().unwrap_or_else(|e| e.into_inner());
         let range = buf.range();
         let raw_start = range
-            .map(|(rs, _)| align_raw_start(rs, &short_frames).max(start_ms))
-            .unwrap_or(end_ms);
-        let pts = if raw_start < end_ms {
-            buf.metric_points(req.metric, raw_start, end_ms)
+            .map(|(rs, _)| align_raw_start(rs, &short_frames).max(load_start))
+            .unwrap_or(load_end);
+        let pts = if raw_start < load_end {
+            buf.metric_points(req.metric, raw_start, load_end)
         } else {
             Vec::new()
         };
@@ -248,12 +307,8 @@ pub fn execute_with_conn(
 
     let mut chart: Vec<ChartBucket> = (0..bucket_count)
         .map(|i| {
-            let bs = start_ms + (i as f64 * bucket_width).floor() as i64;
-            let be = if i + 1 == bucket_count {
-                end_ms
-            } else {
-                start_ms + ((i + 1) as f64 * bucket_width).floor() as i64
-            };
+            let bs = grid_start.saturating_add(i as i64 * step_ms);
+            let be = bs.saturating_add(step_ms);
             ChartBucket {
                 start_ms: bs,
                 end_ms: be.max(bs + 1),
@@ -276,14 +331,13 @@ pub fn execute_with_conn(
     };
 
     let bucket_range = |s: i64, e: i64| -> Option<(usize, usize)> {
-        let cs = s.max(start_ms);
-        let ce = e.min(end_ms);
+        let cs = s.max(grid_start);
+        let ce = e.min(grid_end);
         if cs >= ce {
             return None;
         }
-        let i0 = (((cs - start_ms) as f64 / bucket_width).floor() as usize).min(bucket_count - 1);
-        let i1 =
-            ((((ce - 1) - start_ms) as f64 / bucket_width).floor() as usize).min(bucket_count - 1);
+        let i0 = ((cs - grid_start) / step_ms).clamp(0, bucket_count as i64 - 1) as usize;
+        let i1 = (((ce - 1) - grid_start) / step_ms).clamp(0, bucket_count as i64 - 1) as usize;
         Some((i0, i1))
     };
 
@@ -291,8 +345,8 @@ pub fn execute_with_conn(
     if let Some((rs, re)) = recent_range
         && !raw_points.is_empty()
     {
-        let raw_start = align_raw_start(rs, &short_frames).max(start_ms);
-        let raw_end = re.min(end_ms);
+        let raw_start = align_raw_start(rs, &short_frames).max(load_start);
+        let raw_end = re.min(load_end);
         if raw_start < raw_end {
             for p in &raw_points {
                 let ps = p.wall_ms.saturating_sub(p.covered_ms as i64).max(raw_start);
@@ -358,8 +412,24 @@ pub fn execute_with_conn(
         covered.add(f.window_start_ms, f.window_end_ms);
     }
 
+    // For long-range live follow (>= 1m buckets), suppress an incomplete trailing
+    // bucket if earlier completed buckets exist, so the rightmost bar does not
+    // jitter on every incoming sample (matching Argus's completed-bucket rule).
+    let suppress_live_tail = req.cursor_ms.is_none()
+        && req.range.is_none()
+        && step_ms >= 60_000
+        && end_ms < grid_end
+        && chart.len() > 1
+        && stats_acc[..stats_acc.len() - 1]
+            .iter()
+            .any(|st| !st.is_empty());
+
     let mut tier_counts = [0usize; 3];
-    for (bucket, st) in chart.iter_mut().zip(stats_acc.iter()) {
+    for (idx, (bucket, st)) in chart.iter_mut().zip(stats_acc.iter()).enumerate() {
+        if suppress_live_tail && idx + 1 == bucket_count {
+            bucket.granularity = None;
+            continue;
+        }
         if !st.is_empty() {
             bucket.avg = st.avg();
             bucket.max = Some(st.max);
@@ -391,7 +461,7 @@ pub fn execute_with_conn(
         (DetailScope::Range, snap, Some(iv))
     } else if let Some(cursor) = req.cursor_ms {
         if cursor >= start_ms && cursor <= end_ms {
-            let idx = (((cursor - start_ms) as f64 / bucket_width).floor() as isize)
+            let idx = ((cursor - grid_start).div_euclid(step_ms) as isize)
                 .clamp(0, bucket_count as isize - 1) as usize;
             let b = &chart[idx];
             let scope = DetailScope::Bucket {
@@ -460,6 +530,72 @@ pub fn execute_with_conn(
         }
     }
 
+    let gap_reason = if snapshot.is_none() && interval.is_none() {
+        match detail_scope {
+            DetailScope::Bucket {
+                start_ms: bs,
+                end_ms: be,
+            } => Some(detect_gap_reason(conn, recent, bs, be)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let (overlay_chart, overlay_label) = if let Some(target) = req.overlay.as_ref() {
+        let mut ov_max: Vec<Option<f64>> = vec![None; bucket_count];
+        let mut ov_covered = SpanSet::default();
+        let (inst_key, prog_name) = match target {
+            OverlayTarget::Instance { key, .. } => (Some(key.as_str()), None),
+            OverlayTarget::Program { name } => (None, Some(name.as_str())),
+        };
+        if let Some((rs, re)) = recent_range {
+            let raw_start = align_raw_start(rs, &short_frames).max(load_start);
+            let raw_end = re.min(load_end);
+            if raw_start < raw_end {
+                let pts = {
+                    let buf = recent.read().unwrap_or_else(|e| e.into_inner());
+                    buf.overlay_points(req.metric, raw_start, raw_end, inst_key, prog_name)
+                };
+                for p in &pts {
+                    let ps = p.wall_ms.saturating_sub(p.covered_ms as i64).max(raw_start);
+                    let pe = p.wall_ms.min(raw_end);
+                    if let Some((i0, i1)) = bucket_range(ps, pe) {
+                        for slot in &mut ov_max[i0..=i1] {
+                            *slot = Some(slot.map_or(p.value, |cur| cur.max(p.value)));
+                        }
+                    }
+                }
+                ov_covered.add(raw_start, raw_end);
+            }
+        }
+        if let Some(conn) = conn {
+            for gran in [Granularity::Short, Granularity::Long] {
+                if let Ok(frames) = storage::load_overlay_frames(
+                    conn, gran, load_start, load_end, req.metric, inst_key, prog_name,
+                ) {
+                    for (fs, fe, val) in frames {
+                        if ov_covered.overlaps(fs, fe) {
+                            continue;
+                        }
+                        if let Some((i0, i1)) = bucket_range(fs, fe) {
+                            for slot in &mut ov_max[i0..=i1] {
+                                *slot = Some(slot.map_or(val, |cur| cur.max(val)));
+                            }
+                        }
+                        ov_covered.add(fs, fe);
+                    }
+                }
+            }
+        }
+        if suppress_live_tail && let Some(last) = ov_max.last_mut() {
+            *last = None;
+        }
+        (Some(ov_max), Some(target.label().to_owned()))
+    } else {
+        (None, None)
+    };
+
     QueryResponse {
         seq: req.seq,
         metric: req.metric,
@@ -467,13 +603,44 @@ pub fn execute_with_conn(
         end_ms,
         max_scale,
         chart,
+        overlay_chart,
+        overlay_label,
         detail_scope,
+        gap_reason,
         snapshot,
         interval,
         db_range,
         latest_ms,
         tier_label: used_tier,
     }
+}
+
+fn detect_gap_reason(
+    conn: Option<&Connection>,
+    recent: &Arc<RwLock<RecentBuffer>>,
+    start_ms: i64,
+    end_ms: i64,
+) -> GapReason {
+    {
+        let buf = recent.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(reason) = buf.gap_reason_for(start_ms, end_ms) {
+            return reason;
+        }
+    }
+    if let Some(conn) = conn {
+        if let Ok(Some(reason)) = storage::load_gap_reason(conn, start_ms, end_ms) {
+            return reason;
+        }
+        let mid = start_ms + (end_ms - start_ms) / 2;
+        if let Ok((prev, next)) = storage::adjacent_frame_sessions(conn, mid) {
+            return match (prev, next) {
+                (Some(p), Some(n)) if p != n => GapReason::NotRunning,
+                (None, Some(_)) => GapReason::NotRunning,
+                _ => GapReason::Unknown,
+            };
+        }
+    }
+    GapReason::Unknown
 }
 
 fn query_snapshot(
@@ -797,7 +964,7 @@ fn query_interval(
     }
 
     let expected_ms = (end_ms - start_ms).max(0) as u64;
-    if covered_ms < expected_ms || dropped > 0 {
+    if dropped > 0 {
         partial = true;
     }
 

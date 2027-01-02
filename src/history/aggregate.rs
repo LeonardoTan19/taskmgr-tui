@@ -650,6 +650,7 @@ mod tests {
             segment_id: 0,
             segmented: false,
             covered_ms,
+            gap: None,
             event: RawEvent {
                 source,
                 wall_ms,

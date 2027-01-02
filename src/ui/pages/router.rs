@@ -43,7 +43,7 @@ impl Tab {
 // A linked view temporarily replaces the destination. The source page stays
 // intact and reconciles its selection against the latest rows on re-entry.
 enum SavedPage {
-    Processes(processes::ProcessPage),
+    Processes(Domain, processes::ProcessPage),
     Network(network::NetworkPage),
 }
 
@@ -59,7 +59,7 @@ impl Pages {
     pub(crate) fn set_process_mode(&mut self, mode: crate::config::ProcessMode) {
         // Configuration applies to the regular tab, even while inspecting an owner.
         match self.router.saved.as_deref_mut() {
-            Some(SavedPage::Processes(page)) => page.set_mode(mode),
+            Some(SavedPage::Processes(_, page)) => page.set_mode(mode),
             _ => self.processes.set_mode(mode),
         }
     }
@@ -73,7 +73,7 @@ impl Pages {
 
     fn origin(&self) -> Domain {
         match self.router.saved.as_deref() {
-            Some(SavedPage::Processes(_)) => Domain::Network,
+            Some(SavedPage::Processes(from, _)) => *from,
             Some(SavedPage::Network(_)) => Domain::Processes,
             None => self.active,
         }
@@ -123,7 +123,7 @@ impl Pages {
         self.processes.close_inspector();
         if let Some(saved) = self.router.saved.take() {
             match *saved {
-                SavedPage::Processes(page) => self.processes = page,
+                SavedPage::Processes(_, page) => self.processes = page,
                 SavedPage::Network(page) => self.network = page,
             }
         }
@@ -148,10 +148,39 @@ impl Pages {
                     return Some(PageIntent::Notice(crate::i18n::tr("network.unknown_owner")));
                 };
                 self.activate(Domain::Processes);
-                SavedPage::Processes(replace(
-                    &mut self.processes,
-                    processes::ProcessPage::for_owner(owner.pid),
-                ))
+                SavedPage::Processes(
+                    Domain::Network,
+                    replace(
+                        &mut self.processes,
+                        processes::ProcessPage::for_owner(owner.pid),
+                    ),
+                )
+            }
+            Domain::History => {
+                if self.history.toggle_selected_group() {
+                    return None;
+                }
+                let target = self.history.selected_process_for_jump()?;
+                let verified_live = target.identity_verified
+                    && !target.exited
+                    && ctx.snapshot.processes.data.as_deref().is_some_and(|rows| {
+                        rows.iter().any(|live| {
+                            !live.exited
+                                && live.key.pid == target.pid
+                                && live.key.start_time == target.start_time
+                        })
+                    });
+                if !verified_live {
+                    return Some(PageIntent::Notice(crate::i18n::tr(
+                        "history.process_not_running",
+                    )));
+                }
+                let pid = target.pid;
+                self.activate(Domain::Processes);
+                SavedPage::Processes(
+                    Domain::History,
+                    replace(&mut self.processes, processes::ProcessPage::for_owner(pid)),
+                )
             }
             Domain::Processes => {
                 let row = self

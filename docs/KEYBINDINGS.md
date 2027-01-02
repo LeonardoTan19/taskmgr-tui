@@ -141,13 +141,18 @@
 | `Space` | 回到跟随最新，按当前缩放窗口汇总覆盖时长与进程 | `history.latest` |
 | `←` / `h`、`→` / `l` | 暂停跟随并移动光标，按光标所在图表列的时间桶联动统计与进程表 | `history.left` / `history.right` |
 | `Shift+←` / `H`、`Shift+→` / `L` | 快速移动光标（一次 10 列） | `history.page_left` / `history.page_right` |
-| `+` / `=` / `-` | 切换 5 分钟、15 分钟、1 小时、6 小时、1 天、3 天、7 天、30 天（暂停时以光标为中心） | `history.zoom_in` / `history.zoom_out` |
+| `+` / `=` / `-` | 切换 5 分钟、15 分钟、1 小时、6 小时、1 天、3 天、7 天、30 天（暂停时按锚点原相对位置缩放并夹紧最新边界） | `history.zoom_in` / `history.zoom_out` |
 | `[` / `]` | 设置区间起止，按所选区间统计进程 | `history.range_start` / `history.range_end` |
+| `s` | 选中区间后一键放大到所选区间 | `history.zoom_selection` |
 | `m` / `M` | 切换下一指标 / 上一指标并同步排序 | `history.metric` / `history.prev_metric` |
+| `f` | 按进程名、PID、CPU 或内存过滤下方历史进程表 | `list.filter` |
+| `t` | 在「按实例」与「按程序名聚合」之间切换 | `history.group` |
+| `o` | 在主图上叠加或取消当前选中进程/程序的趋势曲线 | `history.overlay` |
+| `Enter` | 展开/折叠多实例同名分组，或在核验 PID 与启动时间一致时跳转到实时进程页 | `history.inspect` |
 | `↑` / `↓`、`PgUp` / `PgDn`、`Home` / `End` | 始终滚动和定位下方进程表 | 同列表导航 |
-| `Esc` | 先取消区间选择，再退出光标查看回到跟随最新 | `list.clear` |
+| `Esc` | 依次清除过滤、取消区间选择、退出光标查看回到跟随最新 | `list.clear` |
 
-历史页支持 `Tab` / `Shift+Tab` 正常切换顶层标签页；历史 PID 一律只读，不支持结束进程。
+历史页支持 `Tab` / `Shift+Tab` 正常切换顶层标签页；历史记录本身只读，不支持在历史页直接结束进程。
 
 ### 设置页
 

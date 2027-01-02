@@ -6,13 +6,15 @@ use ratatui::{
     },
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span},
-    widgets::{Cell, Paragraph, Row, Table},
+    widgets::{Block, Borders, Cell, HighlightSpacing, Paragraph, Row, Table},
 };
 
 use crate::{
     common::{bytes, clean_name, local_time},
     config::keys::Binding as B,
-    history::{DetailScope, Granularity, InstantSnapshot, IntervalStats, MetricKind, WriterMode},
+    history::{
+        DetailScope, GapReason, Granularity, InstantSnapshot, IntervalStats, MetricKind, WriterMode,
+    },
     i18n::tr,
     ui::{
         PageCtx, Tab, layout,
@@ -22,7 +24,7 @@ use crate::{
     },
 };
 
-use super::state::HistoryPage;
+use super::state::{DisplayProcessRow, HistoryPage};
 
 fn fmt_time(ms: i64) -> String {
     if ms < 0 {
@@ -54,16 +56,17 @@ fn fmt_bound_time(ms: i64, include_date: bool) -> String {
     }
 }
 
-fn fmt_zoom(ms: i64) -> &'static str {
+fn fmt_zoom(ms: i64) -> String {
     match ms {
-        300_000 => "5m",
-        900_000 => "15m",
-        3_600_000 => "1h",
-        21_600_000 => "6h",
-        86_400_000 => "1d",
-        259_200_000 => "3d",
-        604_800_000 => "7d",
-        _ => "30d",
+        300_000 => "5m".into(),
+        900_000 => "15m".into(),
+        3_600_000 => "1h".into(),
+        21_600_000 => "6h".into(),
+        86_400_000 => "1d".into(),
+        259_200_000 => "3d".into(),
+        604_800_000 => "7d".into(),
+        2_592_000_000 => "30d".into(),
+        other => fmt_duration_ms(other.max(0) as u64),
     }
 }
 
@@ -93,6 +96,16 @@ fn metric_label(metric: MetricKind) -> &'static str {
         MetricKind::Disk => tr("history.metrics.disk"),
         MetricKind::Network => tr("history.metrics.network"),
         MetricKind::Gpu => "GPU",
+    }
+}
+
+fn gap_reason_label(reason: Option<GapReason>) -> Option<&'static str> {
+    match reason {
+        Some(GapReason::Sleep) => Some(tr("history.gap_reason.sleep")),
+        Some(GapReason::NotRunning) => Some(tr("history.gap_reason.not_running")),
+        Some(GapReason::Disabled) => Some(tr("history.gap_reason.disabled")),
+        Some(GapReason::ClockJump) => Some(tr("history.gap_reason.clock_jump")),
+        Some(GapReason::Unknown) | None => None,
     }
 }
 
@@ -152,7 +165,8 @@ fn sum_opt(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 impl HistoryPage {
     pub(super) fn render(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>) {
         let [title, body, status, keys] =
-            layout::page_regions(frame.area(), true, ctx.sidebar_collapsed);
+            self.filter
+                .regions(frame.area(), true, ctx.sidebar_collapsed);
         let zoom = fmt_zoom(self.zoom_ms());
         let follow = if self.follow {
             tr("history.follow")
@@ -181,9 +195,9 @@ impl HistoryPage {
         if show_summary {
             self.draw_summary_strip(frame, summary_row);
         }
-        self.draw_chart(frame, chart_area);
+        self.draw_chart(frame, chart_area, show_summary);
         self.draw_processes(frame, table_area);
-        self.draw_footer(frame, ctx, status, keys);
+        self.draw_footer(frame, ctx, title, status, keys);
     }
 
     fn active_bucket_granularity(&self) -> Option<Granularity> {
@@ -233,98 +247,127 @@ impl HistoryPage {
         }
     }
 
+    fn active_is_partial(&self) -> bool {
+        let Some(resp) = self.response.as_ref() else {
+            return false;
+        };
+        if let Some(iv) = &resp.interval {
+            iv.partial
+        } else if let Some(snap) = &resp.snapshot {
+            snap.partial
+        } else {
+            false
+        }
+    }
+
     fn right_time_badge(&self, accent: Color) -> Line<'static> {
         let (win_s, win_e) = self.window_bounds();
         let win_dated = needs_date(win_s, win_e);
         if let Some((rs, re)) = self.active_range() {
             let dated = needs_date(rs, re);
-            Line::from(format!(
-                "[{} – {}]",
-                fmt_bound_time(rs, dated),
-                fmt_bound_time(re, dated)
-            ))
-            .fg(accent)
-        } else if let Some(rs) = self.range_start_ms {
-            Line::from(msg!(
+            let mut spans = vec![
+                Span::raw(format!(
+                    "[{}–{}]",
+                    fmt_bound_time(rs, dated),
+                    fmt_bound_time(re, dated)
+                ))
+                .fg(accent),
+            ];
+            if self.active_is_partial() {
+                spans.push(Span::raw(format!(" · {}", tr("history.partial"))).yellow());
+            }
+            return Line::from(spans);
+        }
+        if let Some(rs) = self.range_start_ms {
+            return Line::from(msg!(
                 "history.range_start_pending",
                 time = fmt_bound_time(rs, win_dated)
             ))
-            .yellow()
-        } else if let Some(re) = self.range_end_ms {
-            Line::from(msg!(
+            .yellow();
+        }
+        if let Some(re) = self.range_end_ms {
+            return Line::from(msg!(
                 "history.range_end_pending",
                 time = fmt_bound_time(re, win_dated)
             ))
-            .yellow()
-        } else if let Some(resp) = self.response.as_ref() {
-            match resp.detail_scope {
-                DetailScope::Bucket { start_ms, end_ms } => {
-                    let dated = needs_date(start_ms, end_ms);
-                    if let Some(iv) = &resp.interval {
-                        let a = iv.actual_start_ms.unwrap_or(start_ms);
-                        let b = iv.actual_end_ms.unwrap_or(end_ms);
-                        let d = needs_date(a, b);
-                        let tier = granularity_label(self.active_bucket_granularity());
-                        Line::from(format!(
-                            "{}–{} ({} · {tier})",
-                            fmt_bound_time(a, d),
-                            fmt_bound_time(b, d),
-                            fmt_duration_ms(iv.covered_ms)
-                        ))
-                        .fg(theme::TEXT)
-                    } else if let Some(snap) = &resp.snapshot {
-                        let d = needs_date(snap.time_ms, snap.end_ms);
-                        Line::from(format!(
-                            "{}–{} ({})",
+            .yellow();
+        }
+        let Some(resp) = self.response.as_ref() else {
+            return if let Some(cursor) = self.cursor_ms {
+                Line::from(format!("{} · {}", fmt_time(cursor), tr("history.gap"))).fg(theme::MUTED)
+            } else {
+                Line::default()
+            };
+        };
+
+        let mut spans: Vec<Span<'static>> = match resp.detail_scope {
+            DetailScope::Bucket { start_ms, end_ms } => {
+                let dated = needs_date(start_ms, end_ms);
+                if let Some(iv) = &resp.interval {
+                    let a = iv.actual_start_ms.unwrap_or(start_ms);
+                    let b = iv.actual_end_ms.unwrap_or(end_ms);
+                    let d = needs_date(a, b);
+                    vec![
+                        Span::raw(format!("{}–{}", fmt_bound_time(a, d), fmt_bound_time(b, d)))
+                            .fg(theme::TEXT),
+                    ]
+                } else if let Some(snap) = &resp.snapshot {
+                    let d = needs_date(snap.time_ms, snap.end_ms);
+                    vec![
+                        Span::raw(format!(
+                            "{}–{}",
                             fmt_bound_time(snap.time_ms, d),
-                            fmt_bound_time(snap.end_ms, d),
-                            granularity_label(Some(snap.granularity))
+                            fmt_bound_time(snap.end_ms, d)
                         ))
-                        .fg(theme::TEXT)
-                    } else {
-                        Line::from(format!(
-                            "{}–{} ({})",
+                        .fg(theme::TEXT),
+                    ]
+                } else {
+                    let gap_text = match gap_reason_label(resp.gap_reason) {
+                        Some(reason) => format!("{} ({reason})", tr("history.gap")),
+                        None => tr("history.gap").to_owned(),
+                    };
+                    vec![
+                        Span::raw(format!(
+                            "{}–{} · {gap_text}",
                             fmt_bound_time(start_ms, dated),
                             fmt_bound_time(end_ms, dated),
-                            tr("history.gap")
                         ))
-                        .fg(theme::MUTED)
-                    }
-                }
-                DetailScope::Window | DetailScope::Range => {
-                    if let Some(iv) = &resp.interval {
-                        let a = iv.actual_start_ms.unwrap_or(resp.start_ms);
-                        let b = iv.actual_end_ms.unwrap_or(resp.end_ms);
-                        let d = needs_date(a, b);
-                        Line::from(format!(
-                            "{}–{} ({})",
-                            fmt_bound_time(a, d),
-                            fmt_bound_time(b, d),
-                            msg!(
-                                "history.coverage",
-                                duration = fmt_duration_ms(iv.covered_ms)
-                            )
-                        ))
-                        .fg(theme::TEXT)
-                    } else if let Some(snap) = &resp.snapshot {
-                        let d = needs_date(snap.time_ms, snap.end_ms);
-                        Line::from(format!(
-                            "{}–{} ({})",
-                            fmt_bound_time(snap.time_ms, d),
-                            fmt_bound_time(snap.end_ms, d),
-                            granularity_label(Some(snap.granularity))
-                        ))
-                        .fg(theme::TEXT)
-                    } else {
-                        Line::default()
-                    }
+                        .fg(theme::MUTED),
+                    ]
                 }
             }
-        } else if let Some(cursor) = self.cursor_ms {
-            Line::from(format!("{} ({})", fmt_time(cursor), tr("history.gap"))).fg(theme::MUTED)
-        } else {
-            Line::default()
+            DetailScope::Window | DetailScope::Range => {
+                if let Some(iv) = &resp.interval {
+                    let a = iv.actual_start_ms.unwrap_or(resp.start_ms);
+                    let b = iv.actual_end_ms.unwrap_or(resp.end_ms);
+                    let d = needs_date(a, b);
+                    vec![
+                        Span::raw(format!("{}–{}", fmt_bound_time(a, d), fmt_bound_time(b, d)))
+                            .fg(theme::TEXT),
+                    ]
+                } else if let Some(snap) = &resp.snapshot {
+                    let d = needs_date(snap.time_ms, snap.end_ms);
+                    vec![
+                        Span::raw(format!(
+                            "{}–{}",
+                            fmt_bound_time(snap.time_ms, d),
+                            fmt_bound_time(snap.end_ms, d)
+                        ))
+                        .fg(theme::TEXT),
+                    ]
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+
+        if self.active_is_partial() {
+            if !spans.is_empty() {
+                spans.push(Span::raw(" · ").fg(theme::MUTED));
+            }
+            spans.push(Span::raw(tr("history.partial")).yellow());
         }
+        Line::from(spans)
     }
 
     fn draw_summary_strip(&self, frame: &mut Frame<'_>, area: Rect) {
@@ -336,32 +379,20 @@ impl HistoryPage {
             summary_for_interval(iv, p.accent)
         } else if let Some(snap) = &resp.snapshot {
             summary_for_snapshot(snap, p.accent)
-        } else if let Some(cursor) = self.cursor_ms {
-            let (win_s, win_e) = self.window_bounds();
-            Line::from(vec![
-                Span::raw(format!(
-                    " {}  ",
-                    fmt_bound_time(cursor, needs_date(win_s, win_e))
-                ))
-                .fg(theme::MUTED),
-                Span::raw(tr("history.no_data_at_cursor")).fg(theme::MUTED),
-            ])
+        } else if self.cursor_ms.is_some() {
+            let text = match gap_reason_label(resp.gap_reason) {
+                Some(reason) => format!(" {} · {reason}", tr("history.no_data_at_cursor")),
+                None => format!(" {}", tr("history.no_data_at_cursor")),
+            };
+            Line::from(Span::raw(text).fg(theme::MUTED))
         } else {
             Line::default()
         };
         frame.render_widget(Paragraph::new(line), area);
     }
 
-    fn draw_chart(&mut self, frame: &mut Frame<'_>, area: Rect) {
+    fn draw_chart(&mut self, frame: &mut Frame<'_>, area: Rect, show_summary: bool) {
         let p = palette();
-        let [header, plot, axis] = Layout::vertical([Length(1), Fill(1), Length(1)]).areas(area);
-        self.chart_area = plot;
-        let new_buckets = usize::from(plot.width.max(10));
-        if new_buckets != self.plot_buckets {
-            self.plot_buckets = new_buckets;
-            self.dirty = true;
-        }
-
         let (start_ms, end_ms) = self.window_bounds();
         let resp = self.response.as_ref();
         let max_val = resp
@@ -381,43 +412,42 @@ impl HistoryPage {
             MetricKind::Memory => bytes(max_val as u64),
             MetricKind::Disk | MetricKind::Network => rate(Some(max_val as u64)),
         };
+        let overlay_color = if p.accent == Color::LightMagenta {
+            Color::LightCyan
+        } else {
+            Color::LightMagenta
+        };
         let tier = self.active_bucket_granularity();
-        let mut head_line = Line::from(vec![
+        let mut head_spans = vec![
             Span::styled(
                 format!(" {} ", metric_label(self.metric)),
                 Style::new().fg(p.accent).bold(),
             ),
-            Span::raw(format!("({})", granularity_label(tier))).fg(theme::MUTED),
-        ]);
-        if let Some(iv) = resp.and_then(|r| r.interval.as_ref()) {
-            let val = match self.metric {
-                MetricKind::Cpu => match (iv.cpu_avg, iv.cpu_peak) {
-                    (Some(a), Some(pk)) => {
-                        Some(format!("{a:.1}% / {} {pk:.1}%", tr("history.summary.peak")))
-                    }
-                    _ => None,
-                },
-                MetricKind::Memory => iv
-                    .memory_peak
-                    .map(|v| format!("{} {}", tr("history.summary.peak"), bytes(v as u64))),
-                MetricKind::Disk => iv
-                    .disk_peak
-                    .map(|v| format!("{} {}", tr("history.summary.peak"), rate(Some(v as u64)))),
-                MetricKind::Network => iv
-                    .network_peak
-                    .map(|v| format!("{} {}", tr("history.summary.peak"), rate(Some(v as u64)))),
-                MetricKind::Gpu => iv
-                    .gpu_peak
-                    .map(|v| format!("{} {v:.1}%", tr("history.summary.peak"))),
-            };
-            if let Some(v) = val {
-                head_line.push_span(Span::raw(format!("  {v}")).fg(theme::TEXT).bold());
-            }
-            if iv.partial {
-                head_line.push_span(Span::raw(format!("  {}", tr("history.partial"))).yellow());
-            }
-        } else if let Some(snap) = resp.and_then(|r| r.snapshot.as_ref()) {
-            let val =
+            Span::raw(format!("· {} ", granularity_label(tier))).fg(theme::MUTED),
+        ];
+        if let Some(ov_label) = resp
+            .and_then(|r| r.overlay_label.as_deref())
+            .or_else(|| self.overlay.as_ref().map(|o| o.label()))
+        {
+            head_spans.push(
+                Span::raw(format!("· {} {ov_label} ", tr("history.overlay_tag")))
+                    .fg(overlay_color)
+                    .bold(),
+            );
+        }
+        if !show_summary {
+            let compact_val = if let Some(iv) = resp.and_then(|r| r.interval.as_ref()) {
+                match self.metric {
+                    MetricKind::Cpu => match (iv.cpu_avg, iv.cpu_peak) {
+                        (Some(a), Some(pk)) => Some(format!("{a:.1}/{pk:.1}%")),
+                        _ => None,
+                    },
+                    MetricKind::Memory => iv.memory_peak.map(|v| bytes(v as u64)),
+                    MetricKind::Disk => iv.disk_peak.map(|v| rate(Some(v as u64))),
+                    MetricKind::Network => iv.network_peak.map(|v| rate(Some(v as u64))),
+                    MetricKind::Gpu => iv.gpu_peak.map(|v| format!("{v:.1}%")),
+                }
+            } else if let Some(snap) = resp.and_then(|r| r.snapshot.as_ref()) {
                 match self.metric {
                     MetricKind::Cpu => snap.cpu_avg.map(|v| pct(Some(v as f32))),
                     MetricKind::Memory => snap.memory_used.map(|v| bytes(v as u64)),
@@ -426,23 +456,34 @@ impl HistoryPage {
                     MetricKind::Network => sum_opt(snap.network_rx_bps, snap.network_tx_bps)
                         .map(|v| rate(Some(v as u64))),
                     MetricKind::Gpu => snap.gpu_avg.map(|v| pct(Some(v as f32))),
-                };
-            if let Some(v) = val {
-                head_line.push_span(Span::raw(format!("  {v}")).fg(theme::TEXT).bold());
-            }
-            if snap.partial {
-                head_line.push_span(Span::raw(format!("  {}", tr("history.partial"))).yellow());
+                }
+            } else {
+                None
+            };
+            if let Some(v) = compact_val {
+                head_spans.push(Span::raw(format!("{v} ")).fg(theme::TEXT).bold());
             }
         }
 
-        let top_w = Span::raw(top_label.as_str()).width() as u16 + 1;
-        let [head_left, head_right] =
-            Layout::horizontal([Fill(1), Length(top_w.min(header.width))]).areas(header);
-        frame.render_widget(Paragraph::new(head_line), head_left);
-        frame.render_widget(
-            Line::from(top_label).fg(theme::MUTED).right_aligned(),
-            head_right,
-        );
+        let chart_block = Block::new()
+            .borders(Borders::TOP)
+            .border_style(Style::new().fg(theme::RULE))
+            .title_top(Line::from(head_spans).left_aligned())
+            .title_top(
+                Line::from(format!(" {top_label} "))
+                    .fg(theme::MUTED)
+                    .right_aligned(),
+            );
+        let inner = chart_block.inner(area);
+        frame.render_widget(chart_block, area);
+
+        let [plot, axis] = Layout::vertical([Fill(1), Length(1)]).areas(inner);
+        self.chart_area = plot;
+        let new_buckets = usize::from(plot.width.max(10));
+        if new_buckets != self.plot_buckets {
+            self.plot_buckets = new_buckets;
+            self.dirty = true;
+        }
 
         // Background grid matching `metric_card.rs`.
         if !crossterm::style::Colored::ansi_color_disabled_memoized() {
@@ -509,11 +550,15 @@ impl HistoryPage {
                 }
             };
             for x in 0..plot.width {
-                let bi = (x as usize * buckets.len()) / plot.width.max(1) as usize;
+                let col_ms = start_ms
+                    + (((f64::from(x) + 0.5) / f64::from(plot.width.max(1)))
+                        * (end_ms - start_ms) as f64)
+                        .floor() as i64;
+                let bi = buckets.partition_point(|b| b.end_ms <= col_ms);
                 let Some(bucket) = buckets.get(bi) else {
                     continue;
                 };
-                if bucket.count == 0 {
+                if col_ms < bucket.start_ms || bucket.count == 0 {
                     continue; // Leave gap empty.
                 }
                 let max_v = bucket.max.or(bucket.avg).unwrap_or(0.0);
@@ -541,6 +586,29 @@ impl HistoryPage {
                         .set_char(ch)
                         .set_fg(fg);
                 }
+
+                // Overlay selected process/program contribution in contrast color.
+                if let Some(ov_val) = resp
+                    .overlay_chart
+                    .as_ref()
+                    .and_then(|ov| ov.get(bi).copied().flatten())
+                    && ov_val > 0.0
+                {
+                    let ov_dots = dots_for(ov_val).max(1);
+                    let ov_rows = ov_dots.div_ceil(4).min(u32::from(plot.height));
+                    for y in 0..ov_rows {
+                        let cell = &mut buf[(plot.x + x, plot.bottom() - 1 - y as u16)];
+                        if cell.symbol() == " "
+                            || cell.symbol() == "│"
+                            || cell.symbol() == "─"
+                            || cell.symbol() == "┼"
+                        {
+                            let d = ov_dots.saturating_sub(y * 4);
+                            cell.set_char(bar_cell(d, d));
+                        }
+                        cell.set_fg(overlay_color);
+                    }
+                }
             }
         }
 
@@ -566,17 +634,45 @@ impl HistoryPage {
     }
 
     fn draw_processes(&mut self, frame: &mut Frame<'_>, area: Rect) {
-        self.table_area = area;
         let p = palette();
-        let narrow = area.width < 72;
-        let interval = self.response.as_ref().and_then(|r| r.interval.as_ref());
+        let total_count = self.total_process_count();
+        let matched_count = self.sorted_processes().len();
+        let filtered = !self.filter.is_empty();
+        let group_tag = if self.group_by_name {
+            format!(" · {}", tr("history.grouped"))
+        } else {
+            String::new()
+        };
 
-        let rows_data = self.sorted_processes();
+        let title = if total_count == 0 {
+            format!(" {}{group_tag} ", tr("tabs.processes"))
+        } else if filtered {
+            format!(
+                " {}{group_tag} ({matched_count}/{total_count}) ",
+                tr("tabs.processes")
+            )
+        } else {
+            format!(" {}{group_tag} ({total_count}) ", tr("tabs.processes"))
+        };
+        let block = Block::new()
+            .borders(Borders::TOP)
+            .border_style(Style::new().fg(theme::RULE))
+            .title_top(Line::from(title).fg(theme::MUTED).bold().left_aligned());
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        self.table_area = inner;
+        let narrow = inner.width < 72;
+
+        let interval = self.response.as_ref().and_then(|r| r.interval.as_ref());
+        let rows_data = self.display_rows();
+
         if rows_data.is_empty() {
             let msg = if !self.status.enabled {
                 tr("history.disabled")
             } else if self.response.is_none() {
                 tr("history.loading")
+            } else if filtered && total_count > 0 {
+                tr("processes.no_match")
             } else if self.response.as_ref().is_some_and(|r| {
                 r.snapshot.is_some() || r.interval.as_ref().is_some_and(|i| i.covered_ms > 0)
             }) {
@@ -584,7 +680,7 @@ impl HistoryPage {
             } else {
                 tr("history.no_data_at_cursor")
             };
-            frame.render_widget(Paragraph::new(format!(" {msg}")).fg(theme::MUTED), area);
+            frame.render_widget(Paragraph::new(format!(" {msg}")).fg(theme::MUTED), inner);
             return;
         }
 
@@ -652,44 +748,120 @@ impl HistoryPage {
 
         let table_rows: Vec<Row<'_>> = rows_data
             .iter()
-            .map(|r| {
-                let pid_str = if r.exited {
-                    format!("{}*", r.pid)
-                } else {
-                    r.pid.to_string()
-                };
-                let name = clean_name(&r.name).into_owned();
+            .map(|entry| {
                 let est = |v: String, partial: bool| {
                     if partial { format!("~{v}") } else { v }
                 };
-                let cpu_str = match (r.cpu_avg, r.cpu_peak) {
+                let (
+                    pid_str,
+                    name,
+                    cpu_avg,
+                    cpu_peak,
+                    memory_peak,
+                    disk_bps,
+                    disk_bytes_est,
+                    network_bps,
+                    network_bytes_est,
+                    network_partial,
+                    gpu_avg,
+                    recorded_ms,
+                    partial,
+                    is_group,
+                ) = match entry {
+                    DisplayProcessRow::Instance { row: r, indented } => {
+                        let pid = if r.exited {
+                            format!("{}*", r.pid)
+                        } else {
+                            r.pid.to_string()
+                        };
+                        let label = clean_name(&r.name);
+                        let name = if *indented {
+                            format!("  {label}")
+                        } else {
+                            label.into_owned()
+                        };
+                        (
+                            pid,
+                            name,
+                            r.cpu_avg,
+                            r.cpu_peak,
+                            r.memory_peak,
+                            r.disk_bps,
+                            r.disk_bytes_est,
+                            r.network_bps,
+                            r.network_bytes_est,
+                            r.network_partial,
+                            r.gpu_avg,
+                            r.recorded_ms,
+                            r.partial,
+                            false,
+                        )
+                    }
+                    DisplayProcessRow::Group {
+                        name,
+                        count,
+                        expanded,
+                        cpu_avg,
+                        cpu_peak,
+                        memory_peak,
+                        disk_bps,
+                        disk_bytes_est,
+                        network_bps,
+                        network_bytes_est,
+                        network_partial,
+                        gpu_avg,
+                        recorded_ms,
+                        partial,
+                        all_exited,
+                    } => {
+                        let pid = if *all_exited {
+                            format!("({count})*")
+                        } else {
+                            format!("({count})")
+                        };
+                        let marker = if *expanded { "▾ " } else { "▸ " };
+                        (
+                            pid,
+                            format!("{marker}{name}"),
+                            *cpu_avg,
+                            *cpu_peak,
+                            *memory_peak,
+                            *disk_bps,
+                            *disk_bytes_est,
+                            *network_bps,
+                            *network_bytes_est,
+                            *network_partial,
+                            *gpu_avg,
+                            *recorded_ms,
+                            *partial,
+                            true,
+                        )
+                    }
+                };
+
+                let cpu_str = match (cpu_avg, cpu_peak) {
                     (Some(a), Some(pk)) if is_interval => format!("{a:.1}/{pk:.1}%"),
                     (Some(a), _) => pct(Some(a as f32)),
                     _ => "—".into(),
                 };
-                let mem_str = r
-                    .memory_peak
-                    .map_or_else(|| "—".into(), |m| bytes(m as u64));
+                let mem_str = memory_peak.map_or_else(|| "—".into(), |m| bytes(m as u64));
                 let disk_str = if is_interval {
-                    est(bytes(r.disk_bytes_est), r.partial)
+                    est(bytes(disk_bytes_est), partial)
                 } else {
-                    r.disk_bps
-                        .map_or_else(|| "—".into(), |d| rate(Some(d as u64)))
+                    disk_bps.map_or_else(|| "—".into(), |d| rate(Some(d as u64)))
                 };
                 let net_str = if is_interval {
-                    est(bytes(r.network_bytes_est), r.partial || r.network_partial)
+                    est(bytes(network_bytes_est), partial || network_partial)
                 } else {
-                    r.network_bps.map_or_else(
+                    network_bps.map_or_else(
                         || "—".into(),
-                        |n| est(rate(Some(n as u64)), r.network_partial),
+                        |n| est(rate(Some(n as u64)), network_partial),
                     )
                 };
-                let gpu_str = r
-                    .gpu_avg
-                    .map_or_else(|| "—".into(), |g| pct(Some(g as f32)));
-                let dur_str = fmt_duration_ms(r.recorded_ms);
+                let gpu_str = gpu_avg.map_or_else(|| "—".into(), |g| pct(Some(g as f32)));
+                let dur_str = fmt_duration_ms(recorded_ms);
 
-                if narrow {
+                let row = if narrow {
                     let metric_val = match self.metric {
                         MetricKind::Cpu => cpu_str,
                         MetricKind::Memory => mem_str,
@@ -717,7 +889,8 @@ impl HistoryPage {
                     }
                     cells.push(Cell::from(Line::from(dur_str).right_aligned()));
                     Row::new(cells)
-                }
+                };
+                if is_group { row.bold() } else { row }
             })
             .collect();
 
@@ -748,11 +921,33 @@ impl HistoryPage {
 
         let table = Table::new(table_rows, widths)
             .header(header)
+            .highlight_spacing(HighlightSpacing::Always)
+            .highlight_symbol("▎ ".fg(p.accent))
             .row_highlight_style(Style::new().bg(theme::ROW_HIGHLIGHT));
-        frame.render_stateful_widget(table, area, &mut self.table_state);
+        frame.render_stateful_widget(table, inner, &mut self.table_state);
+        if let Some(header_row) = inner.rows().next() {
+            frame
+                .buffer_mut()
+                .set_style(header_row, theme::RULE_UNDERLINE);
+        }
     }
 
-    fn draw_footer(&mut self, frame: &mut Frame<'_>, ctx: &PageCtx<'_>, status: Rect, keys: Rect) {
+    fn draw_footer(
+        &mut self,
+        frame: &mut Frame<'_>,
+        ctx: &PageCtx<'_>,
+        title: Rect,
+        status: Rect,
+        keys: Rect,
+    ) {
+        let search = self.filter.draw_search(frame, ctx);
+        if let Some(input) = &self.filter.draft {
+            self.shortcuts
+                .editor(frame, status, keys, &self.filter, input);
+            self.shortcuts.editor_area = search.unwrap_or(status);
+            self.filter.draw_suggestions(frame, &mut self.shortcuts);
+            return;
+        }
         let warning = match self.status.mode {
             WriterMode::ReadOnlyOtherWriter => {
                 Some(status_bar::Status::Warning(match self.status.owner_pid {
@@ -783,16 +978,62 @@ impl HistoryPage {
             _ => tr("history.status.empty").to_owned(),
         };
         let storage_bytes = self.status.storage_bytes;
+        let filtered = !self.filter.is_empty();
+        let matched = self.sorted_processes().len();
+        let has_selected = matched > 0;
+        let selected_group = self.selected_is_group();
+        let filter_summary = filtered.then(|| status_bar::filter(self.filter.text(), matched));
         let actions = [
+            (B::Filter, tr("actions.filter")),
+            (
+                B::HistoryInspect,
+                if selected_group {
+                    tr("actions.toggle")
+                } else if has_selected {
+                    tr("history.actions.inspect")
+                } else {
+                    ""
+                },
+            ),
+            (
+                B::HistoryGroup,
+                tr(if self.group_by_name {
+                    "history.actions.ungroup"
+                } else {
+                    "history.actions.group"
+                }),
+            ),
+            (
+                B::HistoryOverlay,
+                if has_selected || self.overlay.is_some() {
+                    tr(if self.overlay.is_some() {
+                        "history.actions.clear_overlay"
+                    } else {
+                        "history.actions.overlay"
+                    })
+                } else {
+                    ""
+                },
+            ),
             (B::HistoryLeft, tr("history.actions.cursor")),
             (B::HistoryPageLeft, tr("history.actions.cursor_fast")),
             (B::HistoryZoomIn, tr("history.actions.zoom")),
             (B::HistoryRangeStart, tr("history.actions.range")),
+            (
+                B::HistoryZoomSelection,
+                if self.active_range().is_some() {
+                    tr("history.actions.zoom_selection")
+                } else {
+                    ""
+                },
+            ),
             (B::HistoryMetric, tr("history.actions.metric")),
             (B::HistoryLatest, tr("history.actions.latest")),
             (
                 B::Clear,
-                if self.has_range() {
+                if filtered {
+                    tr("actions.clear")
+                } else if self.has_range() {
                     tr("history.actions.clear_range")
                 } else if !self.follow {
                     tr("history.actions.exit_cursor")
@@ -805,21 +1046,26 @@ impl HistoryPage {
             status,
             keys,
             warning,
-            toolbar: None,
+            toolbar: layout::desktop(frame.area()).then_some(title),
         }
         .draw(
             frame,
             ctx,
             &mut self.shortcuts,
             || {
-                format!(
-                    " {range} · {} · {}",
-                    bytes(storage_bytes),
-                    tr("history.readonly_note")
-                )
+                if let Some(fs) = filter_summary {
+                    format!("{fs} · {range} · {}", bytes(storage_bytes))
+                } else {
+                    format!(" {range} · {}", bytes(storage_bytes))
+                }
             },
             &actions,
         );
+        if ctx.confirm.is_none()
+            && let Some(rect) = search
+        {
+            self.shortcuts.add(rect, B::Filter);
+        }
     }
 }
 
@@ -850,35 +1096,11 @@ fn summary_for_snapshot(snap: &InstantSnapshot, accent: Color) -> Line<'static> 
         spans.push(Span::raw(format!("{} ", tr("history.summary.gpu"))).fg(theme::MUTED));
         spans.push(Span::raw(format!("{}  ", pct(Some(gpu as f32)))).fg(accent));
     }
-    if snap.partial {
-        spans.push(Span::raw(tr("history.partial")).yellow());
-    }
     Line::from(spans)
 }
 
 fn summary_for_interval(iv: &IntervalStats, accent: Color) -> Line<'static> {
     let mut spans = vec![Span::raw(" ")];
-    if let (Some(a), Some(b)) = (iv.actual_start_ms, iv.actual_end_ms) {
-        let d = needs_date(a, b);
-        spans.push(
-            Span::raw(format!(
-                "{}–{} ",
-                fmt_bound_time(a, d),
-                fmt_bound_time(b, d)
-            ))
-            .fg(accent),
-        );
-    }
-    spans.push(
-        Span::raw(format!(
-            "{}  ",
-            msg!(
-                "history.coverage",
-                duration = fmt_duration_ms(iv.covered_ms)
-            )
-        ))
-        .fg(theme::MUTED),
-    );
     if let (Some(avg), Some(pk)) = (iv.cpu_avg, iv.cpu_peak) {
         spans.push(Span::raw(format!("{} ", tr("history.summary.cpu"))).fg(theme::MUTED));
         spans.push(Span::raw(format!("{avg:.1}/{pk:.1}%  ")).fg(theme::TEXT));
@@ -905,9 +1127,6 @@ fn summary_for_interval(iv: &IntervalStats, accent: Color) -> Line<'static> {
     if let Some(gpu) = iv.gpu_peak {
         spans.push(Span::raw(format!("{} ", tr("history.summary.gpu"))).fg(theme::MUTED));
         spans.push(Span::raw(format!("{gpu:.1}%  ")).fg(accent));
-    }
-    if iv.partial {
-        spans.push(Span::raw(tr("history.partial")).yellow());
     }
     Line::from(spans)
 }

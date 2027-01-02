@@ -79,7 +79,7 @@ registry! {
     PageDown => "list.page_down", ALL & !(HEADER | SETTINGS), repeat;
     Home => "list.home", ALL, repeat;
     End => "list.end", ALL, repeat;
-    Filter => "list.filter", TABLES;
+    Filter => "list.filter", TABLES | HISTORY;
     Clear => "list.clear", ALL & !(PERF | SETTINGS | Focus::System as u16);
     Tree => "processes.tree", ROWS;
     Header => "header.toggle", TABLES;
@@ -103,11 +103,15 @@ registry! {
     HistoryPageRight => "history.page_right", HISTORY, repeat;
     HistoryZoomIn => "history.zoom_in", HISTORY => HistoryZoomOut;
     HistoryZoomOut => "history.zoom_out", HISTORY;
+    HistoryZoomSelection => "history.zoom_selection", HISTORY;
     HistoryRangeStart => "history.range_start", HISTORY => HistoryRangeEnd;
     HistoryRangeEnd => "history.range_end", HISTORY;
     HistoryMetric => "history.metric", HISTORY => HistoryPrevMetric;
     HistoryPrevMetric => "history.prev_metric", HISTORY;
     HistoryLatest => "history.latest", HISTORY;
+    HistoryInspect => "history.inspect", HISTORY;
+    HistoryGroup => "history.group", HISTORY;
+    HistoryOverlay => "history.overlay", HISTORY;
     Fold => "processes.fold", ROWS;
     FoldAll => "processes.fold_all", ROWS;
     ColumnLeft => "header.left", HEADER => ColumnRight;

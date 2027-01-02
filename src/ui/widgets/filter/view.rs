@@ -151,11 +151,7 @@ impl<R: Searchable> FilterState<R> {
         })
     }
 
-    pub(in crate::ui::widgets) fn draw_suggestions(
-        &self,
-        frame: &mut Frame<'_>,
-        shortcuts: &mut Shortcuts,
-    ) {
+    pub(in crate::ui) fn draw_suggestions(&self, frame: &mut Frame<'_>, shortcuts: &mut Shortcuts) {
         let screen = frame.area();
         let choices = &self.choices;
         let count = choices.len().min(MAX_ROWS);

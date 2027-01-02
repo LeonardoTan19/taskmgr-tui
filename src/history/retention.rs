@@ -172,6 +172,7 @@ pub fn enforce_retention(
         "DELETE FROM system_samples WHERE window_end_ms <= ?1",
         params![cutoff],
     )?;
+    let _ = conn.execute("DELETE FROM gap_events WHERE end_ms <= ?1", params![cutoff]);
     if stats.deleted_frames > 0 {
         storage::delete_orphans(conn)?;
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA incremental_vacuum;");

@@ -54,7 +54,7 @@ fn every_default_alias_resolves_in_its_own_context() {
                 PrevCategory | NextCategory | EditSetting | BackSetting | AddShortcut
                 | ResetShortcut | ClearHistory => focus == Focus::Settings,
                 PrevOption | NextOption => focus == Focus::SettingsOption,
-                Filter if matches!(focus, Focus::Inspector | Focus::History) => false,
+                Filter if matches!(focus, Focus::Inspector) => false,
                 Filter | Clear => !matches!(
                     focus,
                     Focus::Performance | Focus::System | Focus::Settings | Focus::SettingsOption
@@ -71,8 +71,9 @@ fn every_default_alias_resolves_in_its_own_context() {
                 SystemCopy | SystemToggle | ShowChart => focus == Focus::System,
                 ShowOwner | ToggleUnknownConnections => focus == Focus::Network,
                 HistoryLeft | HistoryRight | HistoryPageLeft | HistoryPageRight | HistoryZoomIn
-                | HistoryZoomOut | HistoryRangeStart | HistoryRangeEnd | HistoryMetric
-                | HistoryPrevMetric | HistoryLatest => focus == Focus::History,
+                | HistoryZoomOut | HistoryZoomSelection | HistoryRangeStart | HistoryRangeEnd
+                | HistoryMetric | HistoryPrevMetric | HistoryLatest | HistoryInspect
+                | HistoryGroup | HistoryOverlay => focus == Focus::History,
                 Kill => matches!(focus, Focus::Processes | Focus::Inspector),
                 Reveal | CopyField | SectionPrevious | SectionNext => focus == Focus::Inspector,
                 ShowNetwork | Inspect | Tree | Descendants | KillTree | Fold | FoldAll => {

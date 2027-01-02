@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::model::{
-    AcceptedEvent, MetricKind, RawPayload, RawProcessSample, SpanSet, Stat, combine_pair,
+    AcceptedEvent, GapMarker, GapReason, MetricKind, RawPayload, RawProcessSample, SpanSet, Stat,
+    combine_pair,
 };
 
 #[derive(Clone, Debug)]
@@ -81,6 +82,7 @@ pub struct ProcessRecentAgg {
 pub struct RecentBuffer {
     session_id: String,
     entries: VecDeque<Entry>,
+    gaps: VecDeque<GapMarker>,
     max_span_ms: i64,
     dropped: u64,
 }
@@ -90,6 +92,7 @@ impl RecentBuffer {
         Self {
             session_id,
             entries: VecDeque::new(),
+            gaps: VecDeque::new(),
             max_span_ms: max_span_ms.max(60_000),
             dropped: 0,
         }
@@ -112,10 +115,31 @@ impl RecentBuffer {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.gaps.clear();
         self.dropped = 0;
     }
 
+    pub fn record_gap(&mut self, gap: GapMarker) {
+        if gap.end_ms > gap.start_ms {
+            self.gaps.push_back(gap);
+            while self.gaps.len() > 128 {
+                self.gaps.pop_front();
+            }
+        }
+    }
+
+    pub fn gap_reason_for(&self, start_ms: i64, end_ms: i64) -> Option<GapReason> {
+        self.gaps
+            .iter()
+            .rev()
+            .find(|g| g.start_ms < end_ms && g.end_ms > start_ms)
+            .map(|g| g.reason)
+    }
+
     pub fn push(&mut self, accepted: AcceptedEvent) {
+        if let Some(gap) = accepted.gap {
+            self.record_gap(gap);
+        }
         let wall_ms = accepted.event.wall_ms;
         self.entries.push_back(Entry {
             segment_id: accepted.segment_id,
@@ -131,6 +155,9 @@ impl RecentBuffer {
         let cutoff = latest_ms.saturating_sub(self.max_span_ms);
         while self.entries.front().is_some_and(|e| e.wall_ms < cutoff) {
             self.entries.pop_front();
+        }
+        while self.gaps.front().is_some_and(|g| g.end_ms < cutoff) {
+            self.gaps.pop_front();
         }
     }
 
@@ -180,6 +207,62 @@ impl RecentBuffer {
                     wall_ms: e.wall_ms,
                     covered_ms: e.covered_ms,
                     value: v,
+                });
+            }
+        }
+        out
+    }
+
+    /// Extracts valid points for a single process instance or grouped program
+    /// name in `[start_ms, end_ms)` for chart overlay rendering.
+    pub fn overlay_points(
+        &self,
+        metric: MetricKind,
+        start_ms: i64,
+        end_ms: i64,
+        instance_key: Option<&str>,
+        program_name: Option<&str>,
+    ) -> Vec<RawPoint> {
+        let mut out = Vec::new();
+        for e in &self.entries {
+            if e.wall_ms < start_ms || e.wall_ms > end_ms {
+                continue;
+            }
+            let sample_start = e.wall_ms.saturating_sub(e.covered_ms as i64);
+            if sample_start >= end_ms || e.wall_ms <= start_ms {
+                continue;
+            }
+            let RawPayload::Processes(rows) = &e.payload else {
+                continue;
+            };
+            let mut sum = 0.0f64;
+            let mut matched = false;
+            for r in rows {
+                let hit = match (instance_key, program_name) {
+                    (Some(key), _) => r.instance_key == key,
+                    (None, Some(name)) => r.name == name,
+                    _ => false,
+                };
+                if !hit {
+                    continue;
+                }
+                let val = match metric {
+                    MetricKind::Cpu => r.cpu_percent,
+                    MetricKind::Memory => Some(r.memory_bytes as f64),
+                    MetricKind::Disk => r.disk_bps.map(|v| v as f64),
+                    MetricKind::Network => r.network_bps.map(|v| v as f64),
+                    MetricKind::Gpu => r.gpu_percent,
+                };
+                if let Some(v) = val.filter(|v| v.is_finite()) {
+                    sum += v;
+                    matched = true;
+                }
+            }
+            if matched {
+                out.push(RawPoint {
+                    wall_ms: e.wall_ms,
+                    covered_ms: e.covered_ms,
+                    value: sum,
                 });
             }
         }

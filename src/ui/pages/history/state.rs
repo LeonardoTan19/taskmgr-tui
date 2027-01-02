@@ -1,13 +1,39 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashSet},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use ratatui::{layout::Rect, widgets::TableState};
 
 use crate::{
+    common::clean_name,
     history::{
-        HistoryStatus, MetricKind, ProcessSnapshotRow, QueryRequest, QueryResponse, ZOOM_PRESETS_MS,
+        HistoryStatus, MetricKind, OverlayTarget, ProcessSnapshotRow, QueryRequest, QueryResponse,
+        ZOOM_PRESETS_MS,
     },
-    ui::{Page, PageAction, PageCtx, PageIntent},
+    query::field::{Accessor, Field, Searchable},
+    ui::{Page, PageAction, PageCtx, PageIntent, widgets::filter::FilterState},
 };
+
+impl Searchable for ProcessSnapshotRow {
+    const FIELDS: &'static [Field<Self>] = &[
+        Field::new(
+            "name",
+            Accessor::Text(|r| Some(Cow::Borrowed(r.name.as_str()))),
+        ),
+        Field::new("pid", Accessor::Identifier(|r| Some(r.pid))),
+        Field::new(
+            "cpu",
+            Accessor::Percent(|r| r.cpu_peak.or(r.cpu_avg).map(|v| v as f32)),
+        ),
+        Field::<Self>::new(
+            "memory",
+            Accessor::Bytes(|r| r.memory_peak.map(|v| v.max(0.0) as u64)),
+        )
+        .aliases(&["mem"]),
+    ];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryAction {
@@ -17,6 +43,7 @@ pub enum HistoryAction {
     PageRight,
     ZoomIn,
     ZoomOut,
+    ZoomSelection,
     RangeStart,
     RangeEnd,
     ClearRange,
@@ -24,12 +51,41 @@ pub enum HistoryAction {
     NextMetric,
     PrevMetric,
     SelectMetric(MetricKind),
+    ToggleGroup,
+    ToggleOverlay,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum DisplayProcessRow {
+    Instance {
+        row: ProcessSnapshotRow,
+        indented: bool,
+    },
+    Group {
+        name: String,
+        count: usize,
+        expanded: bool,
+        cpu_avg: Option<f64>,
+        cpu_peak: Option<f64>,
+        memory_peak: Option<f64>,
+        disk_bps: Option<f64>,
+        disk_bytes_est: u64,
+        network_bps: Option<f64>,
+        network_bytes_est: u64,
+        network_partial: bool,
+        gpu_avg: Option<f64>,
+        recorded_ms: u64,
+        partial: bool,
+        all_exited: bool,
+    },
 }
 
 pub struct HistoryPage {
     pub metric: MetricKind,
     /// Index into `ZOOM_PRESETS_MS` (default 1 = 15 minutes).
     pub zoom_index: usize,
+    /// Optional custom viewport span set by `ZoomSelection`; cleared on preset zoom or FollowLatest.
+    pub custom_span_ms: Option<i64>,
     pub follow: bool,
     pub cursor_ms: Option<i64>,
     pub window_end_ms: i64,
@@ -39,6 +95,10 @@ pub struct HistoryPage {
     pub status: HistoryStatus,
     pub response: Option<QueryResponse>,
     pub table_state: TableState,
+    pub filter: FilterState<ProcessSnapshotRow>,
+    pub group_by_name: bool,
+    pub expanded_groups: HashSet<String>,
+    pub overlay: Option<OverlayTarget>,
     pub(super) shortcuts: crate::ui::widgets::shortcuts::Shortcuts,
     pub(super) metric_areas: [(MetricKind, Rect); 5],
     pub(super) chart_area: Rect,
@@ -60,6 +120,7 @@ impl Default for HistoryPage {
         Self {
             metric: MetricKind::Cpu,
             zoom_index: 1, // 15m default
+            custom_span_ms: None,
             follow: true,
             cursor_ms: None,
             window_end_ms: now_ms(),
@@ -69,6 +130,10 @@ impl Default for HistoryPage {
             status: HistoryStatus::default(),
             response: None,
             table_state: TableState::default(),
+            filter: FilterState::default(),
+            group_by_name: false,
+            expanded_groups: HashSet::new(),
+            overlay: None,
             shortcuts: Default::default(),
             metric_areas: [(MetricKind::Cpu, Rect::default()); 5],
             chart_area: Rect::default(),
@@ -82,7 +147,8 @@ impl Default for HistoryPage {
 
 impl HistoryPage {
     pub fn zoom_ms(&self) -> i64 {
-        ZOOM_PRESETS_MS[self.zoom_index.min(ZOOM_PRESETS_MS.len() - 1)]
+        self.custom_span_ms
+            .unwrap_or_else(|| ZOOM_PRESETS_MS[self.zoom_index.min(ZOOM_PRESETS_MS.len() - 1)])
     }
 
     pub fn window_bounds(&self) -> (i64, i64) {
@@ -103,10 +169,20 @@ impl HistoryPage {
     }
 
     pub fn mark_entered(&mut self) {
-        self.follow = true;
-        self.cursor_ms = None;
-        self.window_end_ms = self.known_latest_ms().unwrap_or_else(now_ms);
+        if self.follow {
+            self.custom_span_ms = None;
+            self.cursor_ms = None;
+            self.window_end_ms = self.known_latest_ms().unwrap_or_else(now_ms);
+        }
         self.dirty = true;
+    }
+
+    /// Drops cached chart buckets and process rows after leaving the History
+    /// tab to keep idle memory footprint low while preserving user preferences.
+    pub fn release_cached_response(&mut self) {
+        if self.response.take().is_some() {
+            self.dirty = true;
+        }
     }
 
     pub fn force_refresh(&mut self) {
@@ -154,7 +230,7 @@ impl HistoryPage {
             return false;
         }
         self.response = Some(resp);
-        let len = self.sorted_processes().len();
+        let len = self.display_rows().len();
         if len == 0 {
             self.table_state.select(None);
         } else if let Some(sel) = self.table_state.selected()
@@ -194,6 +270,7 @@ impl HistoryPage {
             buckets: self.plot_buckets.max(10),
             cursor_ms: if self.follow { None } else { self.cursor_ms },
             range: self.active_range(),
+            overlay: self.overlay.clone(),
         })
     }
 
@@ -208,7 +285,11 @@ impl HistoryPage {
         } else {
             return Vec::new();
         };
-        let mut rows: Vec<&ProcessSnapshotRow> = slice.iter().collect();
+        let filtered = !self.filter.is_empty();
+        let mut rows: Vec<&ProcessSnapshotRow> = slice
+            .iter()
+            .filter(|r| !filtered || self.filter.matches(r))
+            .collect();
         let metric = self.metric;
         let is_interval = resp.interval.is_some();
         rows.sort_by(|a, b| {
@@ -241,14 +322,214 @@ impl HistoryPage {
         rows
     }
 
+    pub fn total_process_count(&self) -> usize {
+        self.response.as_ref().map_or(0, |r| {
+            if let Some(iv) = &r.interval {
+                iv.processes.len()
+            } else if let Some(snap) = &r.snapshot {
+                snap.processes.len()
+            } else {
+                0
+            }
+        })
+    }
+
+    pub(super) fn display_rows(&self) -> Vec<DisplayProcessRow> {
+        let rows = self.sorted_processes();
+        if !self.group_by_name {
+            return rows
+                .into_iter()
+                .map(|r| DisplayProcessRow::Instance {
+                    row: r.clone(),
+                    indented: false,
+                })
+                .collect();
+        }
+
+        let mut grouped: BTreeMap<String, Vec<&ProcessSnapshotRow>> = BTreeMap::new();
+        for row in rows {
+            let key = clean_name(&row.name).into_owned();
+            grouped.entry(key).or_default().push(row);
+        }
+
+        let metric = self.metric;
+        let is_interval = self.response.as_ref().is_some_and(|r| r.interval.is_some());
+        let sum_opt = |acc: Option<f64>, v: Option<f64>| match (acc, v) {
+            (Some(a), Some(b)) => Some(a + b),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+
+        let mut entries: Vec<(f64, String, Vec<&ProcessSnapshotRow>, DisplayProcessRow)> = grouped
+            .into_iter()
+            .map(|(name, members)| {
+                if members.len() == 1 {
+                    let r = members[0];
+                    let sort_val = match metric {
+                        MetricKind::Cpu => r.cpu_peak.or(r.cpu_avg).unwrap_or(-1.0),
+                        MetricKind::Memory => r.memory_peak.unwrap_or(-1.0),
+                        MetricKind::Disk => {
+                            if is_interval {
+                                r.disk_bytes_est as f64
+                            } else {
+                                r.disk_bps.unwrap_or(-1.0)
+                            }
+                        }
+                        MetricKind::Network => {
+                            if is_interval {
+                                r.network_bytes_est as f64
+                            } else {
+                                r.network_bps.unwrap_or(-1.0)
+                            }
+                        }
+                        MetricKind::Gpu => r.gpu_avg.unwrap_or(-1.0),
+                    };
+                    return (
+                        sort_val,
+                        name,
+                        Vec::new(),
+                        DisplayProcessRow::Instance {
+                            row: r.clone(),
+                            indented: false,
+                        },
+                    );
+                }
+
+                let mut cpu_avg = None;
+                let mut cpu_peak = None;
+                let mut memory_peak = None;
+                let mut disk_bps = None;
+                let mut disk_bytes_est = 0u64;
+                let mut network_bps = None;
+                let mut network_bytes_est = 0u64;
+                let mut network_partial = false;
+                let mut gpu_avg = None;
+                let mut recorded_ms = 0u64;
+                let mut partial = false;
+                let mut all_exited = true;
+
+                for m in &members {
+                    cpu_avg = sum_opt(cpu_avg, m.cpu_avg);
+                    cpu_peak = sum_opt(cpu_peak, m.cpu_peak);
+                    memory_peak = sum_opt(memory_peak, m.memory_peak);
+                    disk_bps = sum_opt(disk_bps, m.disk_bps);
+                    disk_bytes_est = disk_bytes_est.saturating_add(m.disk_bytes_est);
+                    network_bps = sum_opt(network_bps, m.network_bps);
+                    network_bytes_est = network_bytes_est.saturating_add(m.network_bytes_est);
+                    network_partial |= m.network_partial;
+                    gpu_avg = sum_opt(gpu_avg, m.gpu_avg);
+                    recorded_ms = recorded_ms.max(m.recorded_ms);
+                    partial |= m.partial;
+                    all_exited &= m.exited;
+                }
+
+                let sort_val = match metric {
+                    MetricKind::Cpu => cpu_peak.or(cpu_avg).unwrap_or(-1.0),
+                    MetricKind::Memory => memory_peak.unwrap_or(-1.0),
+                    MetricKind::Disk => {
+                        if is_interval {
+                            disk_bytes_est as f64
+                        } else {
+                            disk_bps.unwrap_or(-1.0)
+                        }
+                    }
+                    MetricKind::Network => {
+                        if is_interval {
+                            network_bytes_est as f64
+                        } else {
+                            network_bps.unwrap_or(-1.0)
+                        }
+                    }
+                    MetricKind::Gpu => gpu_avg.unwrap_or(-1.0),
+                };
+                let expanded = self.expanded_groups.contains(&name);
+                let head = DisplayProcessRow::Group {
+                    name: name.clone(),
+                    count: members.len(),
+                    expanded,
+                    cpu_avg,
+                    cpu_peak,
+                    memory_peak,
+                    disk_bps,
+                    disk_bytes_est,
+                    network_bps,
+                    network_bytes_est,
+                    network_partial,
+                    gpu_avg,
+                    recorded_ms,
+                    partial,
+                    all_exited,
+                };
+                let children = if expanded { members } else { Vec::new() };
+                (sort_val, name, children, head)
+            })
+            .collect();
+
+        entries.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let mut out = Vec::with_capacity(entries.len());
+        for (_, _, children, head) in entries {
+            out.push(head);
+            for child in children {
+                out.push(DisplayProcessRow::Instance {
+                    row: child.clone(),
+                    indented: true,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn selected_is_group(&self) -> bool {
+        let rows = self.display_rows();
+        let idx = self.table_state.selected().unwrap_or(0);
+        matches!(rows.get(idx), Some(DisplayProcessRow::Group { .. }))
+    }
+
+    pub fn toggle_selected_group(&mut self) -> bool {
+        let rows = self.display_rows();
+        let idx = self.table_state.selected().unwrap_or(0);
+        if let Some(DisplayProcessRow::Group { name, .. }) = rows.get(idx) {
+            if !self.expanded_groups.remove(name) {
+                self.expanded_groups.insert(name.clone());
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn selected_overlay_target(&self) -> Option<OverlayTarget> {
+        let rows = self.display_rows();
+        let idx = self.table_state.selected().unwrap_or(0);
+        match rows.get(idx)? {
+            DisplayProcessRow::Instance { row, .. } => Some(OverlayTarget::Instance {
+                key: row.instance_key.clone(),
+                name: clean_name(&row.name).into_owned(),
+            }),
+            DisplayProcessRow::Group { name, .. } => {
+                Some(OverlayTarget::Program { name: name.clone() })
+            }
+        }
+    }
+
+    pub fn selected_process_for_jump(&self) -> Option<ProcessSnapshotRow> {
+        let rows = self.display_rows();
+        let idx = self.table_state.selected().unwrap_or(0);
+        match rows.get(idx) {
+            Some(DisplayProcessRow::Instance { row, .. }) => Some(row.clone()),
+            _ => None,
+        }
+    }
+
     fn bucket_bounds_for(&self, cursor: i64) -> Option<(i64, i64)> {
         if let Some(resp) = &self.response
-            && let Some(b) = resp
-                .chart
-                .iter()
-                .find(|b| cursor >= b.start_ms && cursor <= b.end_ms)
+            && !resp.chart.is_empty()
         {
-            return Some((b.start_ms, b.end_ms));
+            let idx = resp.chart.partition_point(|b| b.end_ms <= cursor);
+            let bucket = resp.chart.get(idx).or_else(|| resp.chart.last())?;
+            if cursor >= bucket.start_ms && cursor <= bucket.end_ms {
+                return Some((bucket.start_ms, bucket.end_ms));
+            }
         }
         let (start, end) = self.window_bounds();
         if end <= start || cursor < start || cursor > end {
@@ -269,7 +550,12 @@ impl HistoryPage {
 
     pub fn step_cursor(&mut self, dir: i64) {
         let (start, end) = self.window_bounds();
-        let step = ((end - start) / self.plot_buckets.max(10) as i64).max(1_000);
+        let step = self
+            .response
+            .as_ref()
+            .and_then(|r| r.chart.first())
+            .map(|b| (b.end_ms - b.start_ms).max(1_000))
+            .unwrap_or_else(|| ((end - start) / self.plot_buckets.max(10) as i64).max(1_000));
         let mut next = if self.follow || self.cursor_ms.is_none() {
             // Entering cursor mode from Follow: anchor on the rightmost populated
             // bucket (or latest known timestamp), stepping further only on jumps.
@@ -304,23 +590,106 @@ impl HistoryPage {
         self.dirty = true;
     }
 
+    fn chart_time_at(&self, column: u16) -> i64 {
+        let col = f64::from(column.saturating_sub(self.chart_area.x)) + 0.5;
+        let rel = (col / f64::from(self.chart_area.width.max(1))).clamp(0.0, 1.0);
+        let (start, end) = self.window_bounds();
+        start + ((end - start) as f64 * rel).round() as i64
+    }
+
     pub fn zoom(&mut self, zoom_in: bool) {
-        let prev = self.zoom_index;
-        if zoom_in {
+        self.zoom_around(zoom_in, None);
+    }
+
+    /// Zooms the viewport while preserving the anchor's relative screen position
+    /// (matching Argus's ratio-preserving zoom) and clamping the right edge to
+    /// the latest known timestamp so zooming out never creates empty future space.
+    pub fn zoom_around(&mut self, zoom_in: bool, anchor_override: Option<i64>) {
+        let prev_span = self.zoom_ms();
+        let (old_start, old_end) = self.window_bounds();
+        if let Some(custom) = self.custom_span_ms.take() {
+            // Step naturally from a custom span into the next smaller or larger preset.
+            self.zoom_index = if zoom_in {
+                ZOOM_PRESETS_MS
+                    .iter()
+                    .rposition(|&p| p < custom)
+                    .unwrap_or(0)
+            } else {
+                ZOOM_PRESETS_MS
+                    .iter()
+                    .position(|&p| p > custom)
+                    .unwrap_or(ZOOM_PRESETS_MS.len() - 1)
+            };
+        } else if zoom_in {
             self.zoom_index = self.zoom_index.saturating_sub(1);
         } else {
             self.zoom_index = (self.zoom_index + 1).min(ZOOM_PRESETS_MS.len() - 1);
         }
-        if prev != self.zoom_index {
-            let span = self.zoom_ms();
-            if self.follow {
+        let new_span = self.zoom_ms();
+        if new_span != prev_span {
+            if self.follow && anchor_override.is_none() {
                 self.cursor_ms = None;
                 self.window_end_ms = self.known_latest_ms().unwrap_or_else(now_ms);
-            } else if let Some(cursor) = self.cursor_ms {
-                self.window_end_ms = cursor.saturating_add(span / 2);
+            } else {
+                let anchor = anchor_override
+                    .or_else(|| self.active_range().map(|(a, b)| a + (b - a) / 2))
+                    .or(self.cursor_ms)
+                    .unwrap_or_else(|| old_start + (old_end - old_start) / 2);
+                let old_span = (old_end - old_start).max(1) as f64;
+                let ratio = ((anchor.clamp(old_start, old_end) - old_start) as f64 / old_span)
+                    .clamp(0.0, 1.0);
+                let new_start = anchor.saturating_sub((new_span as f64 * ratio).round() as i64);
+                let mut new_end = new_start.saturating_add(new_span);
+
+                let max_end = self.known_latest_ms().unwrap_or_else(now_ms).max(anchor);
+                if new_end > max_end {
+                    new_end = max_end;
+                }
+                if let Some(earliest) = self.known_earliest_ms() {
+                    let clamped_start = new_end.saturating_sub(new_span);
+                    if clamped_start < earliest && earliest.saturating_add(new_span) <= max_end {
+                        new_end = earliest.saturating_add(new_span);
+                    }
+                }
+                if anchor < new_end.saturating_sub(new_span) {
+                    new_end = anchor.saturating_add(new_span);
+                } else if anchor > new_end {
+                    new_end = anchor;
+                }
+                self.window_end_ms = new_end;
             }
             self.dirty = true;
         }
+    }
+
+    /// Fits the viewport tightly to the active `[` / `]` selection range (matching
+    /// Argus's `zoom_selection`), clearing the overlay highlight so the window
+    /// overview aggregates the focused span cleanly.
+    pub fn zoom_selection(&mut self) -> bool {
+        let Some((rs, re)) = self.active_range() else {
+            return false;
+        };
+        const MIN_CUSTOM_SPAN_MS: i64 = 5_000;
+        let (mut start, mut end) = (rs, re);
+        if end.saturating_sub(start) < MIN_CUSTOM_SPAN_MS {
+            let mid = start + (end - start) / 2;
+            start = mid.saturating_sub(MIN_CUSTOM_SPAN_MS / 2);
+            end = start.saturating_add(MIN_CUSTOM_SPAN_MS);
+        }
+        let span = (end - start).max(MIN_CUSTOM_SPAN_MS);
+        if let Some(latest) = self.known_latest_ms()
+            && end > latest
+        {
+            end = latest;
+        }
+        self.follow = false;
+        self.custom_span_ms = Some(span);
+        self.window_end_ms = end;
+        self.range_start_ms = None;
+        self.range_end_ms = None;
+        self.cursor_ms = None;
+        self.dirty = true;
+        true
     }
 
     pub fn handle_history(&mut self, action: HistoryAction) -> bool {
@@ -331,6 +700,7 @@ impl HistoryPage {
             HistoryAction::PageRight => self.step_cursor(10),
             HistoryAction::ZoomIn => self.zoom(true),
             HistoryAction::ZoomOut => self.zoom(false),
+            HistoryAction::ZoomSelection => return self.zoom_selection(),
             HistoryAction::RangeStart => {
                 if let Some(c) = self.cursor_ms.or_else(|| self.known_latest_ms()) {
                     let anchor = self.bucket_bounds_for(c).map_or(c, |(s, _)| s);
@@ -360,6 +730,7 @@ impl HistoryPage {
             }
             HistoryAction::FollowLatest => {
                 self.follow = true;
+                self.custom_span_ms = None;
                 self.cursor_ms = None;
                 self.range_start_ms = None;
                 self.range_end_ms = None;
@@ -381,12 +752,30 @@ impl HistoryPage {
                     self.dirty = true;
                 }
             }
+            HistoryAction::ToggleGroup => {
+                self.group_by_name = !self.group_by_name;
+                self.expanded_groups.clear();
+                let len = self.display_rows().len();
+                self.table_state.select((len > 0).then_some(0));
+            }
+            HistoryAction::ToggleOverlay => {
+                if let Some(target) = self.selected_overlay_target() {
+                    if self.overlay.as_ref() == Some(&target) {
+                        self.overlay = None;
+                    } else {
+                        self.overlay = Some(target);
+                    }
+                    self.dirty = true;
+                } else if self.overlay.take().is_some() {
+                    self.dirty = true;
+                }
+            }
         }
         true
     }
 
     fn move_process_selection(&mut self, delta: isize) {
-        let len = self.sorted_processes().len();
+        let len = self.display_rows().len();
         if len == 0 {
             self.table_state.select(None);
             return;
@@ -399,7 +788,10 @@ impl HistoryPage {
 
 impl Page for HistoryPage {
     fn input(&self) -> crate::ui::PageInput<'_> {
-        crate::ui::PageInput::new(&self.shortcuts, crate::config::keys::Focus::History)
+        crate::ui::PageInput {
+            editing: self.filter.draft.is_some(),
+            ..crate::ui::PageInput::new(&self.shortcuts, crate::config::keys::Focus::History)
+        }
     }
 
     fn mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
@@ -417,10 +809,7 @@ impl Page for HistoryPage {
                     }
                 }
                 if !self.chart_area.is_empty() && self.chart_area.contains(pos) {
-                    let col = f64::from(event.column - self.chart_area.x) + 0.5;
-                    let rel = (col / f64::from(self.chart_area.width.max(1))).clamp(0.0, 1.0);
-                    let (start, end) = self.window_bounds();
-                    let target = start + ((end - start) as f64 * rel).round() as i64;
+                    let target = self.chart_time_at(event.column);
                     self.follow = false;
                     self.cursor_ms = Some(target);
                     self.dirty = true;
@@ -429,7 +818,7 @@ impl Page for HistoryPage {
                 if !self.table_area.is_empty() && self.table_area.contains(pos) {
                     let offset = self.table_state.offset();
                     let row_in_body = event.row.saturating_sub(self.table_area.y + 1) as usize;
-                    let len = self.sorted_processes().len();
+                    let len = self.display_rows().len();
                     if len > 0 && event.row > self.table_area.y {
                         self.table_state
                             .select(Some((offset + row_in_body).min(len - 1)));
@@ -440,7 +829,8 @@ impl Page for HistoryPage {
             }
             MouseEventKind::ScrollUp => {
                 if self.chart_area.contains(pos) {
-                    self.zoom(true);
+                    let anchor = (!self.follow).then(|| self.chart_time_at(event.column));
+                    self.zoom_around(true, anchor);
                 } else {
                     self.move_process_selection(-3);
                 }
@@ -448,7 +838,8 @@ impl Page for HistoryPage {
             }
             MouseEventKind::ScrollDown => {
                 if self.chart_area.contains(pos) {
-                    self.zoom(false);
+                    let anchor = (!self.follow).then(|| self.chart_time_at(event.column));
+                    self.zoom_around(false, anchor);
                 } else {
                     self.move_process_selection(3);
                 }
@@ -460,6 +851,16 @@ impl Page for HistoryPage {
 
     fn handle(&mut self, action: PageAction, _ctx: &PageCtx<'_>) -> Option<PageIntent> {
         match action {
+            PageAction::Filter(fa) => {
+                if self.filter.update(fa) {
+                    let len = self.display_rows().len();
+                    if len == 0 {
+                        self.table_state.select(None);
+                    } else {
+                        self.table_state.select(Some(0));
+                    }
+                }
+            }
             PageAction::History(ha) => {
                 self.handle_history(ha);
             }
@@ -468,12 +869,12 @@ impl Page for HistoryPage {
             PageAction::PageUp => self.move_process_selection(-10),
             PageAction::PageDown => self.move_process_selection(10),
             PageAction::Home => {
-                if !self.sorted_processes().is_empty() {
+                if !self.display_rows().is_empty() {
                     self.table_state.select(Some(0));
                 }
             }
             PageAction::End => {
-                let len = self.sorted_processes().len();
+                let len = self.display_rows().len();
                 if len > 0 {
                     self.table_state.select(Some(len - 1));
                 }

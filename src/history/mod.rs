@@ -23,11 +23,12 @@ use std::{
 };
 
 pub use model::{
-    Granularity, HistoryConfig, HistoryStatus, MetricKind, RawEvent, RawSource, WriterMode,
-    ZOOM_PRESETS_MS,
+    GapMarker, GapReason, Granularity, HistoryConfig, HistoryStatus, MetricKind, RawEvent,
+    RawSource, WriterMode, ZOOM_PRESETS_MS,
 };
 pub use query::{
-    DetailScope, InstantSnapshot, IntervalStats, ProcessSnapshotRow, QueryRequest, QueryResponse,
+    DetailScope, InstantSnapshot, IntervalStats, OverlayTarget, ProcessSnapshotRow, QueryRequest,
+    QueryResponse,
 };
 
 use aggregate::WindowAssembler;
@@ -46,6 +47,7 @@ struct IngestPipeline {
     config: HistoryConfig,
     collector: Collector,
     assembler: WindowAssembler,
+    disabled_at_ms: Option<i64>,
 }
 
 /// Top-level coordinator running two dedicated background threads (writer +
@@ -91,7 +93,11 @@ impl IngestHandle {
         }
         if let Some(accepted) = pipe.collector.accept(event) {
             let emitted = pipe.assembler.ingest(&accepted);
+            let gap = accepted.gap;
             drop(pipe);
+            if let Some(g) = gap {
+                self.writer.submit_gap(g);
+            }
             for frame in emitted {
                 self.writer.submit_frame(frame);
             }
@@ -117,6 +123,12 @@ impl IngestHandle {
             .unwrap_or_else(|e| e.into_inner())
             .record_dropped(count);
     }
+}
+
+fn wall_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 fn new_session_id() -> String {
@@ -145,6 +157,7 @@ impl HistoryService {
             config,
             collector: Collector::new(session_id.clone()),
             assembler: WindowAssembler::new(session_id, config.interval_ms(), config.process_limit),
+            disabled_at_ms: (!config.enabled).then(wall_now_ms),
         }));
 
         let (query_tx, query_rx) = sync_channel(16);
@@ -203,11 +216,25 @@ impl HistoryService {
     pub fn reconfigure(&self, next: HistoryConfig) {
         *self.config.write().unwrap_or_else(|e| e.into_inner()) = next;
         self.paused.store(!next.enabled, Ordering::Release);
-        let flushed = {
+        let (flushed, disabled_gap) = {
             let mut pipe = self.pipeline.lock().unwrap_or_else(|e| e.into_inner());
             let mut out = Vec::new();
+            let mut gap = None;
             if !next.enabled && pipe.config.enabled {
                 out.extend(pipe.assembler.flush_partial());
+                pipe.collector.new_segment();
+                pipe.disabled_at_ms = Some(wall_now_ms());
+            } else if next.enabled && !pipe.config.enabled {
+                if let Some(start_ms) = pipe.disabled_at_ms.take() {
+                    let end_ms = wall_now_ms();
+                    if end_ms > start_ms {
+                        gap = Some(GapMarker {
+                            start_ms,
+                            end_ms,
+                            reason: GapReason::Disabled,
+                        });
+                    }
+                }
                 pipe.collector.new_segment();
             }
             out.extend(
@@ -215,16 +242,22 @@ impl HistoryService {
                     .reconfigure(next.interval_ms(), next.process_limit),
             );
             pipe.config = next;
-            out
+            (out, gap)
         };
         for frame in flushed {
             self.writer.handle.submit_frame(frame);
         }
-        self.recent
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .set_max_span_ms(next.recent_ms());
+        {
+            let mut buf = self.recent.write().unwrap_or_else(|e| e.into_inner());
+            buf.set_max_span_ms(next.recent_ms());
+            if let Some(g) = disabled_gap {
+                buf.record_gap(g);
+            }
+        }
         self.writer.handle.reconfigure(next);
+        if let Some(g) = disabled_gap {
+            self.writer.handle.submit_gap(g);
+        }
     }
 
     /// Submits an async query; assigns and returns the monotonic request sequence
@@ -247,6 +280,12 @@ impl HistoryService {
         }
         let target = self.latest_seq.load(Ordering::Acquire);
         newest.filter(|r| r.seq >= target)
+    }
+
+    /// Closes the query thread's read-only SQLite connection to release page
+    /// cache memory after leaving the History tab. Reopened lazily on next query.
+    pub fn release_query_cache(&self) {
+        let _ = self.query_tx.try_send(QueryCmd::Invalidate);
     }
 
     /// Returns current history status merged with in-memory recent range.

@@ -202,6 +202,7 @@ fn run_loop(
     let mut applications = None;
     let mut inspection = (None, false);
     let mut pending_input: Option<(&str, Instant)> = None;
+    let mut history_left_at: Option<Instant> = None;
     while !terminal.interrupted() {
         let now = Instant::now();
         if notice.as_ref().is_some_and(|(_, end)| *end <= now) {
@@ -234,6 +235,7 @@ fn run_loop(
                 sampler.refresh(crate::core::Domain::Processes);
             }
         }
+        let prev_active = active;
         let switched = active != state.pages.active;
         let wanted = state.pages.processes.inspection();
         if switched || reloaded || wanted != inspection {
@@ -251,13 +253,24 @@ fn run_loop(
                 inspection,
             );
             if switched && active == crate::core::Domain::History {
+                history_left_at = None;
                 state.pages.history.mark_entered();
+            } else if switched && prev_active == crate::core::Domain::History {
+                history_left_at = Some(now);
             }
             if switched || reloaded {
                 state.displayed = Default::default();
                 dirty = true;
             }
             reloaded = false;
+        }
+        if active != crate::core::Domain::History
+            && let Some(left_at) = history_left_at
+            && now.duration_since(left_at) >= Duration::from_secs(2)
+        {
+            history_left_at = None;
+            state.pages.history.release_cached_response();
+            history.release_query_cache();
         }
         if let Some(settings_page) = state.pages.settings.as_mut() {
             settings_page.history_status = Some(history.status());
